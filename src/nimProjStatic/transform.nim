@@ -106,7 +106,9 @@ type
                                   ## operations used; none when none is known
     operation*: int ## the index in `candidates` of the operation every
                     ## transformed point used; -1 when none was transformed
-                    ## or `mixed`
+                    ## or `mixed`; -2 when PROJ used an operation that is not
+                    ## among the candidates (not seen: PROJ chooses from the
+                    ## same search), counted in `unknownAccuracy`
     mixed*: bool ## the points used more than one operation
 
   OpHandle = object
@@ -789,7 +791,12 @@ proc boxOf(t: Transformer; i, side: int): lent CrsBox =
   if not st.boxes[side][i].made:
     let a = st.ops[i].areaOf
     var b = CrsBox(made: true)
-    if t.geocentric[side] or t.degrees[side]:
+    if a == world:
+      # PROJ does not bound the world (reproject_bbox, and trans.cpp for a
+      # geocentric CRS): a latitude of 91 is in it.
+      b.box[0] = [-Inf, -Inf, Inf, Inf]
+      b.n = 1
+    elif t.geocentric[side] or t.degrees[side]:
       # PROJ compares a geocentric point's longitude, latitude; for a CRS in
       # longitude, latitude degrees its reprojection changes nothing.
       let (a1, a2) = parts(a)
@@ -1064,8 +1071,9 @@ proc transform*(t: Transformer; x, y, z: var openArray[float];
 proc transform*(t: Transformer; x, y: var openArray[float];
     used: var openArray[int16]; epoch = NoEpoch): Outcome =
   ## As the two-array `transform`, and sets `used[i]` to the index in
-  ## `candidates` of the operation used for point i, or -1 when it failed or
-  ## was refused.
+  ## `candidates` of the operation used for point i, -1 when it failed or
+  ## was refused, or -2 when PROJ used an operation that is not among the
+  ## candidates (not seen; counted in `unknownAccuracy`).
   runnableExamples:
     import nimProjStatic
     let ctx = newProjContext()

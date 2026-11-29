@@ -255,3 +255,11 @@ suite "outcome":
     let back = ctx.newTransformer("EPSG:4978", "EPSG:4326")
     discard back.inverse(Coord(x: 10.0, y: 50.0, z: 100.0))
     check back.lastOutcome.heightUntransformed == 0
+
+  test "the world is unbounded, as PROJ has it":
+    # A ballpark's area is the world; PROJ takes it for a latitude of 91 too.
+    let t = newProjContext().newTransformer("EPSG:4267", "EPSG:4269")
+    var xs = [-99.0]
+    var ys = [91.0]
+    let o = t.transform(xs, ys)
+    check o.failed == 0 and o.ballpark == 1 and o.outsideArea == 0
