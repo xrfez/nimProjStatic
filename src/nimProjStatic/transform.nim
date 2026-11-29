@@ -471,9 +471,11 @@ proc newTransformer*(source, target: Crs; area = none(LonLatBox);
   if not allowOtherAxes:
     checkAxes(source, srcAxes)
     checkAxes(target, dstAxes)
+  # Searched before the ref is made: a raise inside the object constructor
+  # would leave the ref allocated and never freed (seen with ORC).
+  var ops = runnableOf(c, src, dst, area, allowBallpark)
   let st = (ref TransformState)(current: -1, lastIndex: -1,
-    last: Outcome(operation: -1),
-    ops: runnableOf(c, src, dst, area, allowBallpark))
+    last: Outcome(operation: -1), ops: move(ops))
   if st.ops.len > int(high(int16)):
     raise (ref ProjOperationError)(msg: what & ": more than " & $high(int16) &
       " operations")
