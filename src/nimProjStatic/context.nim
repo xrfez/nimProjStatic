@@ -10,6 +10,9 @@
 
 import std/os
 import private/[abi, core]
+when defined(nimProjStaticExternalSqlite):
+  import private/sqlitecheck
+  import errors
 
 export core.ProjContext
 
@@ -18,9 +21,19 @@ proc newProjContext*(gridDirs: openArray[string] = []): ProjContext =
   ## Make one per thread: using it, or what is made with it, on another
   ## raises `ProjThreadError`. Raises `ValueError` for a directory that does
   ## not exist, `ProjError` if PROJ cannot set up the context.
+  ##
+  ## With `-d:nimProjStaticExternalSqlite` (the program supplies SQLite), it
+  ## first checks that this SQLite suits PROJ (thread-safe, 3.11 or newer) and
+  ## raises `ProjError` with the reason before PROJ opens its database. The
+  ## check is two calls into SQLite, made on every call; with the bundled
+  ## SQLite it is compiled out.
   runnableExamples:
     let ctx = newProjContext()
     doAssert ctx.gridDirectories.len == 0
+  when defined(nimProjStaticExternalSqlite):
+    let problem = sqliteProblem()
+    if problem.len > 0:
+      raise (ref ProjError)(msg: problem)
   let c = newContextState()
   for dir in gridDirs:
     if not dirExists(dir):

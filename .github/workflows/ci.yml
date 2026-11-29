@@ -45,6 +45,31 @@ jobs:
       - name: Build the API docs (runs every runnable example)
         run: nim docs
 
+  # The same suite with gcc 14, which refuses what older gcc accepts (a `char **`
+  # where `const char **` is declared, in the PROJ callbacks' types).
+  linux-gcc14:
+    runs-on: ubuntu-latest
+    env:
+      CC: gcc-14
+      CXX: g++-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: jiro4989/setup-nim-action@v2
+        with:
+          nim-version: ${{ env.NIM_VERSION }}
+
+      - name: Install gcc 14, CMake and Ninja
+        run: sudo apt-get update && sudo apt-get install -y gcc-14 g++-14 cmake ninja-build
+
+      - uses: actions/cache@v4
+        with:
+          path: build
+          key: native-linux-gcc14-${{ hashFiles('src/nimProjStatic/native/build.sh') }}
+
+      - name: Run the test suite with gcc 14 (also builds PROJ with it when not cached)
+        run: nim c --skipParentCfg -r --hints:off -o:tests/bin/tester tests/tester.nim --gcc.exe:gcc-14 --gcc.linkerexe:gcc-14
+
   # The automatic build from a clean checkout: no cache, no build step, only a
   # compile of a small program, twice (the second must not build), and a
   # compile with the build switched off.

@@ -7,7 +7,8 @@
   per-user cache when the package folder is read-only), under a lock, with a stamp written
   last. `-d:nimProjStaticNoAutoBuild` restores the stop-with-a-message behaviour.
 - `-d:nimProjStaticExternalSqlite` leaves SQLite out of the link line, for a program that
-  supplies its own; `private/sqlitecheck.nim` tells whether it suits PROJ.
+  supplies its own; `newProjContext` then raises `ProjError` when that SQLite does not suit
+  PROJ (not thread-safe, older than 3.11), before PROJ opens its database.
 - `build.sh`: paths with spaces, archive checks before reusing unpacked sources, no build
   paths in the libraries. THIRD-PARTY.md lists the licences found inside PROJ (Apache-2.0
   with its text, BSD-3-Clause, MIT/X11) and the EPSG Terms of Use.

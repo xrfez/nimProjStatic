@@ -82,8 +82,14 @@ must be thread-safe (`SQLITE_THREADSAFE=1` or `2`; PROJ opens its database with
 `SQLITE_OPEN_FULLMUTEX` and uses it from many threads) and 3.11 or newer (PROJ's CMake
 `find_package(SQLite3 3.11 REQUIRED)` and the warning in `SQLiteHandle::open`).
 `private/sqlitecheck.nim` has `sqliteProblem()`, which returns why the linked SQLite does
-not suit PROJ, or `""`. `tests/tsqliteexternal.nim` compiles the amalgamation from the
-native build's source folder into a program and checks both outcomes.
+not suit PROJ, or `""`. With this define, `newProjContext` calls it first and raises
+`ProjError` carrying that reason when it is not empty, before PROJ opens its database (a
+SQLite built with `SQLITE_THREADSAFE=0` would otherwise be used by several threads). The
+check is two calls into SQLite (about 4 ns, against about 8 ms for the context itself) and is
+made on every call, not cached; without the define it is compiled out, as the bundled SQLite
+is known to suit PROJ. `tests/tsqliteexternal.nim` compiles the amalgamation from the
+native build's source folder into a program, once thread-safe and once with
+`SQLITE_THREADSAFE=0`, and checks both outcomes.
 
 ## Where each checksum comes from
 
