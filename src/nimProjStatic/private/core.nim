@@ -450,6 +450,11 @@ proc newContextState*(): CtxRef =
     rename_cbk: onRename)
   if proj_context_set_fileapi(result.h, addr api, addr result[]) == 0:
     raise (ref ProjError)(msg: "PROJ refused the file access callbacks")
+  # PROJ's own folder for downloaded grids: set, so that PROJ does not look
+  # for one ($HOME, XDG_DATA_HOME, PROJ_USER_WRITABLE_DIRECTORY); never
+  # created or read (the file callbacks refuse it).
+  proj_context_set_user_writable_directory(result.h,
+    "/nonexistent-nimProjStatic-user-directory", 0)
   result.applySearchPaths()
   result.openDatabase()
   # PROJ is built without network code; this also reads PROJ's settings

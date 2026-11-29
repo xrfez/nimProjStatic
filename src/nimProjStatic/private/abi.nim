@@ -188,6 +188,8 @@ proc proj_context_set_search_paths*(ctx: ptr PJ_CONTEXT; countPaths: cint;
     paths: ConstCStringArray)
 proc proj_context_set_database_path*(ctx: ptr PJ_CONTEXT; dbPath: cstring;
     auxDbPaths, options: ConstCStringArray): cint
+proc proj_context_set_user_writable_directory*(ctx: ptr PJ_CONTEXT;
+    path: cstring; create: cint)
 proc proj_context_set_fileapi*(ctx: ptr PJ_CONTEXT; fileapi: ptr PROJ_FILE_API;
     userData: pointer): cint
 proc proj_context_get_database_metadata*(ctx: ptr PJ_CONTEXT;
