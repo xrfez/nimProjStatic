@@ -7,7 +7,8 @@
 ## PROJ_NETWORK and PROJ_ONLY_BEST_DEFAULT are on. On Linux each test program
 ## is checked with `ldd` to load no PROJ, SQLite or libtiff shared library.
 ## Each `tests/reject/r*.nim` must fail to compile with the text on its
-## `## Expect: ` line.
+## `## Expect: ` line. `nim check` on a module that imports the package (what
+## editors run) must succeed, whether or not the native build is there.
 ##
 ##   nim c -r tests/tester.nim [test names] [compiler flags]
 ##   nim c -r tests/tester.nim -d:release
@@ -95,6 +96,15 @@ for f in walkFiles(testsDir / "reject" / "r*.nim"):
       failed.add name
     else:
       echo "  refused: ", expect
+
+if selected("nimcheck"):
+  inc ran
+  echo "== nimcheck (nim check must pass)"
+  let (output, code) = execCmdEx(quoteShellCommand(@[nim, "check", "--skipParentCfg",
+    "--hints:off", "--path:" & testsDir.parentDir / "src", testsDir / "tcrs.nim"]))
+  if code != 0:
+    echo output
+    failed.add "nimcheck"
 
 if ran == 0:
   quit "no test matched " & only.join(" ")
