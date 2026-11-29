@@ -12,6 +12,32 @@ proc work(res: ptr Coord) {.thread.} =
     p = t.transform(Coord(x: -99.5, y: 30.5))
   res[] = p
 
+type Foreign = object
+  crs: ptr Crs
+  transformer: ptr Transformer
+  context: ptr ProjContext
+  refused: int
+
+proc useForeign(f: ptr Foreign) {.thread.} =
+  # Objects of the main thread's context: each call must refuse, not crash.
+  try:
+    discard f.crs[].name
+  except ProjThreadError:
+    inc f.refused
+  try:
+    discard f.transformer[].transform(Coord(x: -99.0, y: 30.0))
+  except ProjThreadError:
+    inc f.refused
+  try:
+    discard f.transformer[].candidates.len # a field: no PROJ call
+    discard f.transformer[].betterAt(Coord(x: -99.0, y: 30.0))
+  except ProjThreadError:
+    inc f.refused
+  try:
+    discard f.context[].newCrs("EPSG:4326")
+  except ProjThreadError:
+    inc f.refused
+
 suite "threads":
   test "a context per thread":
     var results: array[n, Coord]
@@ -23,3 +49,17 @@ suite "threads":
     joinThreads(threads)
     for r in results:
       check r == here
+
+  test "objects used on another thread raise ProjThreadError":
+    # Shared by pointer, so the other thread owns nothing and destroys
+    # nothing: what it may not do is call PROJ through them.
+    let ctx = newProjContext()
+    let crs = ctx.newCrs("EPSG:4326")
+    let t = ctx.newTransformer("EPSG:4326", "EPSG:32614")
+    var f = Foreign(crs: addr crs, transformer: addr t, context: addr ctx)
+    var th: Thread[ptr Foreign]
+    createThread(th, useForeign, addr f)
+    joinThread(th)
+    check f.refused == 4
+    check crs.name == "WGS 84" # still fine here
+    check abs(t.transform(Coord(x: -99.0, y: 30.0)).x - 500_000.0) < 1e-6

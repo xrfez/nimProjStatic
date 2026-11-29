@@ -5,18 +5,29 @@
 - First release. PROJ 9.9.0 (with the EPSG dataset v13.102), SQLite 3.54.1, libtiff 4.7.1
   and zlib 1.3.1, built statically from pinned, checksummed sources by
   `src/nimProjStatic/native/build.sh` for Linux (x86-64, aarch64) and Windows x86-64 (zig).
-  The database is embedded; no `proj.db`, `proj.ini` or `PROJ_DATA` is read.
-- `ProjContext`: one per thread, not copyable; grid directories (`newProjContext`,
-  `addGridDirectory`, `gridDirectories`); `projVersion`, `databaseMetadata`. Network access
-  is not compiled in.
+  The database is embedded; no `proj.db`, `proj.ini`, `PROJ_DATA` or `PROJ_AUX_DB` is read.
+- `ProjContext`: one per thread (checked: `ProjThreadError`), not copyable; grid directories
+  (`newProjContext`, `addGridDirectory`, `gridDirectories`), the only place grid files are
+  opened from (not the working directory, nor a path a PROJ string names elsewhere);
+  `projVersion`, `databaseMetadata`. Network access is not compiled in.
 - `Crs` from an authority code, WKT, PROJ JSON or a PROJ string with `+type=crs`: `name`,
-  `id`, `toWkt` (WKT2:2019, WKT2:2015, WKT1 GDAL, WKT1 ESRI), `==` (strict),
+  `id`, `axes`, `toWkt` (WKT2:2019, WKT2:2015, WKT1 GDAL, WKT1 ESRI), `==` (strict),
   `isEquivalentTo` (with `ignoreAxisOrder`), `$`.
-- `Transformer`: longitude/easting, latitude/northing order always; `transform` and
-  `inverse` of a `Coord`, and in place over arrays of x, y (and z) with the count of points
-  that failed (set to +Inf); `area` of interest, `allowBallpark`, `onlyBest`.
-- The accuracy report: `candidates`, `skippedBetter`, `missingGrids`, `isBestAvailable`,
-  `lastUsedOperation` (`Operation`: name, pipeline, stated accuracy, ballpark, grids with
-  their availability and download URL, area of use).
+- `Transformer`: x east, y north (and z up) in degrees or the CRS's linear unit, after PROJ's
+  normalization; a CRS for which that is false is refused (`ProjAxisError`) unless
+  `allowOtherAxes`, and `sourceAxes`, `targetAxes` tell the axes. `transform` and `inverse`
+  of a `Coord` (with an epoch `t`), and in place over arrays of x, y (and z), with one epoch
+  or one per point, and optionally the operation used for each point (`used`); `area` of
+  interest, `allowBallpark` (which also refuses PROJ's last resort outside every area of
+  use), `onlyBest`.
+- Never silent about accuracy: each transform gives an `Outcome` (`lastOutcome` for a point):
+  points failed, through a ballpark operation, outside the area of use of the operation PROJ
+  chose, through a time-dependent operation without an epoch, with an untransformed height
+  (`heightUntransformed`), or of unknown accuracy, the worst stated accuracy, the operation
+  used (`isClean`). `lastUsedOperation`. `candidates` (`Operation`: name, pipeline, stated
+  accuracy, ballpark, time dependence, grids with their availability and download URL, area
+  of use); the operations a missing grid keeps out that would be strictly more accurate at a
+  place: `betterAt`, `betterIn`, `betterAnywhere`, `isBestAnywhere`, `missingGrids`,
+  `missingGridsAnywhere`.
 - `ProjError` (PROJ's message and error number), `ProjDefinitionError`,
-  `ProjOperationError`, `ProjTransformError`.
+  `ProjOperationError`, `ProjTransformError`, `ProjAxisError`, `ProjThreadError`.

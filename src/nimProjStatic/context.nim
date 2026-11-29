@@ -1,10 +1,12 @@
 ## PROJ contexts: where the database and grid files come from.
 ##
 ## A context reads the EPSG database compiled into this package, never a
-## `proj.db` on the disk, and finds grid files only in the directories given to
-## it: never through `PROJ_DATA`, PROJ's user directory or a PROJ installation.
-## Network access is not compiled in, so a missing grid is never fetched: it is
-## reported (see `transform.skippedBetter`).
+## `proj.db` on the disk or a database named by `PROJ_AUX_DB`, and opens only
+## the grid files below the directories given to it (and PROJ's own small
+## files compiled into the library): never the working directory,
+## `PROJ_DATA`, PROJ's user directory, a PROJ installation or a path a PROJ
+## string names elsewhere. Network access is not compiled in, so a missing
+## grid is never fetched: it is reported (see `transform.betterAnywhere`).
 
 import std/os
 import private/[abi, core]
@@ -13,8 +15,9 @@ export core.ProjContext
 
 proc newProjContext*(gridDirs: openArray[string] = []): ProjContext =
   ## A new context, searching `gridDirs` for grid files, in that order.
-  ## Make one per thread. Raises `ValueError` for a directory that does not
-  ## exist, `ProjError` if PROJ cannot set up the context.
+  ## Make one per thread: using it, or what is made with it, on another
+  ## raises `ProjThreadError`. Raises `ValueError` for a directory that does
+  ## not exist, `ProjError` if PROJ cannot set up the context.
   runnableExamples:
     let ctx = newProjContext()
     doAssert ctx.gridDirectories.len == 0

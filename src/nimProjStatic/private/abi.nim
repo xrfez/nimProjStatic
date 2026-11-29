@@ -82,11 +82,48 @@ type
     accuracy*: cdouble
 
   ConstChar* {.importc: "const char", nodecl.} = char
-    ## `const char`: for `PJ_LOG_FUNCTION`'s message, which C compilers check
-    ## exactly in a function pointer.
+    ## `const char`: `ptr ConstChar` is `const char *` and `ptr ptr ConstChar`
+    ## is `const char **`, which C compilers check exactly (gcc 14 refuses a
+    ## `char **` there), as in `PJ_LOG_FUNCTION`'s message and out-parameters.
+
+  ConstCStringArray* {.importc: "const char *const *", nodecl.} = pointer
+    ## `const char *const *`: a NULL-terminated list of strings PROJ reads
+    ## (options, paths). Made from a `cstringArray` with `toConst`.
+
+  ConstVoid* {.importc: "const void", nodecl.} = object
+    ## `const void`: `ptr ConstVoid` is `const void *`.
 
   PJ_LOG_FUNCTION* = proc (appData: pointer; level: cint;
     msg: ptr ConstChar) {.cdecl.}
+
+  PROJ_FILE_HANDLE* {.importc, header: "proj.h", incompleteStruct.} = object
+  PROJ_OPEN_ACCESS* {.importc, header: "proj.h".} = cint
+    ## A C enum: its own type name, so the callbacks' types match exactly.
+
+  PROJ_FILE_API* {.importc, header: "proj.h", bycopy.} = object
+    ## Every file PROJ opens itself (grids, init files, proj.ini) goes through
+    ## these when set; SQLite's database files do not.
+    version*: cint
+    open_cbk*: proc (ctx: ptr PJ_CONTEXT; filename: ptr ConstChar;
+      access: PROJ_OPEN_ACCESS; userData: pointer): ptr PROJ_FILE_HANDLE {.cdecl.}
+    read_cbk*: proc (ctx: ptr PJ_CONTEXT; f: ptr PROJ_FILE_HANDLE; buffer: pointer;
+      sizeBytes: csize_t; userData: pointer): csize_t {.cdecl.}
+    write_cbk*: proc (ctx: ptr PJ_CONTEXT; f: ptr PROJ_FILE_HANDLE;
+      buffer: ptr ConstVoid; sizeBytes: csize_t; userData: pointer): csize_t {.cdecl.}
+    seek_cbk*: proc (ctx: ptr PJ_CONTEXT; f: ptr PROJ_FILE_HANDLE;
+      offset: clonglong; whence: cint; userData: pointer): cint {.cdecl.}
+    tell_cbk*: proc (ctx: ptr PJ_CONTEXT; f: ptr PROJ_FILE_HANDLE;
+      userData: pointer): culonglong {.cdecl.}
+    close_cbk*: proc (ctx: ptr PJ_CONTEXT; f: ptr PROJ_FILE_HANDLE;
+      userData: pointer) {.cdecl.}
+    exists_cbk*: proc (ctx: ptr PJ_CONTEXT; filename: ptr ConstChar;
+      userData: pointer): cint {.cdecl.}
+    mkdir_cbk*: proc (ctx: ptr PJ_CONTEXT; filename: ptr ConstChar;
+      userData: pointer): cint {.cdecl.}
+    unlink_cbk*: proc (ctx: ptr PJ_CONTEXT; filename: ptr ConstChar;
+      userData: pointer): cint {.cdecl.}
+    rename_cbk*: proc (ctx: ptr PJ_CONTEXT; oldPath, newPath: ptr ConstChar;
+      userData: pointer): cint {.cdecl.}
 
   # C enums, as their int values (proj.h).
   PJ_DIRECTION* = cint
@@ -103,6 +140,7 @@ const
 
   PJ_LOG_NONE* = PJ_LOG_LEVEL(0)
   PJ_LOG_ERROR* = PJ_LOG_LEVEL(1)
+  PJ_LOG_DEBUG* = PJ_LOG_LEVEL(2)
 
   PJ_COMP_STRICT* = PJ_COMPARISON_CRITERION(0)
   PJ_COMP_EQUIVALENT* = PJ_COMPARISON_CRITERION(1)
@@ -120,6 +158,8 @@ const
   PROJ_GRID_AVAILABILITY_KNOWN_AVAILABLE* = PROJ_GRID_AVAILABILITY_USE(3)
   PROJ_SPATIAL_CRITERION_PARTIAL_INTERSECTION* = PROJ_SPATIAL_CRITERION(1)
 
+  PROJ_OPEN_ACCESS_READ_ONLY* = PROJ_OPEN_ACCESS(0)
+
   PROJ_ERR_INVALID_OP* = 1024
   PROJ_ERR_COORD_TRANSFM* = 2048
   PROJ_ERR_OTHER* = 4096
@@ -128,6 +168,18 @@ const
   # EMBEDDED_PROJ_DB): as the database path it opens the copy in the library.
   EmbeddedProjDb* = "__embedded_proj_db__"
 
+template toConst*(a: cstringArray): ConstCStringArray =
+  ## `a` as the `const char *const *` PROJ takes.
+  cast[ConstCStringArray](a)
+
+func cstr*(s: cstring): string {.inline.} =
+  ## `s` as a Nim string, "" for NULL.
+  if s == nil: "" else: $s
+
+func cstr*(s: ptr ConstChar): string {.inline.} =
+  ## `s` as a Nim string, "" for NULL.
+  if s == nil: "" else: $cast[cstring](s)
+
 {.push importc, cdecl, header: "proj.h".}
 
 proc proj_info*(): PJ_INFO
@@ -135,9 +187,11 @@ proc proj_info*(): PJ_INFO
 proc proj_context_create*(): ptr PJ_CONTEXT
 proc proj_context_destroy*(ctx: ptr PJ_CONTEXT): ptr PJ_CONTEXT {.discardable.}
 proc proj_context_set_search_paths*(ctx: ptr PJ_CONTEXT; countPaths: cint;
-    paths: cstringArray)
+    paths: ConstCStringArray)
 proc proj_context_set_database_path*(ctx: ptr PJ_CONTEXT; dbPath: cstring;
-    auxDbPaths, options: cstringArray): cint
+    auxDbPaths, options: ConstCStringArray): cint
+proc proj_context_set_fileapi*(ctx: ptr PJ_CONTEXT; fileapi: ptr PROJ_FILE_API;
+    userData: pointer): cint
 proc proj_context_get_database_metadata*(ctx: ptr PJ_CONTEXT;
     key: cstring): cstring
 proc proj_context_set_enable_network*(ctx: ptr PJ_CONTEXT; enabled: cint): cint
@@ -157,20 +211,20 @@ proc proj_get_name*(p: ptr PJ): cstring
 proc proj_get_id_auth_name*(p: ptr PJ; index: cint): cstring
 proc proj_get_id_code*(p: ptr PJ; index: cint): cstring
 proc proj_as_wkt*(ctx: ptr PJ_CONTEXT; p: ptr PJ; kind: PJ_WKT_TYPE;
-    options: cstringArray): cstring
+    options: ConstCStringArray): cstring
 proc proj_as_proj_string*(ctx: ptr PJ_CONTEXT; p: ptr PJ;
-    kind: PJ_PROJ_STRING_TYPE; options: cstringArray): cstring
+    kind: PJ_PROJ_STRING_TYPE; options: ConstCStringArray): cstring
 proc proj_is_equivalent_to_with_ctx*(ctx: ptr PJ_CONTEXT; a, b: ptr PJ;
     criterion: PJ_COMPARISON_CRITERION): cint
 proc proj_get_area_of_use*(ctx: ptr PJ_CONTEXT; p: ptr PJ;
-    west, south, east, north: ptr cdouble; areaName: ptr cstring): cint
+    west, south, east, north: ptr cdouble; areaName: ptr ptr ConstChar): cint
 
 proc proj_area_create*(): ptr PJ_AREA
 proc proj_area_set_bbox*(area: ptr PJ_AREA; west, south, east, north: cdouble)
 proc proj_area_destroy*(area: ptr PJ_AREA)
 
 proc proj_create_crs_to_crs_from_pj*(ctx: ptr PJ_CONTEXT; source, target: ptr PJ;
-    area: ptr PJ_AREA; options: cstringArray): ptr PJ
+    area: ptr PJ_AREA; options: ConstCStringArray): ptr PJ
 proc proj_normalize_for_visualization*(ctx: ptr PJ_CONTEXT; p: ptr PJ): ptr PJ
 proc proj_trans*(p: ptr PJ; direction: PJ_DIRECTION; coord: PJ_COORD): PJ_COORD
 proc proj_trans_generic*(p: ptr PJ; direction: PJ_DIRECTION;
@@ -206,7 +260,62 @@ proc proj_coordoperation_has_ballpark_transformation*(ctx: ptr PJ_CONTEXT;
 proc proj_coordoperation_get_grid_used_count*(ctx: ptr PJ_CONTEXT;
     op: ptr PJ): cint
 proc proj_coordoperation_get_grid_used*(ctx: ptr PJ_CONTEXT; op: ptr PJ;
-    index: cint; shortName, fullName, packageName, url: ptr cstring;
+    index: cint; shortName, fullName, packageName, url: ptr ptr ConstChar;
     directDownload, openLicense, available: ptr cint): cint
+
+{.pop.}
+
+# The files compiled into the library with PROJ's EMBED_RESOURCE_FILES
+# (proj.ini and its init files such as "ITRF2014"), by bare name. Not in
+# proj.h: generated by PROJ's build (embedded_resources.c), C linkage.
+proc pj_get_embedded_resource*(filename: ptr ConstChar;
+    size: ptr cuint): ptr UncheckedArray[uint8] {.importc, cdecl.}
+
+type
+  PJ_TYPE* {.importc, header: "proj.h".} = cint
+  PJ_ELLIPSOIDAL_CS_2D_TYPE* {.importc, header: "proj.h".} = cint
+  PJ_COORDINATE_SYSTEM_TYPE* {.importc, header: "proj.h".} = cint
+
+# C enum members by their C names (the compiler checks them against proj.h).
+var
+  PJ_TYPE_GEOCENTRIC_CRS* {.importc, header: "proj.h", nodecl.}: PJ_TYPE
+  PJ_TYPE_GEOGRAPHIC_2D_CRS* {.importc, header: "proj.h", nodecl.}: PJ_TYPE
+  PJ_TYPE_GEOGRAPHIC_3D_CRS* {.importc, header: "proj.h", nodecl.}: PJ_TYPE
+  PJ_TYPE_COMPOUND_CRS* {.importc, header: "proj.h", nodecl.}: PJ_TYPE
+  PJ_TYPE_BOUND_CRS* {.importc, header: "proj.h", nodecl.}: PJ_TYPE
+  PJ_ELLPS2D_LONGITUDE_LATITUDE* {.importc, header: "proj.h", nodecl.}:
+    PJ_ELLIPSOIDAL_CS_2D_TYPE
+  PJ_CS_TYPE_ELLIPSOIDAL* {.importc, header: "proj.h", nodecl.}:
+    PJ_COORDINATE_SYSTEM_TYPE
+
+{.push importc, cdecl, header: "proj.h".}
+
+proc proj_get_type*(p: ptr PJ): PJ_TYPE
+proc proj_crs_get_coordinate_system*(ctx: ptr PJ_CONTEXT; crs: ptr PJ): ptr PJ
+proc proj_cs_get_axis_count*(ctx: ptr PJ_CONTEXT; cs: ptr PJ): cint
+proc proj_cs_get_type*(ctx: ptr PJ_CONTEXT; cs: ptr PJ): PJ_COORDINATE_SYSTEM_TYPE
+proc proj_cs_get_axis_info*(ctx: ptr PJ_CONTEXT; cs: ptr PJ; index: cint;
+    name, abbrev, direction: ptr ptr ConstChar; unitConvFactor: ptr cdouble;
+    unitName, unitAuthName, unitCode: ptr ptr ConstChar): cint
+proc proj_crs_get_sub_crs*(ctx: ptr PJ_CONTEXT; crs: ptr PJ; index: cint): ptr PJ
+proc proj_get_source_crs*(ctx: ptr PJ_CONTEXT; p: ptr PJ): ptr PJ
+proc proj_crs_get_geodetic_crs*(ctx: ptr PJ_CONTEXT; crs: ptr PJ): ptr PJ
+proc proj_crs_get_datum_forced*(ctx: ptr PJ_CONTEXT; crs: ptr PJ): ptr PJ
+proc proj_get_ellipsoid*(ctx: ptr PJ_CONTEXT; p: ptr PJ): ptr PJ
+proc proj_ellipsoid_get_parameters*(ctx: ptr PJ_CONTEXT; ellipsoid: ptr PJ;
+    semiMajorMetre, semiMinorMetre: ptr cdouble; isSemiMinorComputed: ptr cint;
+    invFlattening: ptr cdouble): cint
+proc proj_get_prime_meridian*(ctx: ptr PJ_CONTEXT; p: ptr PJ): ptr PJ
+proc proj_prime_meridian_get_parameters*(ctx: ptr PJ_CONTEXT; pm: ptr PJ;
+    longitude, unitConvFactor: ptr cdouble; unitName: ptr ptr ConstChar): cint
+proc proj_create_ellipsoidal_2D_cs*(ctx: ptr PJ_CONTEXT;
+    kind: PJ_ELLIPSOIDAL_CS_2D_TYPE; unitName: cstring;
+    unitConvFactor: cdouble): ptr PJ
+proc proj_create_geographic_crs*(ctx: ptr PJ_CONTEXT; crsName, datumName,
+    ellpsName: cstring; semiMajorMetre, invFlattening: cdouble;
+    primeMeridianName: cstring; primeMeridianOffset: cdouble;
+    pmAngularUnits: cstring; pmUnitsConv: cdouble; ellipsoidalCs: ptr PJ): ptr PJ
+proc proj_coordoperation_requires_per_coordinate_input_time*(
+    ctx: ptr PJ_CONTEXT; op: ptr PJ): cint
 
 {.pop.}

@@ -1,30 +1,52 @@
 ## Transforming coordinates between two CRS, and saying how well.
 ##
-## **Axis order.** Every coordinate here is in the order x, y, z with x the
-## longitude or easting and y the latitude or northing, whatever order the CRS
-## itself defines (EPSG:4326 is latitude first; here it is longitude first).
-## Units are the CRS's own: degrees for a geographic CRS, its linear unit
-## (metre, US survey foot, ...) for a projected one; z is the ellipsoidal or
-## vertical height in the CRS's vertical unit, metres when it has none.
+## **Axis order and units.** Every coordinate here is x, y, z in the order
+## PROJ's "normalized for visualization" form of the CRS gives: longitude or
+## easting first, latitude or northing second, whatever order the CRS itself
+## defines (EPSG:4326 is latitude first; here it is longitude first). A
+## geographic CRS is in degrees, a projected one in its own linear unit
+## (metre, US survey foot, ...), z in the CRS's vertical unit (metres when it
+## has none) and a geocentric CRS is X, Y, Z in metres. A CRS whose
+## normalized axes are not east, north (and up), or whose angles are not in
+## degrees (south-oriented Krovak EPSG:2065, grads EPSG:4807), is refused
+## with `ProjAxisError` unless `newTransformer` is given `allowOtherAxes`;
+## `sourceAxes` and `targetAxes` then say what the coordinates are.
 ##
-## **Accuracy is never silent.** PROJ picks, for each point, the best
-## operation it can run. When a grid file that a better operation needs is
-## missing, PROJ falls back to a coarser one without a word: NAD27 to NAD83 in
-## Texas without `us_noaa_conus.tif` moves points by about 2 m against the
-## grid's result. A `Transformer` therefore lists the operations PROJ
-## considered (`candidates`), the better ones it could not use for want of a
-## grid (`skippedBetter`, `missingGrids`), and after a transform the operation
-## it really used (`lastUsedOperation`), each with its stated accuracy.
+## **Accuracy is never silent.** PROJ picks, for each point, an operation it
+## can run, and falls back without a word when the best one needs a grid
+## file that is missing (NAD27 to NAD83 in Texas without `us_noaa_conus.tif`
+## moves points by about 2 m against the grid's result), when the point lies
+## outside the area of use of every operation (it then uses a ballpark
+## operation, or the first operation that needs no grid, anywhere), or when
+## the operation depends on time and no epoch is given (it then runs at the
+## operation's reference epoch). Here:
+##
+## * every transform returns (arrays) or records (`lastOutcome`, points) an
+##   `Outcome`: how many points failed, how many went through a ballpark
+##   operation, through an operation outside its area of use, through a
+##   time-dependent one without an epoch, kept their height untransformed,
+##   or used an operation of unknown accuracy, and the worst stated accuracy
+##   used; the array forms can also give the operation used for each point;
+## * `candidates` lists the operations PROJ chooses from, and `betterIn`,
+##   `betterAt` and `betterAnywhere` the ones it cannot run for a missing grid
+##   that would be strictly more accurate at a place.
 
-import std/[options, sequtils]
+import std/[math, options]
 import private/[abi, core]
 import errors, context, crs
+
+const NoEpoch* = Inf
+  ## The `t` of a `Coord`, or the `epoch` of an array transform, when no
+  ## epoch is given (PROJ's convention).
 
 type
   Coord* = object
     ## A position: x is longitude or easting, y latitude or northing, z the
-    ## height (0 when not used).
+    ## height (0 when not used), t the epoch as a decimal year (such as
+    ## 2024.5) for an operation that depends on time; `NoEpoch` (the
+    ## default) when not given.
     x*, y*, z*: float
+    t*: float = NoEpoch
 
   LonLatBox* = object
     ## An area in degrees of longitude and latitude. `west > east` crosses the
@@ -42,28 +64,88 @@ type
     directDownload*: bool ## `url` is a direct download of this file
 
   Operation* = object
-    ## A coordinate operation from the source CRS to the target CRS.
-    name*: string ## its name, such as "NAD27 to NAD83 (1)"
+    ## A coordinate operation from the source CRS to the target CRS (both
+    ## normalized, so PROJ names it with its axis order steps, such as "axis
+    ## order change (2D) + NAD27 to NAD83 (1) + axis order change (2D)").
+    name*: string ## its name
     definition*: string ## PROJ pipeline string; "" when PROJ cannot write one
     accuracy*: Option[float] ## stated accuracy in metres; none when unknown
     ballpark*: bool ## a ballpark operation: datum differences ignored,
                     ## errors of metres to hundreds of metres
     available*: bool ## PROJ can run it (every grid it needs is found)
+    timeDependent*: bool ## its result depends on the epoch (`Coord.t`)
     grids*: seq[GridUse] ## the grid files it needs
     areaName*: string ## the name of its area of use
     area*: Option[LonLatBox] ## its area of use; none when unknown
+
+  Outcome* = object
+    ## What happened to the points of one transform call. The counts are of
+    ## points and overlap (a point can be both `ballpark` and
+    ## `heightUntransformed`); a failed point counts in nothing but `failed`,
+    ## and in `outsideArea` when it was refused for being there. `isClean`
+    ## says whether anything is to be told.
+    ##
+    ## A point outside the area of use of every other operation PROJ can run
+    ## gets a ballpark operation, whose area is the world, when there is one
+    ## (`ballpark`), else PROJ's last resort, the first operation that needs
+    ## no grid, wherever that is meant for (`outsideArea`).
+    points*: int ## points in the call
+    failed*: int ## not transformed: +Inf (or NaN) out, or an error raised
+    ballpark*: int ## transformed by a ballpark operation
+    outsideArea*: int ## outside the area of use of the operation PROJ chose
+                      ## (its bounding box in the CRS of the point, as PROJ
+                      ## judges it): transformed so, or refused with
+                      ## `allowBallpark = false`
+    noEpoch*: int ## by a time-dependent operation, without an epoch: at the
+                  ## operation's reference epoch
+    heightUntransformed*: int ## a height out that is the height in, not a
+                              ## height of the CRS out (`heightUntransformed`)
+    unknownAccuracy*: int ## by an operation of unknown stated accuracy
+    worstAccuracy*: Option[float] ## the worst stated accuracy (metres) of the
+                                  ## operations used; none when none is known
+    operation*: int ## the index in `candidates` of the operation every
+                    ## transformed point used; -1 when none was transformed
+                    ## or `mixed`
+    mixed*: bool ## the points used more than one operation
 
   OpHandle = object
     ctx: CtxRef
     pj: ptr PJ
 
+  TransformState = object
+    # What the transform calls update, behind a ref so that they take the
+    # transformer as it is.
+    current: int       # the candidate PROJ is on (-1 before the first point)
+    lastIndex: int     # the operation of the last point; -1: none or failed
+    last: Outcome
+    lonLat: array[2, OpHandle] # source, target -> longitude, latitude
+    lonLatMade: array[2, bool]
+    boxes: array[2, seq[CrsBox]] # per candidate: its area in source, target
+
+  CrsBox = object
+    # An operation's area of use in a CRS's own coordinates, as PROJ
+    # computes it to choose operations (src/crs_to_crs.cpp, reproject_bbox):
+    # one box, or two when the area crosses the antimeridian.
+    made: bool
+    n: int
+    box: array[2, array[4, float]] # minx, miny, maxx, maxy
+
   Transformer* = object
-    ## Transforms coordinates from one CRS to another, through the best
-    ## operation PROJ can run for each point. Cannot be copied (move it).
-    ## Belongs to the thread of the context its CRS were made with.
+    ## Transforms coordinates from one CRS to another, through the operation
+    ## PROJ chooses for each point. Cannot be copied (move it). Belongs to the
+    ## thread of the context its CRS were made with.
     h: OpHandle
     source, target: Crs
-    candidates, skipped: seq[Operation]
+    normal: array[2, Crs]        # source, target, normalized
+    axes: array[2, seq[Axis]]    # of normal
+    degrees: array[2, bool]      # normal is longitude, latitude in degrees
+    geocentric: array[2, bool]   # normal is geocentric
+    height: array[2, bool]       # normal has a height
+    area: Option[LonLatBox]
+    allowBallpark: bool
+    fixed: int                   # the only operation PROJ can use, else -1
+    candidates, better: seq[Operation]
+    st: ref TransformState
 
 proc `=destroy`(h: OpHandle) =
   if h.pj != nil:
@@ -78,12 +160,13 @@ proc `=copy`(dst: var OpHandle; src: OpHandle) {.error.}
 proc `=dup`(src: OpHandle): OpHandle {.error.}
 
 proc `=copy`*(dst: var Transformer; src: Transformer) {.error.}
+  ## A `Transformer` cannot be copied: move it.
 proc `=dup`*(src: Transformer): Transformer {.error.}
+  ## A `Transformer` cannot be copied: move it.
+
+const world = LonLatBox(west: -180, south: -90, east: 180, north: 90)
 
 # ------------------------------------------------------------ describing --
-
-func cstr(s: cstring): string {.inline.} =
-  if s == nil: "" else: $s
 
 func finite(v: float): bool {.inline.} =
   # False for NaN and both infinities (PROJ's HUGE_VAL).
@@ -92,7 +175,7 @@ func finite(v: float): bool {.inline.} =
 proc gridsOf(c: CtxRef; op: ptr PJ): seq[GridUse] =
   let n = proj_coordoperation_get_grid_used_count(c.handle, op)
   for i in 0'i32 ..< n:
-    var shortName, fullName, packageName, url: cstring
+    var shortName, fullName, packageName, url: ptr ConstChar
     var direct, open, avail: cint
     if proj_coordoperation_get_grid_used(c.handle, op, i, addr shortName,
         addr fullName, addr packageName, addr url, addr direct, addr open,
@@ -104,48 +187,24 @@ proc gridsOf(c: CtxRef; op: ptr PJ): seq[GridUse] =
 proc operationOf(c: CtxRef; op: ptr PJ): Operation =
   let acc = proj_coordoperation_get_accuracy(c.handle, op)
   var w, s, e, n: cdouble
-  var areaName: cstring
+  var areaName: ptr ConstChar
   let hasArea = proj_get_area_of_use(c.handle, op, addr w, addr s, addr e,
     addr n, addr areaName) != 0
   result = Operation(
     name: cstr(proj_get_name(op)),
-    definition: cstr(proj_as_proj_string(c.handle, op, PJ_PROJ_5, nil)),
+    definition: cstr(proj_as_proj_string(c.handle, op, PJ_PROJ_5,
+      nil.ConstCStringArray)),
     accuracy: if acc >= 0: some(float(acc)) else: none(float),
     ballpark: proj_coordoperation_has_ballpark_transformation(c.handle, op) != 0,
     available: proj_coordoperation_is_instantiable(c.handle, op) != 0,
+    timeDependent:
+      proj_coordoperation_requires_per_coordinate_input_time(c.handle, op) != 0,
     grids: gridsOf(c, op),
     areaName: cstr(areaName))
   # PROJ gives -1000 for a bound it does not know.
   if hasArea and w > -1000 and s > -1000 and e > -1000 and n > -1000:
     result.area = some(LonLatBox(west: w, south: s, east: e, north: n))
   c.clearLog() # a pipeline PROJ cannot write is logged, and is not a failure
-
-func covers(a, b: LonLatBox): bool =
-  # a contains b. Boxes across the antimeridian only when they are equal.
-  if a.west > a.east or b.west > b.east:
-    result = a == b
-  else:
-    result = a.west <= b.west and a.east >= b.east and a.south <= b.south and
-      a.north >= b.north
-
-func supersedes(a, u: Operation): bool =
-  # a, which PROJ can run, is at least as good as u everywhere u applies.
-  result = a.available and not a.ballpark and a.accuracy.isSome and
-    a.area.isSome and u.area.isSome and a.area.get.covers(u.area.get) and
-    (u.accuracy.isNone or a.accuracy.get <= u.accuracy.get)
-
-func superseded(u: Operation; candidates: seq[Operation]): bool =
-  for a in candidates:
-    if a.supersedes(u):
-      return true
-  false
-
-func skippedOf(candidates: seq[Operation]): seq[Operation] =
-  # The operations PROJ cannot run, not ballpark, that no runnable operation
-  # supersedes: PROJ would have used them where they apply.
-  for u in candidates:
-    if not u.available and not u.ballpark and not u.superseded(candidates):
-      result.add u
 
 func hasName(ops: seq[Operation]; name: string): bool =
   for o in ops:
@@ -191,9 +250,10 @@ proc searchOperations(c: CtxRef; source, target: Crs; area: Option[LonLatBox];
 proc candidatesOf(c: CtxRef; source, target: Crs; area: Option[LonLatBox];
     allowBallpark: bool): seq[Operation] =
   # What proj_create_crs_to_crs chooses from: first every operation with the
-  # grids PROJ knows counted as present, in PROJ's ranking; then those it
-  # finds when it drops the operations with a missing grid (a missing grid
-  # can bring in other routes, such as through WGS 84).
+  # grids PROJ knows counted as present, in PROJ's ranking (what it chooses
+  # from with onlyBest); then those it finds when it drops the operations
+  # with a missing grid (what it chooses from otherwise: a missing grid can
+  # bring in other routes, such as through WGS 84).
   searchOperations(c, source, target, area, allowBallpark,
     PROJ_GRID_AVAILABILITY_KNOWN_AVAILABLE, result)
   searchOperations(c, source, target, area, allowBallpark,
@@ -206,28 +266,166 @@ proc normalized(c: CtxRef; crs: Crs; what: string): Crs =
     raise failure(ProjOperationError, what, c, proj_context_errno(c.handle))
   result = toCrs(c, pj)
 
+# --------------------------------------------------------------- places --
+
+func parts(b: LonLatBox): (LonLatBox, Option[LonLatBox]) =
+  # b as one or two boxes that do not cross the antimeridian.
+  if b.west <= b.east:
+    (b, none(LonLatBox))
+  else:
+    (LonLatBox(west: b.west, south: b.south, east: 180, north: b.north),
+     some(LonLatBox(west: -180, south: b.south, east: b.east, north: b.north)))
+
+func meets(a, b: LonLatBox): bool =
+  # Two boxes that do not cross the antimeridian share a point.
+  a.west <= b.east and b.west <= a.east and a.south <= b.north and
+    b.south <= a.north
+
+func common(a, b: LonLatBox): LonLatBox =
+  # The intersection of two boxes that meet and do not cross the antimeridian.
+  LonLatBox(west: max(a.west, b.west), south: max(a.south, b.south),
+    east: min(a.east, b.east), north: min(a.north, b.north))
+
+func inside(p, a: LonLatBox): bool =
+  # p within a, neither crossing the antimeridian.
+  a.west <= p.west and p.east <= a.east and a.south <= p.south and
+    p.north <= a.north
+
+func covers(a: LonLatBox; p: LonLatBox): bool =
+  # a, which may cross the antimeridian, contains p, which does not.
+  let (a1, a2) = parts(a)
+  p.inside(a1) or (a2.isSome and p.inside(a2.get))
+
+func areaOf(op: Operation): LonLatBox {.inline.} =
+  # PROJ uses an operation of unknown area anywhere.
+  if op.area.isSome: op.area.get else: world
+
+func bestStated(ops: seq[Operation]; place: LonLatBox): Option[float] =
+  # The best stated accuracy of the runnable, non-ballpark operations whose
+  # area of use contains place (one box, not crossing the antimeridian).
+  for a in ops:
+    if a.available and not a.ballpark and a.accuracy.isSome and
+        a.areaOf.covers(place):
+      if result.isNone or a.accuracy.get < result.get:
+        result = a.accuracy
+  # (an operation of unknown accuracy cannot be compared)
+
+func anyRunnable(ops: seq[Operation]; place: LonLatBox): bool =
+  for a in ops:
+    if a.available and not a.ballpark and a.areaOf.covers(place):
+      return true
+  false
+
+func betterAt(u: Operation; ops: seq[Operation]; place: LonLatBox): bool =
+  # u, not runnable, is strictly better than every runnable operation where
+  # it applies in place (a box not crossing the antimeridian).
+  let (u1, u2) = parts(u.areaOf)
+  for part in [some(u1), u2]:
+    if part.isSome and part.get.meets(place):
+      let here = common(part.get, place)
+      let best = bestStated(ops, here)
+      if u.accuracy.isSome:
+        if best.isNone or u.accuracy.get < best.get:
+          return true
+      elif not anyRunnable(ops, here):
+        # Unknown accuracy, but nothing runnable and not a ballpark covers it.
+        return true
+  false
+
+func betterIn(ops: seq[Operation]; place: LonLatBox): seq[Operation] =
+  let (p1, p2) = parts(place)
+  for u in ops:
+    if not u.available and not u.ballpark and
+        (u.betterAt(ops, p1) or (p2.isSome and u.betterAt(ops, p2.get))):
+      result.add u
+
+# ---------------------------------------------------------------- axes --
+
+func isDegree(a: Axis): bool =
+  abs(a.unitFactor - PI / 180) < 1e-12
+
+proc isLonLatDegrees(c: CtxRef; crs: Crs; axes: seq[Axis]): bool =
+  # A geographic CRS in longitude, latitude degrees from Greenwich, whose
+  # coordinates are already what areas of use are given in.
+  let kind = proj_get_type(crs.pj)
+  result = (kind == PJ_TYPE_GEOGRAPHIC_2D_CRS or kind == PJ_TYPE_GEOGRAPHIC_3D_CRS) and
+    axes.len >= 2 and axes[0].direction == "east" and axes[0].isDegree and
+    axes[1].direction == "north" and axes[1].isDegree
+  if result:
+    let pm = proj_get_prime_meridian(c.handle, crs.pj)
+    if pm != nil:
+      var lon, factor: cdouble
+      var unit: ptr ConstChar
+      if proj_prime_meridian_get_parameters(c.handle, pm, addr lon, addr factor,
+          addr unit) != 0:
+        result = lon == 0
+      proj_destroy(pm)
+  c.clearLog()
+
+proc checkAxes(crs: Crs; axes: seq[Axis]) =
+  # Raises ProjAxisError unless axes are geocentric X, Y, Z, or east, north
+  # (and up) with angles in degrees.
+  var geocentric = axes.len == 3
+  for a in axes:
+    if a.direction notin ["geocentricX", "geocentricY", "geocentricZ"]:
+      geocentric = false
+  var why = ""
+  if geocentric:
+    discard
+  elif axes.len < 2 or axes[0].direction != "east" or axes[1].direction != "north":
+    why = "its axes are not east, north"
+  elif axes.len >= 3 and axes[2].direction != "up":
+    why = "its third axis is not up"
+  else:
+    for a in axes:
+      if a.angular and not a.isDegree:
+        why = "its angles are in " & a.unitName & ", not degrees"
+  if why.len > 0:
+    var dirs = ""
+    for a in axes:
+      if dirs.len > 0:
+        dirs.add ", "
+      dirs.add a.direction & " (" & a.unitName & ")"
+    raise (ref ProjAxisError)(msg: $crs & ": " & why & " (here: " & dirs &
+      "); pass allowOtherAxes = true to use it so")
+
 # ------------------------------------------------------------ creating --
 
 proc newTransformer*(source, target: Crs; area = none(LonLatBox);
-    allowBallpark = true; onlyBest = false): Transformer =
+    allowBallpark = true; onlyBest = false;
+    allowOtherAxes = false): Transformer =
   ## A transformer from `source` to `target`, which must come from the same
-  ## context. `area` narrows the operations to those whose area of use
-  ## meets it (and the accuracy report with them). `allowBallpark = false`
-  ## refuses ballpark operations. `onlyBest = true` refuses to fall back: a
-  ## point for which the best operation cannot run fails (`transform` raises,
-  ## the array form gives Inf), and creating fails when there is only one
-  ## operation and it cannot run. Raises `ProjOperationError` when there is
-  ## no operation, `ValueError` for an empty `Crs` or CRS of two contexts.
+  ## context.
   ##
-  ## The grids are looked up now: a grid directory added to the context later
-  ## needs a new transformer.
+  ## * `area` narrows the operations to those whose area of use meets it,
+  ##   and is the place `betterAnywhere` judges. Points outside it are still
+  ##   transformed, by what remains (see `Outcome`).
+  ## * `allowBallpark = false` refuses ballpark operations, and refuses a
+  ##   point outside the area of use of the operation PROJ would use for it
+  ##   (the transform raises, the array form gives +Inf and counts it
+  ##   failed): PROJ's last resort there is no better than a ballpark.
+  ## * `onlyBest = true` refuses to fall back: a point for which the
+  ##   best-ranked operation cannot run fails, and creating fails when there
+  ##   is only one operation and it cannot run.
+  ## * `allowOtherAxes = true` accepts a CRS whose normalized axes are not
+  ##   east, north (and up), or whose angles are not in degrees; refused with
+  ##   `ProjAxisError` otherwise (see the module documentation).
+  ##
+  ## Raises `ProjOperationError` when there is no operation, `ValueError` for
+  ## an empty `Crs` or CRS of two contexts. The grids are looked up now: a
+  ## grid directory added to the context later needs a new transformer.
+  ##
+  ## Making one costs what PROJ's search of operations costs, done twice:
+  ## with every grid PROJ knows of counted as present (for the report) and
+  ## without the missing ones (what it runs): 0.05 s for WGS 84 to UTM, 0.35 s
+  ## for NAD27 to NAD83, 3.5 s for WGS 84 to WGS 84 + EGM2008 height.
   runnableExamples:
     import nimProjStatic
     let ctx = newProjContext()
     let t = newTransformer(ctx.newCrs("EPSG:4326"), ctx.newCrs("EPSG:32614"))
     let p = t.transform(Coord(x: -99.0, y: 30.0)) # longitude, latitude
     doAssert abs(p.x - 500_000.0) < 1e-6          # on the central meridian
-    doAssert t.isBestAvailable
+    doAssert t.isBestAnywhere
   if source.isNil or target.isNil:
     raise newException(ValueError, "newTransformer: an empty Crs")
   let c = source.ctxOf
@@ -237,11 +435,18 @@ proc newTransformer*(source, target: Crs; area = none(LonLatBox);
   c.clearLog()
   let what = "no operation from " & $source & " to " & $target
   # The operations run between the CRS with normalized axes, so their names
-  # and accuracies are PROJ's own.
+  # and accuracies are PROJ's own for those.
   let src = normalized(c, source, what)
   let dst = normalized(c, target, what)
+  let srcAxes = src.axes
+  let dstAxes = dst.axes
+  if not allowOtherAxes:
+    checkAxes(source, srcAxes)
+    checkAxes(target, dstAxes)
   let candidates = candidatesOf(c, src, dst, area, allowBallpark)
-  let skipped = skippedOf(candidates)
+  if candidates.len > int(high(int16)):
+    raise (ref ProjOperationError)(msg: what & ": more than " & $high(int16) &
+      " operations")
   var pa: ptr PJ_AREA = nil
   if area.isSome:
     let a = area.get
@@ -250,18 +455,35 @@ proc newTransformer*(source, target: Crs; area = none(LonLatBox);
   let opts = allocCStringArray([
     if allowBallpark: "ALLOW_BALLPARK=YES" else: "ALLOW_BALLPARK=NO",
     if onlyBest: "ONLY_BEST=YES" else: "ONLY_BEST=NO"])
-  let pj = proj_create_crs_to_crs_from_pj(c.handle, src.pj, dst.pj, pa, opts)
+  let pj = proj_create_crs_to_crs_from_pj(c.handle, src.pj, dst.pj, pa,
+    opts.toConst)
   deallocCStringArray(opts)
   if pa != nil:
     proj_area_destroy(pa)
   if pj == nil:
     raise failure(ProjOperationError, what, c, proj_context_errno(c.handle))
+  # Before any transform PROJ names the operation it will use when it can
+  # use only one; else "unavailable until proj_trans is called".
+  var fixed = -1
+  let first = cstr(proj_pj_info(pj).description)
+  for i, op in candidates:
+    if op.name == first:
+      fixed = i
   c.clearLog()
+  let better = betterIn(candidates, if area.isSome: area.get else: world)
   result = Transformer(h: OpHandle(ctx: c, pj: pj), source: source,
-    target: target, candidates: candidates, skipped: skipped)
+    target: target, normal: [src, dst], axes: [srcAxes, dstAxes],
+    degrees: [isLonLatDegrees(c, src, srcAxes), isLonLatDegrees(c, dst, dstAxes)],
+    geocentric: [proj_get_type(src.pj) == PJ_TYPE_GEOCENTRIC_CRS,
+      proj_get_type(dst.pj) == PJ_TYPE_GEOCENTRIC_CRS],
+    height: [srcAxes.len >= 3, dstAxes.len >= 3], area: area,
+    allowBallpark: allowBallpark, fixed: fixed, candidates: candidates,
+    better: better, st: (ref TransformState)(current: -1, lastIndex: -1,
+      last: Outcome(operation: -1)))
 
 proc newTransformer*(ctx: ProjContext; source, target: string;
-    area = none(LonLatBox); allowBallpark = true; onlyBest = false): Transformer =
+    area = none(LonLatBox); allowBallpark = true; onlyBest = false;
+    allowOtherAxes = false): Transformer =
   ## A transformer between the CRS that `source` and `target` describe (see
   ## `newCrs`). Raises `ProjDefinitionError` for a definition PROJ cannot
   ## read, else as the other `newTransformer`.
@@ -271,87 +493,362 @@ proc newTransformer*(ctx: ProjContext; source, target: string;
     let t = ctx.newTransformer("EPSG:4326", "EPSG:3857")
     doAssert abs(t.transform(Coord(x: 1.0, y: 0.0)).x - 111_319.49) < 0.01
   result = newTransformer(ctx.newCrs(source), ctx.newCrs(target), area,
-    allowBallpark, onlyBest)
+    allowBallpark, onlyBest, allowOtherAxes)
 
 # ------------------------------------------------------------ reporting --
 
+template ctxChecked(t: Transformer): CtxRef =
+  let c = t.h.ctx
+  assert c != nil, "use of a moved-from Transformer"
+  c.checkThread()
+  c
+
 proc source*(t: Transformer): Crs {.inline.} =
-  ## The CRS coordinates are transformed from.
+  ## The CRS coordinates are transformed from, as given.
   t.source
 
 proc target*(t: Transformer): Crs {.inline.} =
-  ## The CRS coordinates are transformed to.
+  ## The CRS coordinates are transformed to, as given.
   t.target
+
+proc sourceAxes*(t: Transformer): lent seq[Axis] {.inline.} =
+  ## The axes of the source coordinates, in the order used here (x, y, z).
+  t.axes[0]
+
+proc targetAxes*(t: Transformer): lent seq[Axis] {.inline.} =
+  ## The axes of the target coordinates, in the order used here (x, y, z).
+  t.axes[1]
+
+proc area*(t: Transformer): Option[LonLatBox] {.inline.} =
+  ## The area of interest it was made with.
+  t.area
+
+proc heightUntransformed*(t: Transformer): bool {.inline.} =
+  ## True when the target CRS has a height and the source CRS has none (WGS
+  ## 84 to WGS 84 + EGM2008 height): the z out of `transform` is the z given,
+  ## not a height in the target CRS. `inverse` the other way round. Counted
+  ## per point in `Outcome.heightUntransformed`.
+  t.height[1] and not t.height[0]
 
 proc candidates*(t: Transformer): lent seq[Operation] {.inline.} =
   ## Every operation PROJ considered from `source` to `target` (within the
-  ## area of interest, if one was given), best first as PROJ ranks them,
-  ## including those it cannot run (`available == false`). For each point PROJ
-  ## uses the first available one whose area of use holds the point.
+  ## area of interest, if one was given), as PROJ ranks them, including those
+  ## it cannot run (`available == false`).
+  ##
+  ## For each point PROJ takes, among the operations it runs whose area of
+  ## use (a bounding box, in the source CRS) holds the point, the one with
+  ## the best stated accuracy, and between equals the one with the smallest
+  ## area; if that one fails for the point it retries with the next (twice).
+  ## A ballpark operation's area is the world: it is taken where nothing
+  ## better holds the point. When no area holds it (no ballpark), PROJ uses
+  ## the first operation that needs no grid, wherever that is meant for.
+  ## `Outcome` reports which, per call or per point.
   t.candidates
 
-proc skippedBetter*(t: Transformer): lent seq[Operation] {.inline.} =
-  ## The operations PROJ would have used where they apply but cannot run,
-  ## because a grid file is missing (see their `grids`), and that no
-  ## operation PROJ can run matches: none with an area of use covering theirs
-  ## and an accuracy as good. Empty when the transformer is the best PROJ
-  ## knows over its whole area. Ballpark operations are never listed.
-  t.skipped
+proc betterAnywhere*(t: Transformer): lent seq[Operation] {.inline.} =
+  ## The operations PROJ cannot run, because a grid file is missing (see
+  ## their `grids`), that would be strictly more accurate somewhere in the
+  ## transformer's `area` than every operation it can run there (or that
+  ## would replace no operation at all there, a ballpark or one outside its
+  ## area). Without an `area`, "somewhere" is anywhere in the world: a
+  ## missing Alaska grid is listed for a transformer used in Texas. Use
+  ## `betterIn` or `betterAt` for the place of the work. Ballpark operations
+  ## are never listed; equal stated accuracy is not better.
+  t.better
 
-proc isBestAvailable*(t: Transformer): bool {.inline.} =
-  ## True when no better operation was skipped for a missing grid
-  ## (`skippedBetter` is empty).
-  t.skipped.len == 0
+proc isBestAnywhere*(t: Transformer): bool {.inline.} =
+  ## True when `betterAnywhere` is empty: no operation skipped for a missing
+  ## grid would be more accurate anywhere in the transformer's `area` (the
+  ## world when none was given).
+  t.better.len == 0
 
-proc missingGrids*(t: Transformer): seq[GridUse] =
-  ## The grid files missing for the operations in `skippedBetter`, each once,
-  ## in that order. Put one in a grid directory of the context
-  ## (`addGridDirectory`) and make a new transformer to use it.
-  for op in t.skipped:
+proc missingGrids*(ops: openArray[Operation]): seq[GridUse] =
+  ## The missing grid files of `ops`, each once, in that order. Put one in a
+  ## grid directory of the context (`addGridDirectory`) and make a new
+  ## transformer to use it.
+  for op in ops:
     for g in op.grids:
-      if not g.available and not result.anyIt(it.name == g.name):
-        result.add g
+      if not g.available:
+        var seen = false
+        for r in result:
+          if r.name == g.name:
+            seen = true
+        if not seen:
+          result.add g
 
-proc lastUsedOperation*(t: Transformer): Option[Operation] =
-  ## The operation PROJ used for the last point transformed (the last of an
-  ## array), with its accuracy; none before the first transform. Points far
-  ## apart may use different operations: ask after each point that matters.
-  let op = proj_trans_get_last_used_operation(t.h.pj)
-  if op == nil:
-    result = none(Operation)
+proc missingGridsAnywhere*(t: Transformer): seq[GridUse] =
+  ## `missingGrids` of `betterAnywhere`.
+  missingGrids(t.better)
+
+proc betterIn*(t: Transformer; place: LonLatBox): seq[Operation] =
+  ## The operations PROJ cannot run for a missing grid that would be
+  ## strictly more accurate somewhere in `place` than every operation it can
+  ## run there: `betterAnywhere` judged for `place`.
+  runnableExamples:
+    import nimProjStatic
+    let ctx = newProjContext()
+    let t = ctx.newTransformer("EPSG:4267", "EPSG:4269") # NAD27 -> NAD83
+    let texas = LonLatBox(west: -100, south: 29, east: -97, north: 32)
+    doAssert t.betterIn(texas).missingGrids.len > 0 # no us_noaa_conus.tif
+  betterIn(t.candidates, place)
+
+# ------------------------------------------------------- longitude, latitude --
+
+proc lonLatOp(c: CtxRef; crs: Crs): OpHandle =
+  # crs -> longitude, latitude in degrees from Greenwich on its ellipsoid,
+  # as PROJ itself judges areas of use (src/crs_to_crs.cpp).
+  result = OpHandle(ctx: c, pj: nil)
+  let geod = proj_crs_get_geodetic_crs(c.handle, crs.pj)
+  if geod != nil:
+    let datum = proj_crs_get_datum_forced(c.handle, geod)
+    proj_destroy(geod)
+    if datum != nil:
+      let ellps = proj_get_ellipsoid(c.handle, datum)
+      proj_destroy(datum)
+      if ellps != nil:
+        var a, b, rf: cdouble
+        var computed: cint
+        discard proj_ellipsoid_get_parameters(c.handle, ellps, addr a, addr b,
+          addr computed, addr rf)
+        let cs = proj_create_ellipsoidal_2D_cs(c.handle,
+          PJ_ELLPS2D_LONGITUDE_LATITUDE, nil, 0)
+        let geog = proj_create_geographic_crs(c.handle, "longitude, latitude",
+          "unnamed datum", proj_get_name(ellps), a, rf,
+          "Reference prime meridian", 0, nil, 0, cs)
+        proj_destroy(cs)
+        proj_destroy(ellps)
+        if geog != nil:
+          let opts = allocCStringArray(["ALLOW_BALLPARK=YES", "ONLY_BEST=NO"])
+          result.pj = proj_create_crs_to_crs_from_pj(c.handle, crs.pj, geog,
+            nil, opts.toConst)
+          deallocCStringArray(opts)
+          proj_destroy(geog)
+  c.clearLog()
+
+func normalLon(lon: float): float =
+  result = lon
+  if result > 180 or result < -180:
+    result = floorMod(result + 180, 360) - 180
+
+proc lonLatOpOf(t: Transformer; side: int): ptr PJ =
+  let st = t.st
+  if not st.lonLatMade[side]:
+    st.lonLat[side] = lonLatOp(t.h.ctx, t.normal[side])
+    st.lonLatMade[side] = true
+  st.lonLat[side].pj
+
+proc lonLat(t: Transformer; side: int; c: PJ_COORD; lon, lat: var float): bool =
+  # The point c of the source (side 0) or target (1) in longitude, latitude
+  # degrees; false when it cannot be told.
+  if t.degrees[side]:
+    lon = normalLon(c.v[0])
+    lat = c.v[1]
+    result = true
   else:
-    try:
-      result = some(operationOf(t.h.ctx, op))
-    finally:
-      proj_destroy(op)
+    let pj = t.lonLatOpOf(side)
+    result = false
+    if pj != nil:
+      let r = proj_trans(pj, PJ_FWD, c)
+      if finite(r.v[0]) and finite(r.v[1]):
+        lon = normalLon(r.v[0])
+        lat = r.v[1]
+        result = true
+
+proc reproject(t: Transformer; side: int; w, s, e, n: float): array[4, float] =
+  # The box w, s, e, n (degrees, not across the antimeridian) in the CRS of
+  # side: the extent of 21 points along each edge, as PROJ's reproject_bbox.
+  result = [-Inf, -Inf, Inf, Inf]
+  if not (w == -180 and e == 180 and s == -90 and n == 90):
+    let pj = t.lonLatOpOf(side)
+    if pj != nil:
+      result = [Inf, Inf, -Inf, -Inf]
+      const steps = 20
+      for j in 0 .. steps:
+        let lon = w + float(j) * (e - w) / steps
+        let lat = s + float(j) * (n - s) / steps
+        for (x, y) in [(lon, s), (lon, n), (w, lat), (e, lat)]:
+          var c: PJ_COORD
+          c.v = [x, y, 0.0, NoEpoch]
+          let r = proj_trans(pj, PJ_INV, c)
+          if finite(r.v[0]) and finite(r.v[1]):
+            result = [min(result[0], r.v[0]), min(result[1], r.v[1]),
+              max(result[2], r.v[0]), max(result[3], r.v[1])]
+
+proc boxOf(t: Transformer; i, side: int): lent CrsBox =
+  let st = t.st
+  if st.boxes[side].len == 0:
+    st.boxes[side].setLen t.candidates.len
+  if not st.boxes[side][i].made:
+    let a = t.candidates[i].areaOf
+    var b = CrsBox(made: true)
+    if t.geocentric[side] or t.degrees[side]:
+      # PROJ compares a geocentric point's longitude, latitude; for a CRS in
+      # longitude, latitude degrees its reprojection changes nothing.
+      let (a1, a2) = parts(a)
+      b.box[0] = [a1.west, a1.south, a1.east, a1.north]
+      b.n = 1
+      if a2.isSome:
+        b.box[1] = [a2.get.west, a2.get.south, a2.get.east, a2.get.north]
+        b.n = 2
+    elif a.west <= a.east:
+      b.box[0] = t.reproject(side, a.west, a.south, a.east, a.north)
+      b.n = 1
+    else:
+      b.box[0] = t.reproject(side, a.west, a.south, 180, a.north)
+      b.box[1] = t.reproject(side, -180, a.south, a.east, a.north)
+      b.n = 2
+    st.boxes[side][i] = b
+    t.h.ctx.clearLog()
+  st.boxes[side][i]
+
+proc inArea(t: Transformer; i, side: int; c: PJ_COORD): bool =
+  # The point c, in the CRS of side, is within candidate i's area of use as
+  # PROJ judges it to choose an operation (src/trans.cpp,
+  # pj_get_suggested_operation).
+  let b = t.boxOf(i, side)
+  var x = c.v[0]
+  var y = c.v[1]
+  if t.geocentric[side]:
+    var lon, lat: float
+    if not t.lonLat(side, c, lon, lat):
+      return true # cannot be told
+    x = lon
+    y = lat
+  result = false
+  for k in 0 ..< b.n:
+    let r = b.box[k]
+    if (x >= r[0] and y >= r[1] and x <= r[2] and y <= r[3]) or
+        (t.degrees[side] and y >= r[1] and y <= r[3] and
+          normalLon(x) >= r[0] and normalLon(x) <= r[2]):
+      return true
+
+proc betterAt*(t: Transformer; p: Coord): seq[Operation] =
+  ## `betterIn` for the point `p`, given in the source CRS. Raises
+  ## `ProjTransformError` when `p` has no longitude and latitude.
+  var c: PJ_COORD
+  c.v = [p.x, p.y, p.z, p.t]
+  discard t.ctxChecked
+  var lon, lat: float
+  if not t.lonLat(0, c, lon, lat):
+    t.h.ctx.clearLog()
+    raise (ref ProjTransformError)(msg: "no longitude and latitude for (" &
+      $p.x & ", " & $p.y & ")")
+  t.h.ctx.clearLog()
+  betterIn(t.candidates, LonLatBox(west: lon, south: lat, east: lon, north: lat))
+
+proc betterIn*(t: Transformer; x, y: openArray[float]): seq[Operation] =
+  ## `betterIn` for the bounding box, in longitude and latitude, of the
+  ## points (`x[i]`, `y[i]`) given in the source CRS (not across the
+  ## antimeridian; points without a longitude and latitude are left out).
+  ## Raises `ValueError` when `x` and `y` differ in length.
+  if x.len != y.len:
+    raise newException(ValueError, "coordinate arrays of different lengths: " &
+      $x.len & ", " & $y.len)
+  discard t.ctxChecked
+  var box = LonLatBox(west: Inf, south: Inf, east: -Inf, north: -Inf)
+  for i in 0 ..< x.len:
+    var c: PJ_COORD
+    c.v = [x[i], y[i], 0.0, NoEpoch]
+    var lon, lat: float
+    if t.lonLat(0, c, lon, lat):
+      box = LonLatBox(west: min(box.west, lon), south: min(box.south, lat),
+        east: max(box.east, lon), north: max(box.north, lat))
+  t.h.ctx.clearLog()
+  if box.west <= box.east:
+    result = betterIn(t.candidates, box)
 
 # --------------------------------------------------------- transforming --
 
+proc identify(t: Transformer): int =
+  # The candidate PROJ used for the point it just transformed: the one it
+  # last said it switched to (`track`), or the only one it has.
+  result = t.fixed
+  if result < 0:
+    let c = t.h.ctx
+    let st = t.st
+    if c.opChanged:
+      st.current = -2 # not among the candidates (never seen)
+      for i, op in t.candidates:
+        if op.name == c.opName:
+          st.current = i
+          break
+    result = st.current
+
+proc onePoint(t: Transformer; dir: PJ_DIRECTION; c: var PJ_COORD; hasZ: bool;
+    o: var Outcome): int =
+  # Transforms c in place and records it in o; returns the candidate used,
+  # -1 when it failed or was refused, -2 for one not among the candidates.
+  let input = c
+  inc o.points
+  track(t.h.ctx):
+    c = proj_trans(t.h.pj, dir, c)
+  if not (finite(c.v[0]) and finite(c.v[1]) and finite(c.v[2])):
+    inc o.failed
+    return -1
+  result = t.identify()
+  if result >= 0:
+    let op = addr t.candidates[result]
+    if not t.inArea(result, (if dir == PJ_FWD: 0 else: 1), input):
+      inc o.outsideArea
+      if not t.allowBallpark:
+        c.v = [Inf, Inf, Inf, input.v[3]]
+        inc o.failed
+        return -1
+    if op.ballpark:
+      inc o.ballpark
+    if op.timeDependent and input.v[3] == NoEpoch:
+      inc o.noEpoch
+    if op.accuracy.isNone:
+      inc o.unknownAccuracy
+    elif o.worstAccuracy.isNone or op.accuracy.get > o.worstAccuracy.get:
+      o.worstAccuracy = op.accuracy
+  else:
+    inc o.unknownAccuracy
+  if hasZ and t.height[if dir == PJ_FWD: 1 else: 0] and
+      not t.height[if dir == PJ_FWD: 0 else: 1]:
+    inc o.heightUntransformed
+  if o.operation == -1 and not o.mixed and o.points - o.failed == 1:
+    o.operation = result
+  elif result != o.operation and not o.mixed:
+    o.mixed = true
+    o.operation = -1
+
 proc transformPoint(t: Transformer; p: Coord; dir: PJ_DIRECTION): Coord =
-  var c: PJ_COORD
-  c.v = [p.x, p.y, p.z, Inf] # no time, as proj_trans_generic without one
-  t.h.ctx.clearLog()
+  let ctx = t.ctxChecked
+  ctx.clearLog()
   proj_errno_reset(t.h.pj)
-  let r = proj_trans(t.h.pj, dir, c)
-  if not (finite(r.v[0]) and finite(r.v[1]) and finite(r.v[2])):
+  var c: PJ_COORD
+  c.v = [p.x, p.y, p.z, p.t]
+  var o = Outcome(operation: -1)
+  let used = t.onePoint(dir, c, true, o)
+  t.st.last = o
+  t.st.lastIndex = used
+  if o.failed > 0:
     let what = "cannot transform (" & $p.x & ", " & $p.y & ", " & $p.z & ")" &
       (if dir == PJ_INV: " backwards" else: "")
-    if not (finite(p.x) and finite(p.y) and finite(p.z)):
-      t.h.ctx.clearLog()
+    if not (finite(p.x) and finite(p.y) and finite(p.z)) or p.t.isNaN:
+      ctx.clearLog()
       raise (ref ProjTransformError)(msg: what & ": not a finite number")
-    raise failure(ProjTransformError, what, t.h.ctx, proj_errno(t.h.pj))
-  result = Coord(x: r.v[0], y: r.v[1], z: r.v[2])
+    if o.outsideArea > 0:
+      ctx.clearLog()
+      raise (ref ProjTransformError)(msg: what & ": outside the area of use " &
+        "of every operation (refused: allowBallpark = false)")
+    raise failure(ProjTransformError, what, ctx, proj_errno(t.h.pj))
+  ctx.clearLog()
+  result = Coord(x: c.v[0], y: c.v[1], z: c.v[2], t: c.v[3])
 
 proc transform*(t: Transformer; p: Coord): Coord =
   ## `p` in the target CRS. Raises `ProjTransformError` when PROJ cannot
   ## transform it (outside the projection's or every operation's domain, a
-  ## NaN or infinite coordinate in).
+  ## NaN or infinite coordinate in), or when `allowBallpark = false` refuses
+  ## it. `lastOutcome` tells how it was transformed.
   runnableExamples:
     import nimProjStatic
     let ctx = newProjContext()
     let t = ctx.newTransformer("EPSG:4326", "EPSG:32614")
     let p = t.transform(Coord(x: -99.0, y: 0.0))
     doAssert abs(p.x - 500_000.0) < 1e-6 and abs(p.y) < 1e-6
+    doAssert t.lastOutcome.failed == 0 and t.lastOutcome.ballpark == 0
   transformPoint(t, p, PJ_FWD)
 
 proc inverse*(t: Transformer; p: Coord): Coord =
@@ -365,51 +862,158 @@ proc inverse*(t: Transformer; p: Coord): Coord =
     doAssert abs(p.x + 99.0) < 1e-9 and abs(p.y) < 1e-9
   transformPoint(t, p, PJ_INV)
 
-proc transformArrays(t: Transformer; dir: PJ_DIRECTION;
-    x, y: var openArray[float]; hasZ: bool; z: ptr float; nz: int): int =
-  if x.len != y.len or (hasZ and nz != x.len):
-    raise newException(ValueError, "coordinate arrays of different lengths: " &
-      $x.len & ", " & $y.len & (if hasZ: ", " & $nz else: ""))
-  if x.len == 0:
-    return 0
-  let n = csize_t(x.len)
-  let step = csize_t(sizeof(float))
-  t.h.ctx.clearLog()
-  proj_errno_reset(t.h.pj)
-  discard proj_trans_generic(t.h.pj, dir, addr x[0], step, n, addr y[0], step, n,
-    z, (if hasZ: step else: 0), (if hasZ: n else: 0), nil, 0, 0)
-  t.h.ctx.clearLog() # each failed point is logged; the count says how many
-  proj_errno_reset(t.h.pj)
-  result = 0
-  for i in 0 ..< x.len:
-    if not (finite(x[i]) and finite(y[i])):
-      inc result
+proc lastOutcome*(t: Transformer): Outcome {.inline.} =
+  ## The `Outcome` of the last call to `transform` or `inverse` (point or
+  ## arrays); all zero, with `operation == -1`, before the first.
+  t.st.last
 
-proc transform*(t: Transformer; x, y: var openArray[float]): int =
-  ## Transforms the points (`x[i]`, `y[i]`) in place, with z = 0, and returns
-  ## how many could not be transformed. Such a point comes out as +Inf
-  ## (PROJ's HUGE_VAL) in x and y, or NaN for a NaN in. Allocates nothing.
-  ## Raises `ValueError` when `x` and `y` differ in length.
+proc lastUsedOperation*(t: Transformer): Option[Operation] =
+  ## The operation used for the last point transformed (the last of an
+  ## array), with its accuracy; none before the first transform and when that
+  ## point failed or was refused. Points far apart may use different
+  ## operations: see `Outcome`, or the array forms with `used`.
+  let i = t.st.lastIndex
+  if i >= 0: some(t.candidates[i]) else: none(Operation)
+
+proc transformArrays(t: Transformer; dir: PJ_DIRECTION;
+    x, y: var openArray[float]; z: ptr UncheckedArray[float]; nz: int;
+    times: ptr UncheckedArray[float]; nt: int; epoch: float;
+    used: ptr UncheckedArray[int16]; nu: int): Outcome =
+  # nz, nt, nu: -1 when not given.
+  if x.len != y.len or (nz >= 0 and nz != x.len) or (nt >= 0 and nt != x.len) or
+      (nu >= 0 and nu != x.len):
+    var lens = $x.len & ", " & $y.len
+    for n in [nz, nt, nu]:
+      if n >= 0: lens.add ", " & $n
+    raise newException(ValueError, "coordinate arrays of different lengths: " &
+      lens)
+  let ctx = t.ctxChecked
+  ctx.clearLog()
+  proj_errno_reset(t.h.pj)
+  result = Outcome(operation: -1)
+  var last = -1
+  for i in 0 ..< x.len:
+    var c: PJ_COORD
+    c.v = [x[i], y[i], (if nz >= 0: z[i] else: 0.0),
+      (if nt >= 0: times[i] else: epoch)]
+    last = t.onePoint(dir, c, nz >= 0, result)
+    x[i] = c.v[0]
+    y[i] = c.v[1]
+    if nz >= 0:
+      z[i] = c.v[2]
+    if nu >= 0:
+      used[i] = int16(last)
+  ctx.clearLog() # each failed point is logged; the outcome counts them
+  proj_errno_reset(t.h.pj)
+  t.st.last = result
+  t.st.lastIndex = last
+
+template zPtr(z: openArray[float]): ptr UncheckedArray[float] =
+  (if z.len > 0: cast[ptr UncheckedArray[float]](addr z[0]) else: nil)
+
+template usedPtr(u: openArray[int16]): ptr UncheckedArray[int16] =
+  (if u.len > 0: cast[ptr UncheckedArray[int16]](addr u[0]) else: nil)
+
+proc transform*(t: Transformer; x, y: var openArray[float];
+    epoch = NoEpoch): Outcome =
+  ## Transforms the points (`x[i]`, `y[i]`) in place, with z = 0 and the
+  ## epoch `epoch` for all. A point that fails comes out as +Inf (PROJ's
+  ## HUGE_VAL) in x and y, or NaN for a NaN in. Allocates nothing. Raises
+  ## `ValueError` when the arrays differ in length.
   runnableExamples:
     import nimProjStatic
     let ctx = newProjContext()
     let t = ctx.newTransformer("EPSG:4326", "EPSG:32614")
     var xs = [-99.0, -99.0, 0.0]
     var ys = [0.0, 10.0, 200.0] # latitude 200 cannot be transformed
-    doAssert t.transform(xs, ys) == 1
+    let o = t.transform(xs, ys)
+    doAssert o.points == 3 and o.failed == 1
     doAssert abs(xs[0] - 500_000.0) < 1e-6
     doAssert xs[2] == Inf
-  transformArrays(t, PJ_FWD, x, y, false, nil, 0)
+  transformArrays(t, PJ_FWD, x, y, nil, -1, nil, -1, epoch, nil, -1)
 
-proc transform*(t: Transformer; x, y, z: var openArray[float]): int =
+proc transform*(t: Transformer; x, y, z: var openArray[float];
+    epoch = NoEpoch): Outcome =
   ## As the two-array `transform`, with heights `z` transformed too (a point
   ## that fails comes out as +Inf in z as well).
-  transformArrays(t, PJ_FWD, x, y, true, (if z.len > 0: addr z[0] else: nil), z.len)
+  transformArrays(t, PJ_FWD, x, y, z.zPtr, z.len, nil, -1, epoch, nil, -1)
 
-proc inverse*(t: Transformer; x, y: var openArray[float]): int =
+proc transform*(t: Transformer; x, y, z: var openArray[float];
+    epochs: openArray[float]): Outcome =
+  ## As the three-array `transform`, with an epoch per point (`NoEpoch` for
+  ## none).
+  transformArrays(t, PJ_FWD, x, y, z.zPtr, z.len, epochs.zPtr, epochs.len,
+    NoEpoch, nil, -1)
+
+proc transform*(t: Transformer; x, y: var openArray[float];
+    used: var openArray[int16]; epoch = NoEpoch): Outcome =
+  ## As the two-array `transform`, and sets `used[i]` to the index in
+  ## `candidates` of the operation used for point i, or -1 when it failed or
+  ## was refused.
+  runnableExamples:
+    import nimProjStatic
+    let ctx = newProjContext()
+    let t = ctx.newTransformer("EPSG:4267", "EPSG:4269") # NAD27 -> NAD83
+    var xs = [-99.0, 10.0] # Texas, and Europe
+    var ys = [30.0, 50.0]
+    var used: array[2, int16]
+    let o = t.transform(xs, ys, used)
+    doAssert o.failed == 0 and o.ballpark == 1 and o.mixed
+    doAssert t.candidates[used[1]].ballpark
+  transformArrays(t, PJ_FWD, x, y, nil, -1, nil, -1, epoch, used.usedPtr,
+    used.len)
+
+proc transform*(t: Transformer; x, y, z: var openArray[float];
+    used: var openArray[int16]; epoch = NoEpoch): Outcome =
+  ## As the three-array `transform`, with `used` as in the two-array one.
+  transformArrays(t, PJ_FWD, x, y, z.zPtr, z.len, nil, -1, epoch, used.usedPtr,
+    used.len)
+
+proc transform*(t: Transformer; x, y, z: var openArray[float];
+    epochs: openArray[float]; used: var openArray[int16]): Outcome =
+  ## As the three-array `transform` with an epoch per point, with `used` as
+  ## in the two-array one.
+  transformArrays(t, PJ_FWD, x, y, z.zPtr, z.len, epochs.zPtr, epochs.len,
+    NoEpoch, used.usedPtr, used.len)
+
+proc inverse*(t: Transformer; x, y: var openArray[float];
+    epoch = NoEpoch): Outcome =
   ## As the two-array `transform`, from the target CRS back to the source.
-  transformArrays(t, PJ_INV, x, y, false, nil, 0)
+  transformArrays(t, PJ_INV, x, y, nil, -1, nil, -1, epoch, nil, -1)
 
-proc inverse*(t: Transformer; x, y, z: var openArray[float]): int =
+proc inverse*(t: Transformer; x, y, z: var openArray[float];
+    epoch = NoEpoch): Outcome =
   ## As the three-array `transform`, from the target CRS back to the source.
-  transformArrays(t, PJ_INV, x, y, true, (if z.len > 0: addr z[0] else: nil), z.len)
+  transformArrays(t, PJ_INV, x, y, z.zPtr, z.len, nil, -1, epoch, nil, -1)
+
+proc inverse*(t: Transformer; x, y, z: var openArray[float];
+    epochs: openArray[float]): Outcome =
+  ## As `transform` with an epoch per point, from the target CRS back.
+  transformArrays(t, PJ_INV, x, y, z.zPtr, z.len, epochs.zPtr, epochs.len,
+    NoEpoch, nil, -1)
+
+proc inverse*(t: Transformer; x, y: var openArray[float];
+    used: var openArray[int16]; epoch = NoEpoch): Outcome =
+  ## As `transform` with `used`, from the target CRS back to the source.
+  transformArrays(t, PJ_INV, x, y, nil, -1, nil, -1, epoch, used.usedPtr,
+    used.len)
+
+proc inverse*(t: Transformer; x, y, z: var openArray[float];
+    used: var openArray[int16]; epoch = NoEpoch): Outcome =
+  ## As `transform` with heights and `used`, from the target CRS back.
+  transformArrays(t, PJ_INV, x, y, z.zPtr, z.len, nil, -1, epoch, used.usedPtr,
+    used.len)
+
+proc inverse*(t: Transformer; x, y, z: var openArray[float];
+    epochs: openArray[float]; used: var openArray[int16]): Outcome =
+  ## As `transform` with an epoch per point and `used`, from the target CRS
+  ## back to the source.
+  transformArrays(t, PJ_INV, x, y, z.zPtr, z.len, epochs.zPtr, epochs.len,
+    NoEpoch, used.usedPtr, used.len)
+
+func isClean*(o: Outcome): bool =
+  ## No point failed, and none went through a ballpark operation, an
+  ## operation outside its area of use, a time-dependent one without an
+  ## epoch, or one of unknown accuracy, nor kept an untransformed height.
+  o.failed == 0 and o.ballpark == 0 and o.outsideArea == 0 and o.noEpoch == 0 and
+    o.heightUntransformed == 0 and o.unknownAccuracy == 0

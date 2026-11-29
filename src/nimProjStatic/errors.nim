@@ -5,6 +5,8 @@
 ## kind of failure. Arguments this package itself refuses (arrays of different
 ## lengths, objects of two contexts, a grid directory that does not exist)
 ## raise `ValueError`. Nothing here raises a `Defect` for bad input.
+## `ProjThreadError` is raised by any call that uses an object on another
+## thread than the one that made its context.
 
 type
   ProjError* = object of CatchableError
@@ -26,3 +28,13 @@ type
   ProjTransformError* = object of ProjError
     ## A coordinate that could not be transformed: outside the area of the
     ## projection or of a grid, not a number, or with no operation for it.
+
+  ProjThreadError* = object of ProjError
+    ## A context, CRS or transformer used on another thread than the one that
+    ## made the context. Each thread needs its own (`newProjContext`).
+
+  ProjAxisError* = object of ProjError
+    ## A transformer refused because a CRS's coordinates, put in this
+    ## package's order, would not be east, north (and up) in degrees or the
+    ## CRS's own linear unit: a south- or west-oriented projected CRS, or a
+    ## geographic CRS in grads. See `newTransformer`'s `allowOtherAxes`.
