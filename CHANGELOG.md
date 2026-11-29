@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+- Fixed: a point that failed hid the operation PROJ moved to, so the next point on that
+  operation was reported with the previous one (a 24 m operation as NADCON's 0.15 m).
+- `allowBallpark = false` refuses only where PROJ took its last resort; a sole operation is
+  no longer refused outside its stated area (`outsideArea` still counts it).
+  `refuseOutsideArea = true` refuses every point outside the stated area. The world is
+  unbounded, as in PROJ. A geocentric CRS no longer counts as an untransformed height.
+  `used`/`Outcome.operation` -2 is documented.
+- Every call checks the thread (the accessors and `isNil` too). A default or moved-from
+  `ProjContext`, `Crs` or `Transformer` raises `AssertionDefect`, also with `-d:danger`;
+  `isNil` for `ProjContext` and `Transformer`.
+- A link in a grid directory is followed only to a place below a grid directory.
+- PROJ's user directory is set (no `$HOME` probe); the bundled SQLite is built with
+  `SQLITE_TEMP_STORE=3` and `SQLITE_OMIT_RANDOMNESS` (no `/var/tmp`, no `/dev/urandom`).
+- `build.sh` (recipe 3): curl or wget, stalled downloads abandoned, retries on every error
+  with curl 7.71+, SQLite's mirrors, `NIMPROJSTATIC_MIRROR`, `--download`, `--stamp`; a
+  complete build in a read-only package folder is used; a lock with the owner's pid and
+  start time, removed when stale by one waiter only. With `-d:nimProjStaticDir` and a
+  finished build there no shell is run. `nim docs` documents the public modules only.
+  THIRD-PARTY.md: the run-time libraries zig links into Windows programs.
 - `newTransformer` no longer runs the full operation search (every grid PROJ knows of
   counted as present); the first report that needs it does (`candidates`, `betterAt`,
   `betterIn`, `betterAnywhere`, `isBestAnywhere`, `missingGridsAnywhere`), or creation with

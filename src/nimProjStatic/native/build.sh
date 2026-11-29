@@ -2,7 +2,7 @@
 # Builds PROJ as static libraries, with its database (proj.db) embedded, for
 # one target, from pinned source releases checked by SHA-256.
 #
-#   sh build.sh [--where] [--quiet] [TARGET] [OUTDIR]
+#   sh build.sh [--where | --download | --stamp] [--quiet] [TARGET] [OUTDIR]
 #
 # The Nim code runs this by itself during compilation when the libraries for
 # the target are missing; running it by hand (or `nim buildNative`) does the
@@ -19,6 +19,9 @@
 # --where  Build nothing: print where the build is (or would be) and whether it
 #          is complete, as the lines "nimProjStatic-dir: DIR" and
 #          "nimProjStatic-state: complete|missing".
+# --download  Only download the pinned sources into the build folder's
+#          downloads/ and check them (to build later without the network).
+# --stamp  Print the BUILD-INFO a finished build of this recipe has.
 # --quiet  Write the build's output to build-TARGET.log in the build folder and
 #          print only its last lines, on failure.
 #
@@ -27,19 +30,21 @@
 # A lock (a directory, build.lock) keeps two builds out of the same folder: the
 # second waits, then finds the first one's result.
 #
-# Needs: sh, curl (or wget), sha256sum (or shasum), cmake >= 3.16, a C and C++17
+# Needs: sh, curl or wget, sha256sum (or shasum), cmake >= 3.16, a C and C++17
 # compiler (cc and c++, or $CC and $CXX), and for windows-x86_64 zig. Ninja is
 # used when present.
 #
 # Environment: JOBS (parallel jobs, default: all cores), KEEP_WORK=1 (keep the
-# intermediate build trees, about 0.5 to 1 GB per target).
+# intermediate build trees, about 0.5 to 1 GB per target),
+# NIMPROJSTATIC_MIRROR=URL (a folder or URL prefix holding the archives by
+# their file names, tried first; still checked by SHA-256).
 set -eu
 exec 3>&1 # the real stdout, for the result lines when --quiet redirects the rest
 
 # ----------------------------------------------------------------- pins --
 # Bump RECIPE when the way things are built changes (flags, options), so that
 # libraries built the old way are rebuilt.
-RECIPE=2
+RECIPE=3
 
 PROJ_VERSION=9.9.0
 PROJ_URLS="https://github.com/OSGeo/PROJ/releases/download/$PROJ_VERSION/proj-$PROJ_VERSION.tar.gz https://download.osgeo.org/proj/proj-$PROJ_VERSION.tar.gz"
@@ -47,7 +52,7 @@ PROJ_SHA256=791a0610547eeabb17006cfd49cdbd2034f3240f47ed5e88a1031811f4e2bcf3
 
 SQLITE_VERSION=3.54.1
 SQLITE_ID=3540100
-SQLITE_URLS="https://www.sqlite.org/2026/sqlite-amalgamation-$SQLITE_ID.zip"
+SQLITE_URLS="https://www.sqlite.org/2026/sqlite-amalgamation-$SQLITE_ID.zip https://www2.sqlite.org/2026/sqlite-amalgamation-$SQLITE_ID.zip https://www3.sqlite.org/2026/sqlite-amalgamation-$SQLITE_ID.zip"
 SQLITE_SHA256=0a9c8e34352dad46006aa82836d5383bff9dc6bc9ce5a60553c05aa30e6ad1f9
 
 ZLIB_VERSION=1.3.1
@@ -55,6 +60,7 @@ ZLIB_URLS="https://github.com/madler/zlib/releases/download/v$ZLIB_VERSION/zlib-
 ZLIB_SHA256=9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23
 
 TIFF_VERSION=4.7.1
+# libtiff has one official download site (its GitLab releases link to it).
 TIFF_URLS="https://download.osgeo.org/libtiff/tiff-$TIFF_VERSION.tar.gz"
 TIFF_SHA256=f698d94f3103da8ca7438d84e0344e453fe0ba3b7486e04c5bf7a9a3fabe9b69
 
@@ -64,6 +70,8 @@ quiet=0
 while [ $# -gt 0 ]; do
   case $1 in
     --where) mode=where ;;
+    --download) mode=download ;;
+    --stamp) mode=stamp ;;
     --quiet) quiet=1 ;;
     --) shift; break ;;
     -*) echo "error: unknown option '$1'" >&2; exit 2 ;;
@@ -100,26 +108,7 @@ case $target in
      exit 2 ;;
 esac
 
-# Where things go: the package's build/ if it can be written, else a cache.
-can_write() { # can_write <path>: the path, or its nearest existing parent, is writable
-  d=$1
-  while [ ! -d "$d" ]; do d=$(dirname "$d"); done
-  [ -w "$d" ]
-}
-if [ -n "${NIMPROJSTATIC_BUILD_ROOT:-}" ]; then
-  root=$NIMPROJSTATIC_BUILD_ROOT
-elif can_write "$pkg/build"; then
-  root=$pkg/build
-else
-  cache=${XDG_CACHE_HOME:-${HOME:-/tmp}/.cache}
-  root=$cache/nimProjStatic/$PROJ_VERSION
-fi
-mkdir -p "$root" 2>/dev/null || true
-if [ -d "$root" ]; then root=$(cd "$root" && pwd); else case $root in /*) ;; *) root=$PWD/$root ;; esac; fi
-out=${2:-$root/$target}
-case $out in /*) ;; *) out=$PWD/$out ;; esac
-
-stamp_text() {
+stamp_text() { # what BUILD-INFO says of a finished build
   cat <<EOF
 target=$target
 recipe=$RECIPE
@@ -135,12 +124,36 @@ complete=yes
 EOF
 }
 
-complete() { # the stamp is this script's and the libraries are there
-  [ -f "$out/BUILD-INFO" ] && [ "$(cat "$out/BUILD-INFO")" = "$(stamp_text)" ] &&
-    [ -f "$out/lib/libproj.a" ] && [ -f "$out/lib/libtiff.a" ] &&
-    [ -f "$out/lib/libz.a" ] && [ -f "$out/lib/libsqlite3.a" ] &&
-    [ -f "$out/include/proj.h" ]
+complete_in() { # complete_in <dir>: the stamp is this script's, the libraries are there
+  [ -f "$1/BUILD-INFO" ] && [ "$(cat "$1/BUILD-INFO")" = "$(stamp_text)" ] &&
+    [ -f "$1/lib/libproj.a" ] && [ -f "$1/lib/libtiff.a" ] &&
+    [ -f "$1/lib/libz.a" ] && [ -f "$1/lib/libsqlite3.a" ] &&
+    [ -f "$1/include/proj.h" ]
 }
+
+# Where things go: the package's build/ if it holds a complete build (even
+# read-only) or can be written, else a cache.
+can_write() { # can_write <path>: the path, or its nearest existing parent, is writable
+  d=$1
+  while [ ! -d "$d" ]; do d=$(dirname "$d"); done
+  [ -w "$d" ]
+}
+if [ -n "${NIMPROJSTATIC_BUILD_ROOT:-}" ]; then
+  root=$NIMPROJSTATIC_BUILD_ROOT
+elif [ -z "${2:-}" ] && complete_in "$pkg/build/$target"; then
+  root=$pkg/build
+elif can_write "$pkg/build"; then
+  root=$pkg/build
+else
+  cache=${XDG_CACHE_HOME:-${HOME:-/tmp}/.cache}
+  root=$cache/nimProjStatic/$PROJ_VERSION
+fi
+mkdir -p "$root" 2>/dev/null || true
+if [ -d "$root" ]; then root=$(cd "$root" && pwd); else case $root in /*) ;; *) root=$PWD/$root ;; esac; fi
+out=${2:-$root/$target}
+case $out in /*) ;; *) out=$PWD/$out ;; esac
+
+complete() { complete_in "$out"; }
 
 report() {
   echo "nimProjStatic-dir: $out" >&3
@@ -152,7 +165,11 @@ if [ "$mode" = where ]; then
   report
   exit 0
 fi
-if complete; then
+if [ "$mode" = stamp ]; then
+  stamp_text
+  exit 0
+fi
+if [ "$mode" = build ] && complete; then
   echo "== $target is up to date in $out"
   report
   exit 0
@@ -162,15 +179,21 @@ fi
 need() {
   command -v "$1" >/dev/null 2>&1 || { echo "error: '$1' not found: $2" >&2; exit 1; }
 }
-need cmake "install CMake 3.16 or newer"
-need curl "install curl (or wget)"
-if [ "$target" = windows-x86_64 ]; then
+if [ "$mode" = build ]; then
+  need cmake "install CMake 3.16 or newer"
+fi
+if ! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1; then
+  echo "error: neither curl nor wget found: install one" >&2; exit 1
+fi
+if [ "$mode" = build ] && [ "$target" = windows-x86_64 ]; then
   need zig "the Windows target is cross-built with zig (https://ziglang.org)"
 fi
 CC=${CC:-cc}
 CXX=${CXX:-c++}
-need "$CC" "install a C compiler or set CC"
-need "$CXX" "install a C++17 compiler or set CXX"
+if [ "$mode" = build ]; then
+  need "$CC" "install a C compiler or set CC"
+  need "$CXX" "install a C++17 compiler or set CXX"
+fi
 case $root$out in
   *\'*) echo "error: the build folders must not contain a single quote: $root $out" >&2
         exit 1 ;;
@@ -195,32 +218,64 @@ finish() {
 trap finish EXIT
 trap 'exit 130' INT TERM HUP
 
+# build.lock is a directory (mkdir is atomic) holding "owner": the pid and
+# the start time of the build that holds it (the start time tells a pid that
+# was reused). A waiter that finds the owner gone removes the lock only while
+# it holds build.lock.reap, and after reading the owner again: two waiters
+# never remove each other's new lock.
+start_of() { # start_of <pid>: when the process started; "" when it is gone
+  if [ -r "/proc/$1/stat" ]; then
+    sed 's/^.*) //' "/proc/$1/stat" 2>/dev/null | cut -d' ' -f20
+  else
+    ps -o lstart= -p "$1" 2>/dev/null | tr -s ' ' '_'
+  fi
+}
+alive() { # alive "<pid> <start>": that process still runs
+  ap=${1%% *}
+  [ -n "$ap" ] && kill -0 "$ap" 2>/dev/null && [ "$(start_of "$ap")" = "${1#* }" ]
+}
+stale() { # stale <lock>: its owner is gone, or never wrote and that was long ago
+  so=$(cat "$1/owner" 2>/dev/null || true)
+  if [ -n "$so" ]; then
+    ! alive "$so"
+  else
+    [ -d "$1" ] && [ -n "$(find "$1" -maxdepth 0 -mmin +2 2>/dev/null)" ]
+  fi
+}
+me="$$ $(start_of $$)"
+
 waited=0
 while ! mkdir "$lock" 2>/dev/null; do
-  owner=$(cat "$lock/pid" 2>/dev/null || true)
-  if [ -n "$owner" ] && ! kill -0 "$owner" 2>/dev/null; then
-    echo "== removing the lock of a build that is gone (pid $owner)"
-    rm -rf "$lock"
-  else
-    if [ "$waited" = 0 ]; then
-      echo "== another build is running in $root (pid ${owner:-?}); waiting"
+  if stale "$lock" && mkdir "$lock.reap" 2>/dev/null; then
+    echo "$me" > "$lock.reap/owner"
+    if stale "$lock"; then # still, now that no other waiter can act
+      echo "== removing the lock of a build that is gone ($(cat "$lock/owner" 2>/dev/null || echo 'no owner'))"
+      rm -rf "$lock"
     fi
-    waited=$((waited + 2))
-    if [ "$waited" -gt 3600 ]; then
-      echo "error: waited an hour for the build lock $lock; remove it if no build is running" >&2
-      exit 1
-    fi
-    sleep 2
-    if complete; then # the other build produced what we need
-      report
-      exit 0
-    fi
+    rm -rf "$lock.reap"
+    continue
+  fi
+  if [ -d "$lock.reap" ] && stale "$lock.reap"; then
+    rm -rf "$lock.reap"
+  fi
+  if [ "$waited" = 0 ]; then
+    echo "== another build is running in $root ($(cat "$lock/owner" 2>/dev/null || echo 'starting')); waiting"
+  fi
+  waited=$((waited + 2))
+  if [ "$waited" -gt 3600 ]; then
+    echo "error: waited an hour for the build lock $lock; remove it if no build is running" >&2
+    exit 1
+  fi
+  sleep 2
+  if [ "$mode" = build ] && complete; then # the other build produced it
+    report
+    exit 0
   fi
 done
 holding=1
-echo $$ > "$lock/pid"
+echo "$me" > "$lock/owner"
 
-if complete; then # finished by another build while we were waiting
+if [ "$mode" = build ] && complete; then # finished by another build meanwhile
   report
   exit 0
 fi
@@ -229,12 +284,8 @@ if [ "$quiet" = 1 ]; then
   exec >"$log" 2>&1
 fi
 
-# From here on a build is running: no stamp until it is finished.
-rm -f "$out/BUILD-INFO"
 dl=$root/downloads
-srcroot=$root/src
-work=$out/work
-mkdir -p "$out" "$dl" "$srcroot" "$work" "$root/host"
+mkdir -p "$dl"
 
 if [ -z "${JOBS:-}" ]; then
   JOBS=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
@@ -248,20 +299,47 @@ sha256() {
   fi
 }
 
+# curl's options: retry on every error where it can (curl 7.71 and newer),
+# and give up on a transfer that stalls (under 1 kB/s for a minute) so that the
+# next URL is tried.
+curl_opts="-fL --retry 5 --retry-delay 3 --connect-timeout 30 --speed-limit 1024 --speed-time 60"
+if command -v curl >/dev/null 2>&1; then
+  curl_version=$(curl --version 2>/dev/null | sed -n '1s/^curl \([0-9][0-9]*\)\.\([0-9][0-9]*\).*/\1 \2/p')
+  if [ -n "$curl_version" ]; then
+    curl_major=${curl_version% *}
+    curl_minor=${curl_version#* }
+    if [ "$curl_major" -gt 7 ] || { [ "$curl_major" -eq 7 ] && [ "$curl_minor" -ge 71 ]; }; then
+      curl_opts="$curl_opts --retry-all-errors"
+    fi
+  fi
+fi
+
+download() { # download <url> <file>: with curl, else wget
+  if command -v curl >/dev/null 2>&1; then
+    # shellcheck disable=SC2086
+    curl $curl_opts -o "$2" "$1"
+  else
+    wget --tries=5 --waitretry=3 --timeout=60 -O "$2" "$1"
+  fi
+}
+
 fetch() { # fetch <file name> <sha256> <urls...>: into $dl, verified
   name=$1; want=$2; shift 2
   f=$dl/$name
   if [ -f "$f" ] && [ "$(sha256 "$f")" = "$want" ]; then
     return 0
   fi
+  if [ -n "${NIMPROJSTATIC_MIRROR:-}" ]; then
+    set -- "${NIMPROJSTATIC_MIRROR%/}/$name" "$@"
+  fi
   for url in "$@"; do
     echo "== download $url"
     rm -f "$f.part"
-    if command -v curl >/dev/null 2>&1; then
-      curl -fL --retry 5 --retry-delay 3 --connect-timeout 30 -o "$f.part" "$url" || continue
-    else
-      wget -t 5 -O "$f.part" "$url" || continue
-    fi
+    case $url in
+      http://*|https://*) download "$url" "$f.part" || continue ;;
+      file://*) cp "${url#file://}" "$f.part" 2>/dev/null || continue ;;
+      *) cp "$url" "$f.part" 2>/dev/null || continue ;;
+    esac
     got=$(sha256 "$f.part")
     if [ "$got" = "$want" ]; then
       mv "$f.part" "$f"
@@ -291,6 +369,16 @@ fetch "proj-$PROJ_VERSION.tar.gz" "$PROJ_SHA256" $PROJ_URLS
 fetch "sqlite-amalgamation-$SQLITE_ID.zip" "$SQLITE_SHA256" $SQLITE_URLS
 fetch "zlib-$ZLIB_VERSION.tar.gz" "$ZLIB_SHA256" $ZLIB_URLS
 fetch "tiff-$TIFF_VERSION.tar.gz" "$TIFF_SHA256" $TIFF_URLS
+if [ "$mode" = download ]; then
+  echo "== the sources are in $dl"
+  exit 0
+fi
+
+# From here on a build is running: no stamp until it is finished.
+rm -f "$out/BUILD-INFO"
+srcroot=$root/src
+work=$out/work
+mkdir -p "$out" "$srcroot" "$work" "$root/host"
 unpack "proj-$PROJ_VERSION.tar.gz" "$PROJ_SHA256" "proj-$PROJ_VERSION"
 unpack "sqlite-amalgamation-$SQLITE_ID.zip" "$SQLITE_SHA256" "sqlite-amalgamation-$SQLITE_ID"
 unpack "zlib-$ZLIB_VERSION.tar.gz" "$ZLIB_SHA256" "zlib-$ZLIB_VERSION"
@@ -369,7 +457,12 @@ mkdir -p "$out/lib" "$out/include"
 # sqlite3 program running on the build machine, to turn its SQL into proj.db.
 echo "== sqlite $SQLITE_VERSION"
 mkdir -p "$work/sqlite"
+# SQLITE_TEMP_STORE=3: temporary tables and sorts stay in memory, so SQLite
+# never looks for a temporary directory (/var/tmp, ...) or writes there.
+# SQLITE_OMIT_RANDOMNESS: no /dev/urandom read; its seed only names temporary
+# files (there are none) and feeds random(), which PROJ does not use.
 cc_ -O2 -DSQLITE_THREADSAFE=1 -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_ENABLE_RTREE \
+  -DSQLITE_TEMP_STORE=3 -DSQLITE_OMIT_RANDOMNESS \
   $pic -c "$sqlite_src/sqlite3.c" -o "$work/sqlite/sqlite3.o"
 rm -f "$out/lib/libsqlite3.a"
 "$tar_" rcs "$out/lib/libsqlite3.a" "$work/sqlite/sqlite3.o"

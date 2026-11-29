@@ -1,11 +1,11 @@
 # The native build
 
-`src/nimProjStatic/native/build.sh [--quiet] [--where] [TARGET] [OUTDIR]` builds four static libraries and
+`src/nimProjStatic/native/build.sh [--quiet] [--where | --download | --stamp] [TARGET] [OUTDIR]` builds four static libraries and
 copies their headers:
 
 | Library | Version | How |
 |---|---|---|
-| `libsqlite3.a` | SQLite 3.54.1 | the amalgamation, `-DSQLITE_THREADSAFE=1 -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_ENABLE_RTREE` |
+| `libsqlite3.a` | SQLite 3.54.1 | the amalgamation, `-DSQLITE_THREADSAFE=1 -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_ENABLE_RTREE -DSQLITE_TEMP_STORE=3 -DSQLITE_OMIT_RANDOMNESS` (temporary data in memory, so no temporary directory is looked for; no `/dev/urandom`, whose seed only names temporary files and feeds `random()`) |
 | `libz.a` | zlib 1.3.1 | its 15 sources compiled directly (zlib's CMake fails under zig's resource compiler) |
 | `libtiff.a` | libtiff 4.7.1 | CMake, the deflate codec only, no tools |
 | `libproj.a` | PROJ 9.9.0 | CMake, see below |
@@ -39,29 +39,40 @@ and where the log is (`build-<target>.log`); a failed build stops the compile wi
 the log and what is missing.
 
 - **Where.** `build/<target>/` beside `nimProjStatic.nimble` (a Nimble `pkgs2` folder, a
-  `deps/` folder or this repository). When that cannot be written, in
+  `deps/` folder or this repository), also when that folder is read-only but holds a finished
+  build. When it cannot be written and holds none, in
   `$XDG_CACHE_HOME/nimProjStatic/<PROJ version>/<target>/` (default `~/.cache/...`); the
   downloads and sources go in the same parent folder. `NIMPROJSTATIC_BUILD_ROOT=DIR`
   chooses that parent folder, and `-d:nimProjStaticDir=DIR` the output folder itself (built
-  into when incomplete).
+  into when incomplete). With `-d:nimProjStaticDir` and a finished build there, the Nim code
+  checks it by itself (the recipe and versions from the script, `BUILD-INFO`, the libraries)
+  and runs no shell: a Windows machine compiling against a build made elsewhere needs no
+  `sh`.
 - **Finished or not.** `BUILD-INFO` is written last (to a temporary name, then renamed) and
   holds the target, the recipe number and the version and SHA-256 of every source. The build
   counts as finished only when the file equals what the script would write now and the
   libraries exist; changing a pinned version or checksum, or the recipe number, rebuilds.
   Both the script and the Nim code look at it, never at a file's existence alone.
 - **Two compiles at once.** The script takes a lock, the directory `build.lock` in the
-  parent folder (removed on exit, also on a signal; a lock left by a process that no longer
-  exists is removed). The second compile waits (up to an hour), then finds the first one's
-  result and does not build.
+  parent folder (created atomically, removed on exit, also on a signal), with the pid and
+  start time of its owner inside. A lock whose owner is gone (or reused its pid) is removed,
+  by one waiter only: it holds `build.lock.reap` while it reads the owner again and removes
+  the lock, so two waiters never remove each other's new lock. The second compile waits (up
+  to an hour), then finds the first one's result and does not build.
 - **Switching it off.** `-d:nimProjStaticNoAutoBuild` stops the compile with the message
   naming the command, as before. `nim buildNative` and `nim buildNativeWindows` run the
   same script in the foreground.
 
-What the first compile needs: `sh`, `curl` (or `wget`), `sha256sum` (or `shasum`), CMake
+What the first compile needs: `sh`, `curl` or `wget`, `sha256sum` (or `shasum`), CMake
 3.16 or newer, a C compiler and a C++17 compiler (`cc`, `c++`, or `$CC`, `$CXX`), and for the
 Windows target zig. It downloads about 15 MB of pinned source archives from `github.com`
-(PROJ, zlib), `www.sqlite.org` (SQLite) and `download.osgeo.org` (libtiff; PROJ and zlib's
-`zlib.net/fossils` are the second addresses tried), each checked against its SHA-256.
+(PROJ, zlib), `www.sqlite.org` (SQLite) and `download.osgeo.org` (libtiff; PROJ's
+`download.osgeo.org`, zlib's `zlib.net/fossils` and SQLite's mirrors `www2.sqlite.org` and
+`www3.sqlite.org` are the further addresses tried; libtiff has one official site), each
+checked against its SHA-256. curl abandons a transfer that stalls (under 1 kB/s for a
+minute) and retries on every error where it can (curl 7.71 and newer).
+`NIMPROJSTATIC_MIRROR=URL-or-folder` is tried first for every archive (by file name);
+`--download` fetches and checks the archives only, to build later without the network.
 Measured on a 32-core machine, with the archives already downloaded: 1 min 32 s to
 1 min 41 s for Linux x86-64 (7 CPU-minutes, so about 8 minutes on 4 cores), 55 to 92 s for
 Windows. Every later compile only reads the finished `BUILD-INFO`.
@@ -87,7 +98,16 @@ not suit PROJ, or `""`. With this define, `newProjContext` calls it first and ra
 SQLite built with `SQLITE_THREADSAFE=0` would otherwise be used by several threads). The
 check is two calls into SQLite (about 4 ns, against about 8 ms for the context itself) and is
 made on every call, not cached; without the define it is compiled out, as the bundled SQLite
-is known to suit PROJ. `tests/tsqliteexternal.nim` compiles the amalgamation from the
+is known to suit PROJ.
+
+What the check cannot see: a program that switches its SQLite to single-thread mode at run
+time (`sqlite3_config(SQLITE_CONFIG_SINGLETHREAD)`), which `sqlite3_threadsafe()` does not
+report; and the program's other compile options. PROJ 9.9.0 needs none of them (it uses no
+R*Tree, so `SQLITE_ENABLE_RTREE` is not required), but that SQLite does not get the bundled
+one's `SQLITE_TEMP_STORE=3` and `SQLITE_OMIT_RANDOMNESS`: it may use its temporary
+directory and read `/dev/urandom`.
+
+`tests/tsqliteexternal.nim` compiles the amalgamation from the
 native build's source folder into a program, once thread-safe and once with
 `SQLITE_THREADSAFE=0`, and checks both outcomes.
 
@@ -128,7 +148,9 @@ Targets: `linux-x86_64` and `linux-aarch64` (on a machine of that kind, with its
 `zig cc`/`zig c++ -target x86_64-windows-gnu`).
 
 Environment: `CC`, `CXX` (Linux compilers), `JOBS` (parallel jobs, default all cores),
-`KEEP_WORK=1` (keep the build trees in `OUTDIR/work`), `NIMPROJSTATIC_BUILD_ROOT`.
-Options: `--quiet` (log to `build-<target>.log`, print the end of it on failure),
-`--where` (build nothing; print the directory and whether it is complete). Folders with
+`KEEP_WORK=1` (keep the build trees in `OUTDIR/work`), `NIMPROJSTATIC_BUILD_ROOT`,
+`NIMPROJSTATIC_MIRROR`. Options: `--quiet` (log to `build-<target>.log`, print the end of it
+on failure), `--where` (build nothing; print the directory and whether it is complete),
+`--download` (fetch and check the sources only), `--stamp` (print the `BUILD-INFO` a
+finished build of this recipe has). Folders with
 spaces in their names work.

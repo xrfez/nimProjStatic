@@ -4,7 +4,7 @@
 # runs every test in its decoy directory), and no proj.db or proj.ini from a
 # grid directory.
 
-import std/[options, os, unittest]
+import std/[options, os, tempfiles, unittest]
 import nimProjStatic
 import fixtures
 
@@ -93,3 +93,28 @@ suite "isolation":
     let p = newTransformer(ctx.newCrs("EPSG:4267"), c).transform(
       Coord(x: -99.0, y: 27.0 + 50.0 / 60.0))
     check abs(p.x - 609_601.2192024384) < 1e-6 and abs(p.y) < 1e-6
+
+  test "a link in a grid directory is followed only to a grid directory":
+    when not defined(windows): # links need privileges there
+      let dir = createTempDir("nimProjStatic-", "-links")
+      try:
+        createSymlink(gridDir / conus, dir / "link.tif")
+        createSymlink(gridDir, dir / "linkeddir")
+        proc works(ctx: ProjContext; grid: string): bool =
+          let t = newTransformer(
+            ctx.newCrs("+proj=longlat +ellps=clrk66 +nadgrids=" & grid & " +type=crs"),
+            ctx.newCrs("EPSG:4269"))
+          try:
+            discard t.transform(texas)
+            result = true
+          except ProjTransformError:
+            result = false
+        # The link leads out of the only grid directory: refused.
+        check not newProjContext([dir]).works("link.tif")
+        check not newProjContext([dir]).works(dir / "link.tif")
+        # It leads into another grid directory: followed.
+        check newProjContext([dir, gridDir]).works("link.tif")
+        # A grid directory that is itself a link.
+        check newProjContext([dir / "linkeddir"]).works(conus)
+      finally:
+        removeDir(dir)

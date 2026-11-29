@@ -4,7 +4,10 @@
 ## number. Catch `ProjError` to handle them all, or a subtype to handle one
 ## kind of failure. Arguments this package itself refuses (arrays of different
 ## lengths, objects of two contexts, a grid directory that does not exist)
-## raise `ValueError`. Nothing here raises a `Defect` for bad input.
+## raise `ValueError`. Nothing here raises a `Defect` for bad input; using a
+## default or moved-from `ProjContext`, `Crs` or `Transformer` (see `isNil`)
+## is a programming error and raises `AssertionDefect`, with `-d:danger`
+## too.
 ## `ProjThreadError` is raised by any call that uses an object on another
 ## thread than the one that made its context.
 

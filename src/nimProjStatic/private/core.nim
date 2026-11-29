@@ -16,6 +16,7 @@ type
     h: ptr PJ_CONTEXT
     log: string            # PROJ's error messages since the last clearLog
     gridDirs: seq[string]  # absolute, in search order
+    realDirs: seq[string]  # the same with every link resolved
     owner: int             # the thread that made it: the only one to use it
     opName: string         # the operation PROJ last said it switched to
     opChanged: bool        # it did, since `track` began
@@ -54,6 +55,7 @@ proc `=destroy`(c: CtxObj) =
     proj_context_destroy(c.h)
   `=destroy`(c.log)
   `=destroy`(c.gridDirs)
+  `=destroy`(c.realDirs)
   `=destroy`(c.opName)
 
 proc `=copy`(dst: var CtxObj; src: CtxObj) {.error.}
@@ -112,7 +114,7 @@ proc onLog(appData: pointer; level: cint; msg: ptr ConstChar) {.cdecl,
 # Every file PROJ opens itself (grids, proj.ini, init files) goes through
 # these callbacks. They open only (a) a file below one of the context's grid
 # directories, by an absolute path PROJ built from its search paths or was
-# given, and (b) a file compiled into the library, by its bare name. Anything
+# given, which is still below one (as resolved) once links are resolved, and (b) a file compiled into the library, by its bare name. Anything
 # else does not exist: not the working directory, PROJ_DATA, PROJ's user
 # directory or an installation. Nothing is ever written. SQLite does not use
 # these: the embedded proj.db is read from memory by SQLite itself.
@@ -164,6 +166,84 @@ func belowGridDir(c: CtxObj; name: string): bool =
       return not (name.len - base == "proj.ini".len and name.endsWith("proj.ini"))
   false
 
+# A link below a grid directory may lead anywhere: the file opened must also
+# be below a grid directory once every link is resolved.
+
+func below(path, dir: string): bool =
+  # path is strictly below dir (both resolved).
+  if dir.len == 0 or path.len <= dir.len:
+    return false
+  var n = dir.len
+  if dir[n - 1] notin dirSeparators:
+    if path[n] notin dirSeparators:
+      return false
+    inc n
+  result = path.len > n
+  when defined(windows): # the file system ignores case
+    for i in 0 ..< dir.len:
+      if toLowerAscii(path[i]) != toLowerAscii(dir[i]):
+        return false
+  else:
+    result = result and path.startsWith(dir)
+
+func belowRealDir(c: CtxObj; real: string): bool =
+  for dir in c.realDirs:
+    if real.below(dir):
+      return true
+  false
+
+when defined(windows):
+  type WinHandle {.importc: "HANDLE", header: "<windows.h>".} = pointer
+  let invalidHandle = cast[WinHandle](-1) # INVALID_HANDLE_VALUE
+  const
+    fileFlagBackupSemantics = 0x02000000'u32
+    openExisting = 3'u32
+    shareAll = 7'u32 # read, write, delete
+  proc getFinalPathNameByHandleW(h: WinHandle; buf: WideCString; size: uint32;
+      flags: uint32): uint32 {.importc: "GetFinalPathNameByHandleW", stdcall,
+      header: "<windows.h>".}
+  proc createFileW(name: WideCString; access, share: uint32; security: pointer;
+      disposition, flags: uint32; templ: pointer): WinHandle {.
+      importc: "CreateFileW", stdcall, header: "<windows.h>".}
+  proc closeHandle(h: WinHandle): int32 {.importc: "CloseHandle", stdcall,
+    header: "<windows.h>".}
+  proc c_get_osfhandle(fd: cint): int {.importc: "_get_osfhandle",
+    header: "<io.h>".}
+  proc c_fileno(f: File): cint {.importc: "_fileno", header: "<stdio.h>".}
+
+  proc finalPath(h: WinHandle): string =
+    # The path of an open file or directory, links resolved, without the
+    # "\\?\" prefix; "" when it cannot be told.
+    result = ""
+    if h != invalidHandle:
+      var buf = newWideCString(newString(1024))
+      let n = getFinalPathNameByHandleW(h, buf, 1024, 0)
+      if n > 0 and n < 1024:
+        result = $buf
+        if result.startsWith("\\\\?\\UNC\\"):
+          result = "\\\\" & result.substr(8)
+        elif result.startsWith("\\\\?\\"):
+          result = result.substr(4)
+
+  proc realDir(dir: string): string =
+    let h = createFileW(newWideCString(dir), 0, shareAll, nil, openExisting,
+      fileFlagBackupSemantics, nil)
+    result = finalPath(h)
+    if h != invalidHandle:
+      discard closeHandle(h)
+
+  proc realOfOpen(f: File): string =
+    finalPath(cast[WinHandle](c_get_osfhandle(c_fileno(f))))
+else:
+  proc realPath(path: string): string =
+    # path with every link resolved; "" when it does not exist.
+    try:
+      result = expandFilename(path)
+    except CatchableError:
+      result = ""
+
+  proc realDir(dir: string): string = realPath(dir)
+
 func isBare(name: openArray[char]): bool =
   result = name.len > 0
   for ch in name:
@@ -188,10 +268,20 @@ proc onOpen(ctx: ptr PJ_CONTEXT; filename: ptr ConstChar; access: PROJ_OPEN_ACCE
         result = cast[ptr PROJ_FILE_HANDLE](h)
     elif c[].belowGridDir(name):
       var f: File
-      if open(f, name, fmRead):
-        let h = createShared(OpenFile)
-        h[] = OpenFile(f: f)
-        result = cast[ptr PROJ_FILE_HANDLE](h)
+      when defined(windows):
+        if open(f, name, fmRead):
+          if c[].belowRealDir(realOfOpen(f)):
+            let h = createShared(OpenFile)
+            h[] = OpenFile(f: f)
+            result = cast[ptr PROJ_FILE_HANDLE](h)
+          else:
+            discard c_fclose(f)
+      else:
+        let real = realPath(name)
+        if c[].belowRealDir(real) and open(f, real, fmRead):
+          let h = createShared(OpenFile)
+          h[] = OpenFile(f: f)
+          result = cast[ptr PROJ_FILE_HANDLE](h)
 
 proc onRead(ctx: ptr PJ_CONTEXT; fh: ptr PROJ_FILE_HANDLE; buffer: pointer;
     sizeBytes: csize_t; userData: pointer): csize_t {.cdecl, raises: [], gcsafe.} =
@@ -247,7 +337,15 @@ proc onExists(ctx: ptr PJ_CONTEXT; filename: ptr ConstChar;
       var size: cuint
       result = cint(embedded(filename, size) != nil)
     elif cast[ptr CtxObj](userData)[].belowGridDir(name):
-      result = cint(fileExists(name))
+      let c = cast[ptr CtxObj](userData)
+      when defined(windows):
+        var f: File
+        if open(f, name, fmRead):
+          result = cint(c[].belowRealDir(realOfOpen(f)))
+          discard c_fclose(f)
+      else:
+        let real = realPath(name)
+        result = cint(c[].belowRealDir(real) and fileExists(real))
 
 proc onRefuse(ctx: ptr PJ_CONTEXT; filename: ptr ConstChar;
     userData: pointer): cint {.cdecl, raises: [], gcsafe.} =
@@ -267,6 +365,11 @@ var fullSearches* {.threadvar.}: int
 when defined(nimProjStaticRunner):
   var failFullSearches* {.threadvar.}: int
     ## The test runner's builds: the next this many full searches fail.
+
+proc emptyTransformer*() {.noinline, noreturn.} =
+  ## Raises `AssertionDefect`: a default or moved-from `Transformer` used.
+  raise newException(AssertionDefect,
+    "use of a default or moved-from Transformer")
 
 template checkThread*(c: CtxRef) =
   ## Raises `ProjThreadError` unless this is the thread that made `c`.
@@ -347,6 +450,11 @@ proc newContextState*(): CtxRef =
     rename_cbk: onRename)
   if proj_context_set_fileapi(result.h, addr api, addr result[]) == 0:
     raise (ref ProjError)(msg: "PROJ refused the file access callbacks")
+  # PROJ's own folder for downloaded grids: set, so that PROJ does not look
+  # for one ($HOME, XDG_DATA_HOME, PROJ_USER_WRITABLE_DIRECTORY); never
+  # created or read (the file callbacks refuse it).
+  proj_context_set_user_writable_directory(result.h,
+    "/nonexistent-nimProjStatic-user-directory", 0)
   result.applySearchPaths()
   result.openDatabase()
   # PROJ is built without network code; this also reads PROJ's settings
@@ -363,6 +471,7 @@ proc addGridDir*(c: CtxRef; dir: string) =
   ## it found and which not: reopening the database forgets that, so new
   ## transformers see the grids of `dir`.
   c.gridDirs.add dir
+  c.realDirs.add realDir(dir)
   c.applySearchPaths()
   c.openDatabase()
   c.clearLog()
@@ -371,9 +480,22 @@ proc toContext*(c: sink CtxRef): ProjContext {.inline.} =
   ## The public handle of `c`.
   ProjContext(c: c)
 
+proc emptyUse(what: string) {.noinline, noreturn.} =
+  # Using an object that holds nothing is a programming error, so a Defect;
+  # raised explicitly, so -d:danger keeps the check.
+  raise newException(AssertionDefect, "use of " & what)
+
+proc isNil*(ctx: ProjContext): bool {.inline.} =
+  ## True for a default or moved-from `ProjContext`, which holds no context.
+  ## Using one raises `AssertionDefect`. Checks the thread otherwise.
+  if ctx.c != nil:
+    ctx.c.checkThread()
+  ctx.c == nil
+
 proc state*(ctx: ProjContext): CtxRef {.inline.} =
   ## The context's state, after checking the thread.
-  assert ctx.c != nil, "use of a moved-from ProjContext"
+  if ctx.c == nil:
+    emptyUse("a default or moved-from ProjContext")
   ctx.c.checkThread()
   ctx.c
 
@@ -384,17 +506,22 @@ proc toCrs*(c: CtxRef; pj: ptr PJ): Crs {.inline.} =
   Crs(r: (ref CrsObj)(ctx: c, pj: pj))
 
 proc isNil*(c: Crs): bool {.inline.} =
-  ## True for a default `Crs`, which holds no CRS.
+  ## True for a default `Crs`, which holds no CRS. Using one raises
+  ## `AssertionDefect`. Checks the thread otherwise.
+  if c.r != nil:
+    c.r.ctx.checkThread()
   c.r == nil
 
 proc pj*(c: Crs): ptr PJ {.inline.} =
   ## The PROJ object, after checking the thread.
-  assert c.r != nil, "use of an empty Crs"
+  if c.r == nil:
+    emptyUse("an empty Crs")
   c.r.ctx.checkThread()
   c.r.pj
 
 proc ctxOf*(c: Crs): CtxRef {.inline.} =
   ## The context `c` was made with, after checking the thread.
-  assert c.r != nil, "use of an empty Crs"
+  if c.r == nil:
+    emptyUse("an empty Crs")
   c.r.ctx.checkThread()
   c.r.ctx

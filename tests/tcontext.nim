@@ -62,3 +62,34 @@ suite "context":
     list.add ctx.newTransformer("EPSG:4326", "EPSG:32614")
     list.add ctx.newTransformer("EPSG:4326", "EPSG:32615")
     check list[1].target.id == "EPSG:32615"
+
+  test "an empty or moved-from object is a Defect to use, even with -d:danger":
+    var t: Transformer
+    check t.isNil
+    expect AssertionDefect:
+      discard t.lastOutcome
+    expect AssertionDefect:
+      discard t.lastUsedOperation
+    expect AssertionDefect:
+      discard t.transform(Coord(x: 1.0, y: 2.0))
+    expect AssertionDefect:
+      discard t.source
+    expect AssertionDefect:
+      discard t.candidates
+    var a = newProjContext().newTransformer("EPSG:4326", "EPSG:32614")
+    check not a.isNil
+    let b = move a
+    check a.isNil and not b.isNil
+    expect AssertionDefect:
+      discard a.lastUsedOperation
+    check b.lastOutcome.points == 0
+    var c = newProjContext()
+    check not c.isNil
+    let d = move c
+    check c.isNil
+    expect AssertionDefect:
+      discard c.gridDirectories
+    check d.gridDirectories.len == 0
+    var e: Crs
+    expect AssertionDefect:
+      discard e.name

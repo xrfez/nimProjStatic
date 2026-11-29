@@ -27,7 +27,7 @@ Every array transform returns an `Outcome`; a point transform records one (`last
 |---|---|
 | `points`, `failed` | in the call; not transformed (+Inf or NaN out, or an exception) |
 | `ballpark` | transformed by a ballpark operation |
-| `outsideArea` | outside the area of use of the operation PROJ chose (PROJ's last resort); refused, and failed too, with `allowBallpark = false` |
+| `outsideArea` | outside the stated area of use of the operation used; refused, and failed too, with `allowBallpark = false` where that was PROJ's last resort, or with `refuseOutsideArea` |
 | `noEpoch` | through a time-dependent operation, with no epoch given (`Coord.t`, `epoch`, `epochs`) |
 | `heightUntransformed` | with a height out that is the height in (`Transformer.heightUntransformed`) |
 | `unknownAccuracy` | through an operation whose accuracy is not stated |
@@ -35,15 +35,23 @@ Every array transform returns an `Outcome`; a point transform records one (`last
 | `operation`, `mixed` | the index in `candidates` of the operation every point used, or `mixed` |
 
 `isClean` is true when there is nothing to tell. The array forms with a `used` array give the
-operation of each point (an index in `candidates`, -1 for a point that failed);
-`lastUsedOperation` is the last point's (none when it failed).
+operation of each point (an index in `candidates`, -1 for a point that failed or was refused,
+-2 for an operation not among the candidates, which is not seen: PROJ chooses from the same
+search); `lastUsedOperation` is the last point's (none when it failed).
 
-The operation used is the one PROJ itself reports switching to (at its debug log level, on
-the first point and whenever it changes), so it costs nothing per point: a million points
-NAD27 to NAD83 take 0.29 s against PROJ's own 0.24 s.
+The operation used is the one PROJ itself reports switching to (at its debug log level,
+whenever it changes, also on a point that then fails), so it costs nothing per point: a
+million points NAD27 to NAD83 take 0.29 s against PROJ's own 0.24 s. The test suite checks it
+point by point against PROJ's own record (`proj_trans_get_last_used_operation`), over 20 000
+random points mixed with points that fail, for three pairs of CRS, with and without grids and
+ballparks, in both directions.
 
-"Outside the area of use" is judged as PROJ judges it when it chooses: the operation's area
-of use (a box in degrees) as a bounding box in the CRS of the point, computed the same way.
+"Outside the stated area" uses the operation's area of use (a box in degrees) as a bounding
+box in the CRS of the point, computed as PROJ computes it when it chooses (the world is
+unbounded, as in PROJ). When PROJ found more than one operation, it chooses by these boxes,
+so an operation used outside its box is PROJ's last resort; `allowBallpark = false` refuses
+those points. When PROJ found one operation, it uses it everywhere and looks at no area: such
+points count in `outsideArea` but are refused only with `refuseOutsideArea = true`.
 
 ## Per place: better operations a missing grid keeps out
 
@@ -115,6 +123,7 @@ one with the smallest area; if it fails for the point PROJ retries with the next
 A ballpark operation's area is the world, so it holds every point
 and is taken when nothing better does. When no area holds the point (no ballpark, as with
 `allowBallpark = false`), PROJ uses the first operation that needs no grid, wherever that is
-meant for: `outsideArea`, refused here with `allowBallpark = false`. Operation names are PROJ's for the CRS
+meant for: `outsideArea`, refused here with `allowBallpark = false`. With one operation PROJ
+does none of this. Operation names are PROJ's for the CRS
 with normalized axes, so they include its axis order steps ("axis order change (2D) + NAD27
 to NAD83 (1) + axis order change (2D)").
