@@ -150,6 +150,7 @@ imports only KERNEL32, SHELL32, WS2_32 and the universal C runtime.
 |---|---|
 | `context` | `ProjContext` (`newProjContext(gridDirs)`, `addGridDirectory`, `gridDirectories`, `isNil`), `projVersion`, `databaseMetadata` |
 | `crs` | `Crs` (`newCrs`, `name`, `id`, `axes`, `toWkt`, `==`, `isEquivalentTo`, `$`, `isNil`), `Axis`, `WktVersion` |
+| `catalog` | `crsCatalog(kinds, authority, deprecated, body)` listing the database's CRS as `CrsInfo` (`id`, `authority`, `code`, `name`, `kind`, `deprecated`, `areaName`, `area`, `projectionMethod`), `CrsKind` |
 | `transform` | `Transformer` (`newTransformer(source, target, area, allowBallpark, onlyBest, allowOtherAxes, refuseOutsideArea)`, `transform`, `inverse`, `lastOutcome`, `lastUsedOperation`, `candidates`, `betterAt`, `betterIn`, `betterAnywhere`, `isBestAnywhere`, `missingGridsAnywhere`, `source`, `target`, `sourceAxes`, `targetAxes`, `area`, `heightUntransformed`, `isNil`), `Outcome` (`isClean`), `Coord` (with an epoch `t`), `NoEpoch`, `Operation`, `GridUse`, `LonLatBox`, `missingGrids` |
 | `errors` | `ProjError` (with PROJ's `code`), `ProjDefinitionError`, `ProjOperationError`, `ProjTransformError`, `ProjAxisError`, `ProjThreadError` |
 

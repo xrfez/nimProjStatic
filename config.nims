@@ -39,7 +39,8 @@ task windowsTests, "Cross-build the tests for Windows into tests/bin/windows (no
 task docs, "Generate the HTML documentation into htmldocs/":
   # The public modules only: --project would publish private/ too.
   for m in ["src/nimProjStatic.nim", "src/nimProjStatic/context.nim",
-      "src/nimProjStatic/crs.nim", "src/nimProjStatic/transform.nim",
+      "src/nimProjStatic/crs.nim", "src/nimProjStatic/catalog.nim",
+      "src/nimProjStatic/transform.nim",
       "src/nimProjStatic/errors.nim"]:
     selfExec "doc --skipParentCfg --path:src --index:on --outdir:htmldocs " & m
   selfExec "buildIndex -o:htmldocs/theindex.html htmldocs"
