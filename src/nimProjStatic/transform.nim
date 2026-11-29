@@ -92,10 +92,11 @@ type
     points*: int ## points in the call
     failed*: int ## not transformed: +Inf (or NaN) out, or an error raised
     ballpark*: int ## transformed by a ballpark operation
-    outsideArea*: int ## outside the area of use of the operation PROJ chose
-                      ## (its bounding box in the CRS of the point, as PROJ
-                      ## judges it): transformed so, or refused with
-                      ## `allowBallpark = false`
+    outsideArea*: int ## outside the stated area of use of the operation
+                      ## used (its bounding box in the CRS of the point,
+                      ## computed as PROJ does): transformed so, or refused
+                      ## (`allowBallpark = false` where PROJ chose that
+                      ## operation as its last resort, `refuseOutsideArea`)
     noEpoch*: int ## by a time-dependent operation, without an epoch: at the
                   ## operation's reference epoch
     heightUntransformed*: int ## a height out that is the height in, not a
@@ -124,6 +125,7 @@ type
     ops: seq[Operation]  # the candidates: what PROJ holds, then the full search
     better: seq[Operation] # betterAnywhere, once complete
     complete: bool       # the full search has run
+    knownFound: int      # how many operations PROJ's full search found
 
   CrsBox = object
     # An operation's area of use in a CRS's own coordinates, as PROJ
@@ -143,9 +145,13 @@ type
     axes: array[2, seq[Axis]]    # of normal
     degrees: array[2, bool]      # normal is longitude, latitude in degrees
     geocentric: array[2, bool]   # normal is geocentric
-    height: array[2, bool]       # normal has a height
+    third: array[2, bool]        # normal has a third coordinate (a height,
+                                 # or geocentric Z)
+    up: array[2, bool]           # normal has a height axis
     area: Option[LonLatBox]
     allowBallpark: bool
+    refuseOutside: bool          # refuseOutsideArea
+    areaJudged: bool             # PROJ chooses among operations by area
     fixed: int                   # the only operation PROJ can use, else -1
     st: ref TransformState
 
@@ -216,9 +222,10 @@ func hasName(ops: seq[Operation]; name: string): bool =
 
 proc searchOperations(c: CtxRef; source, target: Crs; area: Option[LonLatBox];
     allowBallpark: bool; grids: PROJ_GRID_AVAILABILITY_USE;
-    into: var seq[Operation]) =
+    into: var seq[Operation]): int {.discardable.} =
   # Appends the operations proj_create_operations finds for source -> target
-  # with the options proj_create_crs_to_crs uses, skipping names already in.
+  # with the options proj_create_crs_to_crs uses, skipping names already in;
+  # returns how many PROJ found (names repeated or not).
   let f = proj_create_operation_factory_context(c.handle, nil)
   if f == nil:
     raise failure(ProjOperationError, "cannot list the operations", c,
@@ -237,8 +244,9 @@ proc searchOperations(c: CtxRef; source, target: Crs; area: Option[LonLatBox];
   if list == nil:
     raise failure(ProjOperationError, "cannot list the operations", c,
       proj_context_errno(c.handle))
+  result = int(proj_list_get_count(list))
   try:
-    for i in 0'i32 ..< proj_list_get_count(list):
+    for i in 0'i32 ..< int32(result):
       let op = proj_list_get(c.handle, list, i)
       if op != nil:
         try:
@@ -250,11 +258,12 @@ proc searchOperations(c: CtxRef; source, target: Crs; area: Option[LonLatBox];
     proj_list_destroy(list)
 
 proc runnableOf(c: CtxRef; source, target: Crs; area: Option[LonLatBox];
-    allowBallpark: bool): seq[Operation] =
+    allowBallpark: bool; found: var int): seq[Operation] =
   # What proj_create_crs_to_crs chooses from (without onlyBest): the
   # operations it finds when it drops those with a missing grid (a missing
-  # grid can bring in other routes, such as through WGS 84). Cheap.
-  searchOperations(c, source, target, area, allowBallpark,
+  # grid can bring in other routes, such as through WGS 84). Cheap. found:
+  # how many PROJ found.
+  found = searchOperations(c, source, target, area, allowBallpark,
     PROJ_GRID_AVAILABILITY_DISCARD_OPERATION_IF_MISSING_GRID, result)
 
 proc normalized(c: CtxRef; crs: Crs; what: string): Crs =
@@ -339,6 +348,12 @@ func betterIn(ops: seq[Operation]; place: LonLatBox): seq[Operation] =
 
 # ---------------------------------------------------------------- axes --
 
+func hasUp(axes: seq[Axis]): bool =
+  for a in axes:
+    if a.direction == "up":
+      return true
+  false
+
 func isDegree(a: Axis): bool =
   abs(a.unitFactor - PI / 180) < 1e-12
 
@@ -399,7 +414,7 @@ proc completeSearch(c: CtxRef; st: ref TransformState; source, target: Crs;
       raise (ref ProjOperationError)(msg: "cannot list the operations: " &
         "failure injected by the test")
   var known: seq[Operation]
-  searchOperations(c, source, target, area, allowBallpark,
+  let found = searchOperations(c, source, target, area, allowBallpark,
     PROJ_GRID_AVAILABILITY_KNOWN_AVAILABLE, known)
   inc fullSearches
   var extra = 0
@@ -413,13 +428,14 @@ proc completeSearch(c: CtxRef; st: ref TransformState; source, target: Crs;
     if not st.ops.hasName(op.name):
       st.ops.add move(op)
   st.better = betterIn(st.ops, if area.isSome: area.get else: world)
+  st.knownFound = found
   st.complete = true
 
 # ------------------------------------------------------------ creating --
 
 proc newTransformer*(source, target: Crs; area = none(LonLatBox);
-    allowBallpark = true; onlyBest = false;
-    allowOtherAxes = false): Transformer =
+    allowBallpark = true; onlyBest = false; allowOtherAxes = false;
+    refuseOutsideArea = false): Transformer =
   ## A transformer from `source` to `target`, which must come from the same
   ## context.
   ##
@@ -427,9 +443,13 @@ proc newTransformer*(source, target: Crs; area = none(LonLatBox);
   ##   and is the place `betterAnywhere` judges. Points outside it are still
   ##   transformed, by what remains (see `Outcome`).
   ## * `allowBallpark = false` refuses ballpark operations, and refuses a
-  ##   point outside the area of use of the operation PROJ would use for it
-  ##   (the transform raises, the array form gives +Inf and counts it
-  ##   failed): PROJ's last resort there is no better than a ballpark.
+  ##   point for which PROJ would take its last resort, an operation used
+  ##   outside its area of use (the transform raises, the array form gives
+  ##   +Inf and counts it failed): no better than a ballpark. PROJ judges
+  ##   areas only when it found more than one operation; a sole operation
+  ##   is used everywhere and is not refused for that.
+  ## * `refuseOutsideArea = true` refuses every point outside the stated
+  ##   area of use of the operation used, a sole operation's too.
   ## * `onlyBest = true` refuses to fall back: a point for which the
   ##   best-ranked operation cannot run fails, and creating fails when there
   ##   is only one operation and it cannot run.
@@ -473,7 +493,8 @@ proc newTransformer*(source, target: Crs; area = none(LonLatBox);
     checkAxes(target, dstAxes)
   # Searched before the ref is made: a raise inside the object constructor
   # would leave the ref allocated and never freed (seen with ORC).
-  var ops = runnableOf(c, src, dst, area, allowBallpark)
+  var found = 0
+  var ops = runnableOf(c, src, dst, area, allowBallpark, found)
   let st = (ref TransformState)(current: -1, lastIndex: -1,
     last: Outcome(operation: -1), ops: move(ops))
   if st.ops.len > int(high(int16)):
@@ -482,6 +503,10 @@ proc newTransformer*(source, target: Crs; area = none(LonLatBox);
   if onlyBest:
     # PROJ then chooses from the full search: run it now.
     completeSearch(c, st, src, dst, area, allowBallpark)
+    found = st.knownFound
+  # With one operation found, proj_create_crs_to_crs returns it as it is,
+  # judging no area; with more, it chooses per point by their areas.
+  let areaJudged = found > 1
   var pa: ptr PJ_AREA = nil
   if area.isSome:
     let a = area.get
@@ -510,12 +535,14 @@ proc newTransformer*(source, target: Crs; area = none(LonLatBox);
     degrees: [isLonLatDegrees(c, src, srcAxes), isLonLatDegrees(c, dst, dstAxes)],
     geocentric: [proj_get_type(src.pj) == PJ_TYPE_GEOCENTRIC_CRS,
       proj_get_type(dst.pj) == PJ_TYPE_GEOCENTRIC_CRS],
-    height: [srcAxes.len >= 3, dstAxes.len >= 3], area: area,
-    allowBallpark: allowBallpark, fixed: fixed, st: st)
+    third: [srcAxes.len >= 3, dstAxes.len >= 3],
+    up: [srcAxes.hasUp, dstAxes.hasUp], area: area,
+    allowBallpark: allowBallpark, refuseOutside: refuseOutsideArea,
+    areaJudged: areaJudged, fixed: fixed, st: st)
 
 proc newTransformer*(ctx: ProjContext; source, target: string;
     area = none(LonLatBox); allowBallpark = true; onlyBest = false;
-    allowOtherAxes = false): Transformer =
+    allowOtherAxes = false; refuseOutsideArea = false): Transformer =
   ## A transformer between the CRS that `source` and `target` describe (see
   ## `newCrs`). Raises `ProjDefinitionError` for a definition PROJ cannot
   ## read, else as the other `newTransformer`.
@@ -525,7 +552,7 @@ proc newTransformer*(ctx: ProjContext; source, target: string;
     let t = ctx.newTransformer("EPSG:4326", "EPSG:3857")
     doAssert abs(t.transform(Coord(x: 1.0, y: 0.0)).x - 111_319.49) < 0.01
   result = newTransformer(ctx.newCrs(source), ctx.newCrs(target), area,
-    allowBallpark, onlyBest, allowOtherAxes)
+    allowBallpark, onlyBest, allowOtherAxes, refuseOutsideArea)
 
 # ------------------------------------------------------------ reporting --
 
@@ -556,11 +583,13 @@ proc area*(t: Transformer): Option[LonLatBox] {.inline.} =
   t.area
 
 proc heightUntransformed*(t: Transformer): bool {.inline.} =
-  ## True when the target CRS has a height and the source CRS has none (WGS
-  ## 84 to WGS 84 + EGM2008 height): the z out of `transform` is the z given,
-  ## not a height in the target CRS. `inverse` the other way round. Counted
-  ## per point in `Outcome.heightUntransformed`.
-  t.height[1] and not t.height[0]
+  ## True when the target CRS has a height axis and the source CRS has no
+  ## third coordinate (WGS 84 to WGS 84 + EGM2008 height): the z out of
+  ## `transform` is the z given, not a height in the target CRS. `inverse`
+  ## the other way round. A geocentric CRS has no height axis (its Z is
+  ## computed, with z taken as the ellipsoidal height) and counts as having
+  ## a third coordinate. Counted per point in `Outcome.heightUntransformed`.
+  t.up[1] and not t.third[0]
 
 proc complete(t: Transformer) =
   # Runs the full search the first time a report needs it.
@@ -857,7 +886,7 @@ proc onePoint(t: Transformer; dir: PJ_DIRECTION; c: var PJ_COORD; hasZ: bool;
     let op = addr t.st.ops[result]
     if not t.inArea(result, (if dir == PJ_FWD: 0 else: 1), input):
       inc o.outsideArea
-      if not t.allowBallpark:
+      if t.refuseOutside or (not t.allowBallpark and t.areaJudged):
         c.v = [Inf, Inf, Inf, input.v[3]]
         inc o.failed
         return -1
@@ -871,8 +900,8 @@ proc onePoint(t: Transformer; dir: PJ_DIRECTION; c: var PJ_COORD; hasZ: bool;
       o.worstAccuracy = op.accuracy
   else:
     inc o.unknownAccuracy
-  if hasZ and t.height[if dir == PJ_FWD: 1 else: 0] and
-      not t.height[if dir == PJ_FWD: 0 else: 1]:
+  if hasZ and t.up[if dir == PJ_FWD: 1 else: 0] and
+      not t.third[if dir == PJ_FWD: 0 else: 1]:
     inc o.heightUntransformed
   if o.operation == -1 and not o.mixed and o.points - o.failed == 1:
     o.operation = result
@@ -899,7 +928,8 @@ proc transformPoint(t: Transformer; p: Coord; dir: PJ_DIRECTION): Coord =
     if o.outsideArea > 0:
       ctx.clearLog()
       raise (ref ProjTransformError)(msg: what & ": outside the area of use " &
-        "of every operation (refused: allowBallpark = false)")
+        "of the operation PROJ would use (refused: " &
+        (if t.refuseOutside: "refuseOutsideArea" else: "allowBallpark = false") & ")")
     raise failure(ProjTransformError, what, ctx, proj_errno(t.h.pj))
   ctx.clearLog()
   result = Coord(x: c.v[0], y: c.v[1], z: c.v[2], t: c.v[3])

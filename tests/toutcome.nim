@@ -190,3 +190,68 @@ suite "outcome":
       let p = t.transform(Coord(x: x0[k], y: y0[k]))
       check p.x == xs[k] and p.y == ys[k]
       check t.lastOutcome.operation == used[k]
+
+  test "a failed point does not hide the operation PROJ moved to":
+    # The NaN makes PROJ switch to its last resort; the next point uses it
+    # without PROJ saying so again.
+    let t = newProjContext([gridDir]).newTransformer("EPSG:4267", "EPSG:4269")
+    var xs = [-99.0, NaN, -140.0] # Texas, a NaN, the Pacific off Canada
+    var ys = [30.0, NaN, 50.0]
+    var used: array[3, int16]
+    let o = t.transform(xs, ys, used)
+    let alone = newProjContext([gridDir]).newTransformer("EPSG:4267", "EPSG:4269")
+    var x1 = [-140.0]
+    var y1 = [50.0]
+    var u1: array[1, int16]
+    let o1 = alone.transform(x1, y1, u1)
+    check t.candidates[used[2]].name == alone.candidates[u1[0]].name
+    check o.worstAccuracy == o1.worstAccuracy and o.outsideArea == 0
+    check x1[0] == xs[2] and y1[0] == ys[2]
+    # The point form, after a transform that raised.
+    discard t.transform(Coord(x: -99.0, y: 30.0))
+    expect ProjTransformError:
+      discard t.transform(Coord(x: NaN, y: NaN))
+    discard t.transform(Coord(x: -140.0, y: 50.0))
+    check t.lastUsedOperation.get.name == alone.candidates[u1[0]].name
+    check t.lastOutcome.worstAccuracy == o1.worstAccuracy
+
+  test "a sole operation outside its stated area":
+    # WGS 84 -> NAD83 / UTM 14N: one operation, which PROJ uses everywhere;
+    # south of 23.81 N is outside its stated area (deep Gulf water here).
+    for bp in [true, false]:
+      let t = newProjContext().newTransformer("EPSG:4326", "EPSG:26914",
+        allowBallpark = bp)
+      var runnable = 0
+      for c in t.candidates:
+        if c.available:
+          inc runnable
+      check runnable == 1
+      let p = t.transform(Coord(x: -94.0, y: 22.0))
+      check abs(p.x) < 1e7 and t.lastOutcome.outsideArea == 1
+      check t.lastOutcome.failed == 0
+    let strict = newProjContext().newTransformer("EPSG:4326", "EPSG:26914",
+      refuseOutsideArea = true)
+    discard strict.transform(Coord(x: -99.0, y: 30.0))
+    check strict.lastOutcome.isClean
+    try:
+      discard strict.transform(Coord(x: -94.0, y: 22.0))
+      fail()
+    except ProjTransformError as e:
+      check "refuseOutsideArea" in e.msg
+    var xs = [-99.0, -94.0]
+    var ys = [30.0, 22.0]
+    let o = strict.transform(xs, ys)
+    check o.failed == 1 and o.outsideArea == 1 and xs[1] == Inf
+
+  test "a geocentric CRS has no untransformed height":
+    # Its Z is computed from z, taken as the ellipsoidal height.
+    let ctx = newProjContext()
+    let t = ctx.newTransformer("EPSG:4326", "EPSG:4978")
+    check not t.heightUntransformed
+    let a = t.transform(Coord(x: 0.0, y: 0.0, z: 0.0))
+    let b = t.transform(Coord(x: 0.0, y: 0.0, z: 100.0))
+    check abs(b.x - a.x - 100.0) < 1e-6
+    check t.lastOutcome.heightUntransformed == 0
+    let back = ctx.newTransformer("EPSG:4978", "EPSG:4326")
+    discard back.inverse(Coord(x: 10.0, y: 50.0, z: 100.0))
+    check back.lastOutcome.heightUntransformed == 0
