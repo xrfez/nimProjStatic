@@ -1,0 +1,103 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NIM_VERSION: '2.4.2'
+  ZIG_VERSION: '0.17.1'
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: jiro4989/setup-nim-action@v2
+        with:
+          nim-version: ${{ env.NIM_VERSION }}
+
+      - name: Install CMake and Ninja
+        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build
+
+      # The pinned source archives (checked by SHA-256 in the build script).
+      - uses: actions/cache@v4
+        with:
+          path: build/downloads
+          key: downloads-${{ hashFiles('src/nimProjStatic/native/build.sh') }}
+
+      - name: Build PROJ (static, database embedded)
+        run: sh src/nimProjStatic/native/build.sh linux-x86_64
+
+      - name: Run the test suite
+        run: nim test
+
+      - name: Run the test suite in release and danger builds
+        run: nim testRelease
+
+      - name: Build the API docs (runs every runnable example)
+        run: nim docs
+
+  windows-cross:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: jiro4989/setup-nim-action@v2
+        with:
+          nim-version: ${{ env.NIM_VERSION }}
+
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: ${{ env.ZIG_VERSION }}
+
+      - name: Install CMake and Ninja
+        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build
+
+      - uses: actions/cache@v4
+        with:
+          path: build/downloads
+          key: downloads-${{ hashFiles('src/nimProjStatic/native/build.sh') }}
+
+      - name: Cross-build PROJ for Windows with zig
+        run: sh src/nimProjStatic/native/build.sh windows-x86_64
+
+      - name: Cross-build the test programs
+        run: nim windowsTests
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-tests
+          path: |
+            tests/bin/windows/*.exe
+            tests/data/
+
+  # The cross-built programs, run on Windows.
+  windows-run:
+    needs: windows-cross
+    runs-on: windows-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-tests
+          path: tests
+
+      - name: Run the test programs
+        shell: pwsh
+        run: |
+          $env:NIMPROJSTATIC_TESTS_DIR = (Resolve-Path tests).Path
+          $failed = 0
+          foreach ($t in Get-ChildItem tests/bin/windows/*.exe) {
+            Write-Host "== $($t.Name)"
+            & $t.FullName
+            if ($LASTEXITCODE -ne 0) { $failed++ }
+          }
+          if ($failed -ne 0) { exit 1 }
