@@ -4,9 +4,9 @@
 ## The amalgamation is copied from the native build's source folder, which
 ## build.sh leaves beside the build (build/src); nothing is vendored here.
 
-import std/[os, osproc, strutils]
-
 when defined(linux):
+  import std/[os, osproc, strutils]
+
   let
     testsDir = currentSourcePath().parentDir
     root = testsDir.parentDir
