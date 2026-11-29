@@ -69,6 +69,28 @@ suite "crs catalog":
     check ctx.crsCatalog(authority = "").len >= ctx.crsCatalog().len
     check ctx.crsCatalog(authority = "NOSUCH").len == 0
 
+  test "each kind is the matching part of the full list":
+    let full = ctx.crsCatalog(kinds = {}, deprecated = true)
+    for k in CrsKind:
+      var want: seq[string]
+      for i in full:
+        if i.kind == k: want.add i.id
+      var got: seq[string]
+      for i in ctx.crsCatalog(kinds = {k}, deprecated = true):
+        check i.kind == k
+        got.add i.id
+      check got == want
+      check got.len > 0
+
+  test "celestial bodies":
+    # IAU_2015 also holds a few systems of the Earth: only the other bodies
+    # go when `body` is "Earth".
+    let earth = ctx.crsCatalog(authority = "", kinds = {})
+    let every = ctx.crsCatalog(authority = "", kinds = {}, body = "")
+    check every.len > earth.len + 1000
+    check ctx.crsCatalog(authority = "", kinds = {}, body = "Earth").len ==
+      earth.len
+
   test "an entry makes its CRS":
     let all = ctx.crsCatalog(kinds = {ckProjected})
     check ctx.newCrs(all[0].id).id == all[0].id

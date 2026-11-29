@@ -8,17 +8,15 @@ import errors, context, transform
 
 type
   CrsKind* = enum
-    ## The kinds of CRS the database lists.
+    ## The kinds of CRS PROJ's database list tells apart.
     ckGeographic2D ## longitude and latitude, such as EPSG:4326
     ckGeographic3D ## with an ellipsoidal height
     ckGeocentric ## Earth-centred X, Y, Z
     ckProjected ## a map projection, such as a UTM zone
     ckVertical ## heights or depths
     ckCompound ## a horizontal CRS with a vertical one
-    ckEngineering ## a local, site-specific system
-    ckBound ## a CRS with the transformation to WGS 84 attached
-    ckDerivedProjected ## a projected CRS defined from another by a conversion
-    ckOther ## any other kind
+    ckOther ## any other kind: PROJ's list does not tell engineering and
+            ## derived projected systems apart
 
   CrsInfo* = object
     ## One database entry: plain data, valid after the context is gone.
@@ -43,36 +41,23 @@ proc kindOf(t: PJ_TYPE): CrsKind =
   elif t == PJ_TYPE_PROJECTED_CRS: ckProjected
   elif t == PJ_TYPE_VERTICAL_CRS: ckVertical
   elif t == PJ_TYPE_COMPOUND_CRS: ckCompound
-  elif t == PJ_TYPE_ENGINEERING_CRS: ckEngineering
-  elif t == PJ_TYPE_BOUND_CRS: ckBound
-  elif t == PJ_TYPE_DERIVED_PROJECTED_CRS: ckDerivedProjected
   else: ckOther
 
-proc cType(k: CrsKind): PJ_TYPE =
-  case k
-  of ckGeographic2D: PJ_TYPE_GEOGRAPHIC_2D_CRS
-  of ckGeographic3D: PJ_TYPE_GEOGRAPHIC_3D_CRS
-  of ckGeocentric: PJ_TYPE_GEOCENTRIC_CRS
-  of ckProjected: PJ_TYPE_PROJECTED_CRS
-  of ckVertical: PJ_TYPE_VERTICAL_CRS
-  of ckCompound: PJ_TYPE_COMPOUND_CRS
-  of ckEngineering: PJ_TYPE_ENGINEERING_CRS
-  of ckBound: PJ_TYPE_BOUND_CRS
-  of ckDerivedProjected: PJ_TYPE_DERIVED_PROJECTED_CRS
-  of ckOther: PJ_TYPE_OTHER_CRS
-
 proc crsCatalog*(ctx: ProjContext; kinds = {ckProjected, ckGeographic2D};
-    authority = "EPSG"; deprecated = false): seq[CrsInfo] =
+    authority = "EPSG"; deprecated = false; body = "Earth"): seq[CrsInfo] =
   ## The CRS of `kinds` that the embedded database holds for `authority`
-  ## ("" for every authority), in the database's order. An empty `kinds` lists
-  ## every kind. Deprecated entries are left out unless `deprecated` is true
-  ## (they are then listed with the rest, marked in `CrsInfo.deprecated`).
+  ## ("" for every authority) on the celestial `body` ("" for every body: the
+  ## IAU_2015 authority lists the systems of other planets), sorted by
+  ## authority, then code (as text). An empty `kinds` lists every kind.
+  ## Deprecated entries are left out unless `deprecated` is true (they are
+  ## then listed with the rest, marked in `CrsInfo.deprecated`).
   ##
   ## The list is plain data, safe to keep and to sort or filter by name; make
-  ## the CRS itself with `newCrs(info.id)`. A full listing of the 6,071
-  ## projected and geographic 2D EPSG systems takes about 40 ms (release
-  ## build, measured with EPSG v12); build the list once and keep it. Raises `ProjError` when PROJ cannot read its
-  ## database, and `ProjThreadError` on another thread than the context's.
+  ## the CRS itself with `newCrs(info.id)`. Kinds are filtered here, after
+  ## PROJ's list is read, which takes about 40 ms (release build, EPSG v12)
+  ## whatever `kinds` is; build the list once and keep it. Raises
+  ## `ProjError` when PROJ cannot read its database, and `ProjThreadError` on
+  ## another thread than the context's.
   runnableExamples:
     import std/[options, strutils]
     import nimProjStatic
@@ -91,14 +76,10 @@ proc crsCatalog*(ctx: ProjContext; kinds = {ckProjected, ckGeographic2D};
   let params = proj_get_crs_list_parameters_create()
   if params == nil:
     raise (ref ProjError)(msg: "PROJ could not allocate the CRS list parameters")
-  var types: seq[PJ_TYPE]
   var list: ptr UncheckedArray[ptr PROJ_CRS_INFO] = nil
   try:
-    for k in kinds:
-      types.add cType(k)
-    if types.len > 0:
-      params.types = addr types[0] # PROJ reads it during the call only
-      params.typesCount = csize_t(types.len)
+    if body.len > 0:
+      params.celestial_body_name = body.cstring # read during the call only
     params.allow_deprecated = cint(deprecated)
     var count: cint = 0
     list = proj_get_crs_info_list_from_database(c.handle,
@@ -106,11 +87,14 @@ proc crsCatalog*(ctx: ProjContext; kinds = {ckProjected, ckGeographic2D};
     if list == nil:
       raise failure(ProjError, "cannot list the CRS of '" & authority & "'", c,
         proj_context_errno(c.handle))
-    result = newSeqOfCap[CrsInfo](count)
+    result = newSeqOfCap[CrsInfo](if kinds.len == 0: int(count) else: 0)
     for i in 0 ..< int(count):
       let p = list[i]
+      let kind = kindOf(p.typ)
+      if kinds.len > 0 and kind notin kinds:
+        continue
       var info = CrsInfo(authority: cstr(p.auth_name), code: cstr(p.code),
-        name: cstr(p.name), kind: kindOf(p.typ), deprecated: p.deprecated != 0,
+        name: cstr(p.name), kind: kind, deprecated: p.deprecated != 0,
         areaName: cstr(p.area_name),
         projectionMethod: cstr(p.projection_method_name))
       if p.bbox_valid != 0:

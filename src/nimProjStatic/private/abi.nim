@@ -285,9 +285,6 @@ var
   PJ_TYPE_BOUND_CRS* {.importc, header: "proj.h", nodecl.}: PJ_TYPE
   PJ_TYPE_VERTICAL_CRS* {.importc, header: "proj.h", nodecl.}: PJ_TYPE
   PJ_TYPE_PROJECTED_CRS* {.importc, header: "proj.h", nodecl.}: PJ_TYPE
-  PJ_TYPE_ENGINEERING_CRS* {.importc, header: "proj.h", nodecl.}: PJ_TYPE
-  PJ_TYPE_OTHER_CRS* {.importc, header: "proj.h", nodecl.}: PJ_TYPE
-  PJ_TYPE_DERIVED_PROJECTED_CRS* {.importc, header: "proj.h", nodecl.}: PJ_TYPE
   PJ_ELLPS2D_LONGITUDE_LATITUDE* {.importc, header: "proj.h", nodecl.}:
     PJ_ELLIPSOIDAL_CS_2D_TYPE
   PJ_CS_TYPE_ELLIPSOIDAL* {.importc, header: "proj.h", nodecl.}:
