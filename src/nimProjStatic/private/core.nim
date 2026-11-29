@@ -6,11 +6,19 @@ import std/[os, strutils]
 import abi
 import ../errors
 
+when compileOption("threads"):
+  template currentThread(): int = getThreadId() # cached in a threadvar
+else:
+  template currentThread(): int = 0
+
 type
   CtxObj = object
     h: ptr PJ_CONTEXT
     log: string            # PROJ's error messages since the last clearLog
     gridDirs: seq[string]  # absolute, in search order
+    owner: int             # the thread that made it: the only one to use it
+    opName: string         # the operation PROJ last said it switched to
+    opChanged: bool        # it did, since `track` began
 
   CtxRef* = ref CtxObj
     ## One PROJ context. Held by the `ProjContext` and by every object made
@@ -21,8 +29,11 @@ type
     ## error state that every CRS and transformer made with it uses.
     ##
     ## One context per thread: a context, and every `Crs` and `Transformer`
-    ## made with it, must only be used by the thread that made it (PROJ's own
-    ## rule for its contexts). A thread makes its own with `newProjContext`.
+    ## made with it, must only be used by the thread that made it (PROJ's
+    ## objects belong to their context, which is not thread-safe, and the
+    ## references between them are not atomic). Every call checks this and
+    ## raises `ProjThreadError` on another thread. A thread makes its own
+    ## context with `newProjContext`.
     ##
     ## A `ProjContext` cannot be copied (move it, or pass it as a parameter).
     ## The CRS and transformers made with it keep the underlying PROJ context
@@ -60,16 +71,39 @@ proc `=dup`(src: CrsObj): CrsObj {.error.}
 
 # ------------------------------------------------------------- context --
 
+const
+  # What proj_trans logs at the debug level when it switches to another of
+  # its operations (src/trans.cpp), on the first point, a retry or its last
+  # resort: never for a point that uses the same one.
+  usingPrefix = "Using coordinate operation "
+  fallbackSuffix = " as a fallback due to lack of more appropriate operations"
+
 proc onLog(appData: pointer; level: cint; msg: ptr ConstChar) {.cdecl,
     raises: [].} =
   # PROJ's messages go here instead of stderr; the error raised for a failed
-  # call carries them.
-  if level == PJ_LOG_ERROR and msg != nil:
+  # call carries them. Debug messages come only while `track`ing.
+  if msg != nil:
     let c = cast[ptr CtxObj](appData)
-    if c.log.len < 4000:
-      if c.log.len > 0:
-        c.log.add "; "
-      c.log.add $cast[cstring](msg)
+    let m = cast[cstring](msg)
+    if level == PJ_LOG_ERROR:
+      if c.log.len < 4000:
+        if c.log.len > 0:
+          c.log.add "; "
+        c.log.add $m
+    elif level == PJ_LOG_DEBUG:
+      let n = m.len
+      var i = 0
+      while i < usingPrefix.len and i < n and m[i] == usingPrefix[i]:
+        inc i
+      if i == usingPrefix.len:
+        # The name, into the same string (no allocation once it is long
+        # enough).
+        c.opName.setLen n - i
+        if n > i:
+          copyMem(addr c.opName[0], addr m[i], n - i)
+        if c.opName.endsWith(fallbackSuffix):
+          c.opName.setLen c.opName.len - fallbackSuffix.len
+        c.opChanged = true
 
 # ----------------------------------------------------------- file access --
 # Every file PROJ opens itself (grids, proj.ini, init files) goes through
@@ -220,9 +254,28 @@ proc onRename(ctx: ptr PJ_CONTEXT; oldPath, newPath: ptr ConstChar;
     userData: pointer): cint {.cdecl, raises: [], gcsafe.} =
   0
 
+proc foreignThread(c: CtxRef) {.noinline, noreturn.} =
+  raise (ref ProjThreadError)(msg: "a PROJ object made on thread " & $c.owner &
+    " used on thread " & $currentThread() & ": make a context per thread")
+
+template checkThread*(c: CtxRef) =
+  ## Raises `ProjThreadError` unless this is the thread that made `c`.
+  if c.owner != currentThread(): foreignThread(c)
+
 proc handle*(c: CtxRef): ptr PJ_CONTEXT {.inline.} = c.h
 
 proc clearLog*(c: CtxRef) {.inline.} = c.log.setLen 0
+
+template track*(c: CtxRef; body: untyped) =
+  ## Runs `body` (a call of proj_trans) with PROJ telling which of its
+  ## operations it switches to: `opChanged`, `opName`.
+  c.opChanged = false
+  proj_log_level(c.h, PJ_LOG_DEBUG)
+  body
+  proj_log_level(c.h, PJ_LOG_ERROR)
+
+proc opChanged*(c: CtxRef): bool {.inline.} = c.opChanged
+proc opName*(c: CtxRef): lent string {.inline.} = c.opName
 
 proc failure*[T: ProjError](kind: typedesc[T]; what: string; c: CtxRef;
     code: cint): ref T =
@@ -262,7 +315,7 @@ proc openDatabase(c: CtxRef) =
 proc newContextState*(): CtxRef =
   ## A PROJ context that uses the embedded database only, logs into the
   ## context, has network access off and finds files in no directory yet.
-  result = CtxRef(h: proj_context_create())
+  result = CtxRef(h: proj_context_create(), owner: currentThread())
   if result.h == nil:
     raise (ref ProjError)(msg: "PROJ could not create a context")
   proj_log_level(result.h, PJ_LOG_ERROR)
@@ -296,7 +349,9 @@ proc addGridDir*(c: CtxRef; dir: string) =
 proc toContext*(c: sink CtxRef): ProjContext {.inline.} = ProjContext(c: c)
 
 proc state*(ctx: ProjContext): CtxRef {.inline.} =
+  ## The context's state, after checking the thread.
   assert ctx.c != nil, "use of a moved-from ProjContext"
+  ctx.c.checkThread()
   ctx.c
 
 # ----------------------------------------------------------------- CRS --
@@ -310,9 +365,13 @@ proc isNil*(c: Crs): bool {.inline.} =
   c.r == nil
 
 proc pj*(c: Crs): ptr PJ {.inline.} =
+  ## The PROJ object, after checking the thread.
   assert c.r != nil, "use of an empty Crs"
+  c.r.ctx.checkThread()
   c.r.pj
 
 proc ctxOf*(c: Crs): CtxRef {.inline.} =
+  ## The context `c` was made with, after checking the thread.
   assert c.r != nil, "use of an empty Crs"
+  c.r.ctx.checkThread()
   c.r.ctx
