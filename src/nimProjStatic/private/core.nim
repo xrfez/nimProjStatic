@@ -268,6 +268,11 @@ when defined(nimProjStaticRunner):
   var failFullSearches* {.threadvar.}: int
     ## The test runner's builds: the next this many full searches fail.
 
+proc emptyTransformer*() {.noinline, noreturn.} =
+  ## Raises `AssertionDefect`: a default or moved-from `Transformer` used.
+  raise newException(AssertionDefect,
+    "use of a default or moved-from Transformer")
+
 template checkThread*(c: CtxRef) =
   ## Raises `ProjThreadError` unless this is the thread that made `c`.
   if c.owner != currentThread(): foreignThread(c)
@@ -371,9 +376,22 @@ proc toContext*(c: sink CtxRef): ProjContext {.inline.} =
   ## The public handle of `c`.
   ProjContext(c: c)
 
+proc emptyUse(what: string) {.noinline, noreturn.} =
+  # Using an object that holds nothing is a programming error, so a Defect;
+  # raised explicitly, so -d:danger keeps the check.
+  raise newException(AssertionDefect, "use of " & what)
+
+proc isNil*(ctx: ProjContext): bool {.inline.} =
+  ## True for a default or moved-from `ProjContext`, which holds no context.
+  ## Using one raises `AssertionDefect`. Checks the thread otherwise.
+  if ctx.c != nil:
+    ctx.c.checkThread()
+  ctx.c == nil
+
 proc state*(ctx: ProjContext): CtxRef {.inline.} =
   ## The context's state, after checking the thread.
-  assert ctx.c != nil, "use of a moved-from ProjContext"
+  if ctx.c == nil:
+    emptyUse("a default or moved-from ProjContext")
   ctx.c.checkThread()
   ctx.c
 
@@ -384,17 +402,22 @@ proc toCrs*(c: CtxRef; pj: ptr PJ): Crs {.inline.} =
   Crs(r: (ref CrsObj)(ctx: c, pj: pj))
 
 proc isNil*(c: Crs): bool {.inline.} =
-  ## True for a default `Crs`, which holds no CRS.
+  ## True for a default `Crs`, which holds no CRS. Using one raises
+  ## `AssertionDefect`. Checks the thread otherwise.
+  if c.r != nil:
+    c.r.ctx.checkThread()
   c.r == nil
 
 proc pj*(c: Crs): ptr PJ {.inline.} =
   ## The PROJ object, after checking the thread.
-  assert c.r != nil, "use of an empty Crs"
+  if c.r == nil:
+    emptyUse("an empty Crs")
   c.r.ctx.checkThread()
   c.r.pj
 
 proc ctxOf*(c: Crs): CtxRef {.inline.} =
   ## The context `c` was made with, after checking the thread.
-  assert c.r != nil, "use of an empty Crs"
+  if c.r == nil:
+    emptyUse("an empty Crs")
   c.r.ctx.checkThread()
   c.r.ctx

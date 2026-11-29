@@ -557,29 +557,44 @@ proc newTransformer*(ctx: ProjContext; source, target: string;
 # ------------------------------------------------------------ reporting --
 
 template ctxChecked(t: Transformer): CtxRef =
+  # Every public call starts here: a Defect for an empty transformer (kept
+  # with -d:danger), ProjThreadError on another thread.
   let c = t.h.ctx
-  assert c != nil, "use of a moved-from Transformer"
+  if c == nil:
+    emptyTransformer()
   c.checkThread()
   c
 
+proc isNil*(t: Transformer): bool {.inline.} =
+  ## True for a default or moved-from `Transformer`. Using one raises
+  ## `AssertionDefect`. Checks the thread otherwise.
+  if t.h.ctx != nil:
+    t.h.ctx.checkThread()
+  t.h.ctx == nil
+
 proc source*(t: Transformer): Crs {.inline.} =
   ## The CRS coordinates are transformed from, as given.
+  discard t.ctxChecked
   t.source
 
 proc target*(t: Transformer): Crs {.inline.} =
   ## The CRS coordinates are transformed to, as given.
+  discard t.ctxChecked
   t.target
 
 proc sourceAxes*(t: Transformer): lent seq[Axis] {.inline.} =
   ## The axes of the source coordinates, in the order used here (x, y, z).
+  discard t.ctxChecked
   t.axes[0]
 
 proc targetAxes*(t: Transformer): lent seq[Axis] {.inline.} =
   ## The axes of the target coordinates, in the order used here (x, y, z).
+  discard t.ctxChecked
   t.axes[1]
 
 proc area*(t: Transformer): Option[LonLatBox] {.inline.} =
   ## The area of interest it was made with.
+  discard t.ctxChecked
   t.area
 
 proc heightUntransformed*(t: Transformer): bool {.inline.} =
@@ -589,12 +604,14 @@ proc heightUntransformed*(t: Transformer): bool {.inline.} =
   ## the other way round. A geocentric CRS has no height axis (its Z is
   ## computed, with z taken as the ellipsoidal height) and counts as having
   ## a third coordinate. Counted per point in `Outcome.heightUntransformed`.
+  discard t.ctxChecked
   t.up[1] and not t.third[0]
 
 proc complete(t: Transformer) =
-  # Runs the full search the first time a report needs it.
+  # Runs the full search the first time a report needs it; checks the
+  # transformer and the thread every time.
+  let c = t.ctxChecked
   if not t.st.complete:
-    let c = t.ctxChecked
     completeSearch(c, t.st, t.normal[0], t.normal[1], t.area, t.allowBallpark)
     c.clearLog()
 
@@ -962,6 +979,7 @@ proc inverse*(t: Transformer; p: Coord): Coord =
 proc lastOutcome*(t: Transformer): Outcome {.inline.} =
   ## The `Outcome` of the last call to `transform` or `inverse` (point or
   ## arrays); all zero, with `operation == -1`, before the first.
+  discard t.ctxChecked
   t.st.last
 
 proc lastUsedOperation*(t: Transformer): Option[Operation] =
@@ -969,6 +987,7 @@ proc lastUsedOperation*(t: Transformer): Option[Operation] =
   ## array), with its accuracy; none before the first transform and when that
   ## point failed or was refused. Points far apart may use different
   ## operations: see `Outcome`, or the array forms with `used`.
+  discard t.ctxChecked
   let i = t.st.lastIndex
   if i >= 0: some(t.st.ops[i]) else: none(Operation)
 

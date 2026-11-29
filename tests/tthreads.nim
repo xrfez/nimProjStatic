@@ -37,6 +37,27 @@ proc useForeign(f: ptr Foreign) {.thread.} =
     discard f.context[].newCrs("EPSG:4326")
   except ProjThreadError:
     inc f.refused
+  # Every other entry point, the cheap accessors too (a Crs copy would
+  # change a reference count that is not atomic).
+  template refuses(body: untyped) =
+    try:
+      body
+    except ProjThreadError:
+      inc f.refused
+  let t = f.transformer
+  refuses: discard t[].source
+  refuses: discard t[].target
+  refuses: discard t[].sourceAxes.len
+  refuses: discard t[].targetAxes.len
+  refuses: discard t[].area
+  refuses: discard t[].heightUntransformed
+  refuses: discard t[].lastOutcome
+  refuses: discard t[].lastUsedOperation
+  refuses: discard t[].candidates.len # the search has run: still checked
+  refuses: discard t[].isNil
+  refuses: discard f.crs[].isNil
+  refuses: discard f.context[].isNil
+  refuses: discard f.context[].gridDirectories
 
 suite "threads":
   test "a context per thread":
@@ -56,10 +77,11 @@ suite "threads":
     let ctx = newProjContext()
     let crs = ctx.newCrs("EPSG:4326")
     let t = ctx.newTransformer("EPSG:4326", "EPSG:32614")
+    discard t.candidates # the full search done here
     var f = Foreign(crs: addr crs, transformer: addr t, context: addr ctx)
     var th: Thread[ptr Foreign]
     createThread(th, useForeign, addr f)
     joinThread(th)
-    check f.refused == 4
+    check f.refused == 4 + 13
     check crs.name == "WGS 84" # still fine here
     check abs(t.transform(Coord(x: -99.0, y: 30.0)).x - 500_000.0) < 1e-6
