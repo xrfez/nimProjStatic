@@ -101,7 +101,8 @@ Nothing is built by `nimble install` itself, only by the first compile that need
 **Your own SQLite.** A program that compiles SQLite itself (the amalgamation) would
 otherwise silently run PROJ on it. Compile with `-d:nimProjStaticExternalSqlite` to say so
 on purpose: the SQLite from the native build is then not linked, and yours must be
-thread-safe and 3.11 or newer (see docs/native-build.md).
+thread-safe and 3.11 or newer: `newProjContext` raises `ProjError` with the reason when it
+is not (see docs/native-build.md).
 
 To keep one build for several projects, give the script an output directory and compile
 with `-d:nimProjStaticDir=<that directory>`:
@@ -181,7 +182,7 @@ from two contexts, a grid directory that does not exist) raise `ValueError`.
 ## Tests
 
 ```sh
-nim buildNative
+nim buildNative     # optional: the first compile builds it anyway
 nim test            # or: nim testRelease
 nim windowsTests    # cross-builds the test programs for Windows (tests/bin/windows)
 ```

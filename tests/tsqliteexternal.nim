@@ -1,6 +1,7 @@
 ## A program that compiles SQLite itself and links with
 ## -d:nimProjStaticExternalSqlite: no duplicate symbols, PROJ runs on the
 ## program's SQLite, and `sqliteProblem` says whether that SQLite suits PROJ.
+## `newProjContext` raises `ProjError` with that reason when it does not.
 ## The amalgamation is copied from the native build's source folder, which
 ## build.sh leaves beside the build (build/src); nothing is vendored here.
 
@@ -26,8 +27,11 @@ when defined(linux):
 import nimProjStatic
 import nimProjStatic/private/sqlitecheck
 echo "problem=[", sqliteProblem(), "]"
-let ctx = newProjContext()
-echo "epsg=", ctx.databaseMetadata("EPSG.VERSION")
+try:
+  let ctx = newProjContext()
+  echo "epsg=", ctx.databaseMetadata("EPSG.VERSION")
+except ProjError as e:
+  echo "raised=[", e.msg, "]"
 """
 
   proc runWith(amalgamation: string; threadsafe: int): string =
@@ -58,5 +62,10 @@ echo "epsg=", ctx.databaseMetadata("EPSG.VERSION")
       let unsafe = runWith(amalgamation, 0)
       doAssert "SQLITE_THREADSAFE=0" in unsafe, unsafe
       doAssert "problem=[]" notin unsafe, unsafe
+      # newProjContext refuses it with the same reason, before PROJ opens
+      # its database (and so before any thread can use that SQLite).
+      doAssert "raised=[the SQLite linked into this program was built with " &
+        "SQLITE_THREADSAFE=0" in unsafe, unsafe
+      doAssert "epsg=" notin unsafe, unsafe
 else:
   echo "skipped: Linux only"
