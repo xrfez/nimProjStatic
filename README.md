@@ -14,9 +14,11 @@ zig).
   needs a grid file that is not there (NAD27 to NAD83 in Texas without `us_noaa_conus.tif`:
   2.18 m off), a ballpark or any grid-free operation for a point outside every area of use,
   and an operation's reference epoch when none is given. Every transform says, per call or
-  per point, which operation it used, its stated accuracy, and whether a point went through a
-  ballpark, an operation outside its area, a time-dependent one without an epoch, or kept its
-  height untransformed; and which better operations a missing grid keeps out, where.
+  per point, which operation it used (the test suite compares that, point by point, with
+  PROJ's own record, over 20 000 random points with failures among them), its stated
+  accuracy, and whether a point went through a ballpark, an operation outside its stated
+  area, a time-dependent one without an epoch, or kept its height untransformed; and which
+  better operations a missing grid keeps out, where.
 - **Grids** are read only from directories you name, at run time. Network access is not
   compiled in: a missing grid is reported, never fetched.
 
@@ -131,20 +133,24 @@ imports only KERNEL32, SHELL32, WS2_32 and the universal C runtime.
 - About 17 MB added to the executable (16.8 MB stripped on Linux, 16.9 MB on Windows),
   mostly the embedded database.
 - Run-time dependencies on Linux: libstdc++, libm, libgcc_s and libc only.
-- No file is read but the grid files below the directories you give: not the working
-  directory, `PROJ_DATA`, `PROJ_LIB`, `PROJ_AUX_DB`, PROJ's user directory, a PROJ
-  installation, a path a PROJ string names elsewhere, or a `proj.db` or `proj.ini` anywhere
-  (the test suite runs with all of these set to decoys). PROJ's own small files (`proj.ini`,
-  init files such as `nad27`) come from the library.
+- PROJ opens no file but the grid files below the directories you give (a link there only
+  to a place that is below one of them too) and its own small files compiled into the
+  library (`proj.ini`, init files such as `nad27`): not the working directory, `PROJ_DATA`,
+  `PROJ_LIB`, `PROJ_AUX_DB`, PROJ's user directory, a PROJ installation, a path a PROJ string
+  names elsewhere, or a `proj.db` or `proj.ini` anywhere. The test suite runs with all of
+  these set to decoys, a link out of a grid directory among them, and checks it.
+- Not checked by the test suite, but by tracing the program's file calls on Linux: the SQLite
+  inside is built to keep its temporary data in memory and to read no `/dev/urandom`, and PROJ
+  is given its user directory, so nothing looks at `/var/tmp` or `$HOME` either.
 - PROJ's messages are not printed to stderr: they are in the exceptions.
 
 ## API
 
 | Module | |
 |---|---|
-| `context` | `ProjContext` (`newProjContext(gridDirs)`, `addGridDirectory`, `gridDirectories`), `projVersion`, `databaseMetadata` |
+| `context` | `ProjContext` (`newProjContext(gridDirs)`, `addGridDirectory`, `gridDirectories`, `isNil`), `projVersion`, `databaseMetadata` |
 | `crs` | `Crs` (`newCrs`, `name`, `id`, `axes`, `toWkt`, `==`, `isEquivalentTo`, `$`, `isNil`), `Axis`, `WktVersion` |
-| `transform` | `Transformer` (`newTransformer(source, target, area, allowBallpark, onlyBest, allowOtherAxes)`, `transform`, `inverse`, `lastOutcome`, `lastUsedOperation`, `candidates`, `betterAt`, `betterIn`, `betterAnywhere`, `isBestAnywhere`, `missingGridsAnywhere`, `source`, `target`, `sourceAxes`, `targetAxes`, `area`, `heightUntransformed`), `Outcome` (`isClean`), `Coord` (with an epoch `t`), `NoEpoch`, `Operation`, `GridUse`, `LonLatBox`, `missingGrids` |
+| `transform` | `Transformer` (`newTransformer(source, target, area, allowBallpark, onlyBest, allowOtherAxes, refuseOutsideArea)`, `transform`, `inverse`, `lastOutcome`, `lastUsedOperation`, `candidates`, `betterAt`, `betterIn`, `betterAnywhere`, `isBestAnywhere`, `missingGridsAnywhere`, `source`, `target`, `sourceAxes`, `targetAxes`, `area`, `heightUntransformed`, `isNil`), `Outcome` (`isClean`), `Coord` (with an epoch `t`), `NoEpoch`, `Operation`, `GridUse`, `LonLatBox`, `missingGrids` |
 | `errors` | `ProjError` (with PROJ's `code`), `ProjDefinitionError`, `ProjOperationError`, `ProjTransformError`, `ProjAxisError`, `ProjThreadError` |
 
 `nim docs` builds the API reference. [docs/accuracy.md](docs/accuracy.md) explains the
@@ -165,6 +171,12 @@ counting every grid PROJ knows of as present, runs the first time a report is as
 `onlyBest = true` it runs when the transformer is made. Indices from transforms (`used`,
 `Outcome.operation`) are the same before and after it.
 
+**Outside the area.** `Outcome.outsideArea` counts the points outside the stated area of use
+of the operation used (its box as PROJ computes it). `allowBallpark = false` refuses such a
+point only where PROJ itself chose that operation as its last resort, having found no
+operation for the place; a sole operation, which PROJ uses everywhere without looking at
+its area, is not refused for it. `refuseOutsideArea = true` refuses every such point.
+
 **Is it the best?** `isBestAnywhere` is true when no operation a missing grid keeps out
 would be more accurate anywhere in the transformer's `area`, which is the whole world when
 none was given (a missing Alaska grid then counts against work in Texas). For the place of
@@ -178,15 +190,18 @@ in the axes `sourceAxes` and `targetAxes` give. Geocentric CRS are X, Y, Z in me
 
 **Threads.** A `ProjContext` and everything made with it belong to the thread that made the
 context (PROJ's objects belong to their context, which is not thread-safe, and the references
-between them are not atomic): every call checks it and raises `ProjThreadError` on another
-thread. Make a context per thread, and do not send a `Crs` or `Transformer` to another thread
+between them are not atomic): every call checks it, the cheap accessors and `isNil` too,
+and raises `ProjThreadError` on another thread (the test suite calls each one from another
+thread). Make a context per thread, and do not send a `Crs` or `Transformer` to another thread
 at all: destroying it there is not checked. A `ProjContext` and a `Transformer` cannot be
 copied (move them); a `Crs` can, and copies share one immutable object. CRS and transformers
 keep their context's PROJ state alive, so they stay valid after the `ProjContext` is gone.
 
 **Errors.** Everything PROJ reports raises a `ProjError` subtype carrying PROJ's message
 and error number. Arguments this package refuses itself (arrays of different lengths, CRS
-from two contexts, a grid directory that does not exist) raise `ValueError`.
+from two contexts, a grid directory that does not exist) raise `ValueError`. Using a default
+or moved-from `ProjContext`, `Crs` or `Transformer` is a programming error: it raises
+`AssertionDefect`, with `-d:danger` too (`isNil` tells such an object).
 
 ## Tests
 
