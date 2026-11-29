@@ -2,8 +2,10 @@
 # link to the static PROJ built by native/build.sh. Names follow proj.h.
 # Not part of the public API: the modules beside this one wrap it.
 
-import std/[os, strutils]
+import std/os
 import ./nativebuild
+when not checkOnly:
+  import std/strutils
 
 const
   ProjVersion* = "9.9.0" ## The PROJ release the native build must hold.
@@ -37,11 +39,12 @@ const
 
 when native.error.len > 0:
   {.error: native.error.}
-when not fileExists(nativeDir & "/BUILD-INFO") or
-    "proj=" & ProjVersion & "\n" notin staticRead(nativeDir & "/BUILD-INFO") or
-    "complete=yes" notin staticRead(nativeDir & "/BUILD-INFO"):
-  {.error: "nimProjStatic: the native build in " & nativeDir &
-    " is not a finished build of PROJ " & ProjVersion.}
+when not checkOnly: # a check never links, and may run without the build
+  when not fileExists(nativeDir & "/BUILD-INFO") or
+      "proj=" & ProjVersion & "\n" notin staticRead(nativeDir & "/BUILD-INFO") or
+      "complete=yes" notin staticRead(nativeDir & "/BUILD-INFO"):
+    {.error: "nimProjStatic: the native build in " & nativeDir &
+      " is not a finished build of PROJ " & ProjVersion.}
 
 const
   libDir = nativeDir & "/lib/"

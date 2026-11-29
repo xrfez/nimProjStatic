@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `nim check` and nimsuggest (editors) work on a module that imports the package, with or
+  without the native build: they run no build script, so the library takes the conventional
+  `build/<target>` folder and checks nothing there. Compiling is unchanged.
 - `crsCatalog`: the CRS in the embedded database (by kind and authority, on one celestial body, Earth by default; deprecated ones
   optional) as plain `CrsInfo` values with name, area of use and projection method, for a
   name search.

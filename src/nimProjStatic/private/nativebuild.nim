@@ -10,6 +10,21 @@ import std/[os, strutils]
 const
   nimProjStaticDir {.strdefine.} = ""
   autoBuild* = not defined(nimProjStaticNoAutoBuild)
+  checkOnly* = defined(nimcheck) or defined(nimsuggest)
+    ## `nim check` and nimsuggest (editors) never link, and the compiler makes
+    ## `gorgeEx` return ("", 0) there without running anything.
+
+proc conventionalDir(script, target: string): string =
+  # Where build.sh puts the build by default: `build/<target>` in the package
+  # root, which holds nimProjStatic.nimble (two folders above native/ where
+  # Nimble installed the package, three in the repository).
+  var root = script.parentDir.parentDir
+  if not fileExists(root & "/nimProjStatic.nimble"):
+    root = root.parentDir
+  when nimProjStaticDir.len > 0:
+    result = nimProjStaticDir
+  else:
+    result = root & "/build/" & target
 
 proc scriptCommand(script, flags, target, dir: string): string =
   result = "sh " & quoteShell(script) & flags & " " & target
@@ -53,6 +68,11 @@ proc resolveNative*(script, target, version: string): tuple[dir, error: string] 
   let hint = "run `" & scriptCommand(script, "", target, nimProjStaticDir) &
     "` once (see the README), or compile without -d:nimProjStaticNoAutoBuild"
   var (output, code) = gorgeEx(scriptCommand(script, " --where", target, nimProjStaticDir))
+  when checkOnly:
+    # The script did not run (see checkOnly): assume the conventional folder,
+    # with no stamp check and no build, so that a check passes without one.
+    if code == 0 and output.len == 0:
+      return (conventionalDir(script, target), "")
   if code != 0:
     return ("", "nimProjStatic: the native build script cannot be used:\n" & tailOf(output))
   result.dir = lastValue(output, "nimProjStatic-dir:")
