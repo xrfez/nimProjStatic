@@ -283,6 +283,11 @@ var
   PJ_TYPE_GEOGRAPHIC_3D_CRS* {.importc, header: "proj.h", nodecl.}: PJ_TYPE
   PJ_TYPE_COMPOUND_CRS* {.importc, header: "proj.h", nodecl.}: PJ_TYPE
   PJ_TYPE_BOUND_CRS* {.importc, header: "proj.h", nodecl.}: PJ_TYPE
+  PJ_TYPE_VERTICAL_CRS* {.importc, header: "proj.h", nodecl.}: PJ_TYPE
+  PJ_TYPE_PROJECTED_CRS* {.importc, header: "proj.h", nodecl.}: PJ_TYPE
+  PJ_TYPE_ENGINEERING_CRS* {.importc, header: "proj.h", nodecl.}: PJ_TYPE
+  PJ_TYPE_OTHER_CRS* {.importc, header: "proj.h", nodecl.}: PJ_TYPE
+  PJ_TYPE_DERIVED_PROJECTED_CRS* {.importc, header: "proj.h", nodecl.}: PJ_TYPE
   PJ_ELLPS2D_LONGITUDE_LATITUDE* {.importc, header: "proj.h", nodecl.}:
     PJ_ELLIPSOIDAL_CS_2D_TYPE
   PJ_CS_TYPE_ELLIPSOIDAL* {.importc, header: "proj.h", nodecl.}:
@@ -317,5 +322,38 @@ proc proj_create_geographic_crs*(ctx: ptr PJ_CONTEXT; crsName, datumName,
     pmAngularUnits: cstring; pmUnitsConv: cdouble; ellipsoidalCs: ptr PJ): ptr PJ
 proc proj_coordoperation_requires_per_coordinate_input_time*(
     ctx: ptr PJ_CONTEXT; op: ptr PJ): cint
+
+{.pop.}
+
+type
+  # The structs of the database's CRS list (proj.h), field for field and in
+  # the C order; the C compiler takes their layout from the header.
+  PROJ_CRS_INFO* {.importc, header: "proj.h", bycopy.} = object
+    auth_name*, code*, name*: cstring
+    typ* {.importc: "type".}: PJ_TYPE
+    deprecated*: cint
+    bbox_valid*: cint
+    west_lon_degree*, south_lat_degree*, east_lon_degree*,
+      north_lat_degree*: cdouble
+    area_name*, projection_method_name*, celestial_body_name*: cstring
+
+  PROJ_CRS_LIST_PARAMETERS* {.importc, header: "proj.h", bycopy.} = object
+    types*: ptr PJ_TYPE ## `const PJ_TYPE *`
+    typesCount*: csize_t
+    crs_area_of_use_contains_bbox*: cint
+    bbox_valid*: cint
+    west_lon_degree*, south_lat_degree*, east_lon_degree*,
+      north_lat_degree*: cdouble
+    allow_deprecated*: cint
+    celestial_body_name*: cstring
+
+{.push importc, cdecl, header: "proj.h".}
+
+proc proj_get_crs_list_parameters_create*(): ptr PROJ_CRS_LIST_PARAMETERS
+proc proj_get_crs_list_parameters_destroy*(params: ptr PROJ_CRS_LIST_PARAMETERS)
+proc proj_get_crs_info_list_from_database*(ctx: ptr PJ_CONTEXT;
+    authName: cstring; params: ptr PROJ_CRS_LIST_PARAMETERS;
+    outResultCount: ptr cint): ptr UncheckedArray[ptr PROJ_CRS_INFO]
+proc proj_crs_info_list_destroy*(list: ptr UncheckedArray[ptr PROJ_CRS_INFO])
 
 {.pop.}

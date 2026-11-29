@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `crsCatalog`: the CRS in the embedded database (by kind and authority, deprecated ones
+  optional) as plain `CrsInfo` values with name, area of use and projection method, for a
+  name search.
 - Fixed: a point that failed hid the operation PROJ moved to, so the next point on that
   operation was reported with the previous one (a 24 m operation as NADCON's 0.15 m).
 - `allowBallpark = false` refuses only where PROJ took its last resort; a sole operation is
