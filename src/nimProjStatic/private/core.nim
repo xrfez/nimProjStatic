@@ -261,6 +261,13 @@ proc foreignThread(c: CtxRef) {.noinline, noreturn.} =
   raise (ref ProjThreadError)(msg: "a PROJ object made on thread " & $c.owner &
     " used on thread " & $currentThread() & ": make a context per thread")
 
+var fullSearches* {.threadvar.}: int
+  ## How many full operation searches this thread ran (for the tests).
+
+when defined(nimProjStaticRunner):
+  var failFullSearches* {.threadvar.}: int
+    ## The test runner's builds: the next this many full searches fail.
+
 template checkThread*(c: CtxRef) =
   ## Raises `ProjThreadError` unless this is the thread that made `c`.
   if c.owner != currentThread(): foreignThread(c)

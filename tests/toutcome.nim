@@ -2,7 +2,7 @@
 # operation's area, without the epoch a time-dependent operation needs, with
 # its height untouched. Never silent, for a point or for arrays.
 
-import std/[math, options, strutils, unittest]
+import std/[options, strutils, unittest]
 import nimProjStatic
 import fixtures
 

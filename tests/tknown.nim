@@ -1,7 +1,7 @@
 # Conversions with values published by IOGP (EPSG Guidance Note 7-2, the
 # worked examples of each method), and round trips.
 
-import std/[math, options, unittest]
+import std/[options, unittest]
 import nimProjStatic
 import fixtures
 

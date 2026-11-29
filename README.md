@@ -156,6 +156,14 @@ when it cannot be transformed; `t.lastOutcome` then tells how it went. The array
 the `Outcome`; a point that fails comes out as +Inf (NaN stays NaN). `inverse` is the same
 backwards.
 
+**When the report costs.** Making a transformer runs only PROJ's search of the operations it
+can run (0.12 s for WGS 84 to WGS 84 + EGM2008 height). The full search the report needs,
+counting every grid PROJ knows of as present, runs the first time a report is asked for
+(`candidates`, `betterAt`, `betterIn`, `betterAnywhere`, `isBestAnywhere`,
+`missingGridsAnywhere`): 3.6 s more for that pair, 0.13 s for NAD27 to NAD83. With
+`onlyBest = true` it runs when the transformer is made. Indices from transforms (`used`,
+`Outcome.operation`) are the same before and after it.
+
 **Is it the best?** `isBestAnywhere` is true when no operation a missing grid keeps out
 would be more accurate anywhere in the transformer's `area`, which is the whole world when
 none was given (a missing Alaska grid then counts against work in Texas). For the place of
