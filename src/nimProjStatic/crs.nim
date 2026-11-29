@@ -82,7 +82,7 @@ proc toWkt*(c: Crs; version = wkt2019; multiline = true): string =
   let ctx = c.ctxOf
   ctx.clearLog()
   var opts = allocCStringArray([if multiline: "MULTILINE=YES" else: "MULTILINE=NO"])
-  let w = proj_as_wkt(ctx.handle, c.pj, kind, opts)
+  let w = proj_as_wkt(ctx.handle, c.pj, kind, opts.toConst)
   deallocCStringArray(opts)
   if w == nil:
     raise failure(ProjError, "cannot write '" & c.name & "' as " & $version, ctx,

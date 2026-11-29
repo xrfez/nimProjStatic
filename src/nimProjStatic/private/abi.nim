@@ -82,8 +82,13 @@ type
     accuracy*: cdouble
 
   ConstChar* {.importc: "const char", nodecl.} = char
-    ## `const char`: for `PJ_LOG_FUNCTION`'s message, which C compilers check
-    ## exactly in a function pointer.
+    ## `const char`: `ptr ConstChar` is `const char *` and `ptr ptr ConstChar`
+    ## is `const char **`, which C compilers check exactly (gcc 14 refuses a
+    ## `char **` there), as in `PJ_LOG_FUNCTION`'s message and out-parameters.
+
+  ConstCStringArray* {.importc: "const char *const *", nodecl.} = pointer
+    ## `const char *const *`: a NULL-terminated list of strings PROJ reads
+    ## (options, paths). Made from a `cstringArray` with `toConst`.
 
   PJ_LOG_FUNCTION* = proc (appData: pointer; level: cint;
     msg: ptr ConstChar) {.cdecl.}
@@ -128,6 +133,18 @@ const
   # EMBEDDED_PROJ_DB): as the database path it opens the copy in the library.
   EmbeddedProjDb* = "__embedded_proj_db__"
 
+template toConst*(a: cstringArray): ConstCStringArray =
+  ## `a` as the `const char *const *` PROJ takes.
+  cast[ConstCStringArray](a)
+
+func cstr*(s: cstring): string {.inline.} =
+  ## `s` as a Nim string, "" for NULL.
+  if s == nil: "" else: $s
+
+func cstr*(s: ptr ConstChar): string {.inline.} =
+  ## `s` as a Nim string, "" for NULL.
+  if s == nil: "" else: $cast[cstring](s)
+
 {.push importc, cdecl, header: "proj.h".}
 
 proc proj_info*(): PJ_INFO
@@ -135,9 +152,9 @@ proc proj_info*(): PJ_INFO
 proc proj_context_create*(): ptr PJ_CONTEXT
 proc proj_context_destroy*(ctx: ptr PJ_CONTEXT): ptr PJ_CONTEXT {.discardable.}
 proc proj_context_set_search_paths*(ctx: ptr PJ_CONTEXT; countPaths: cint;
-    paths: cstringArray)
+    paths: ConstCStringArray)
 proc proj_context_set_database_path*(ctx: ptr PJ_CONTEXT; dbPath: cstring;
-    auxDbPaths, options: cstringArray): cint
+    auxDbPaths, options: ConstCStringArray): cint
 proc proj_context_get_database_metadata*(ctx: ptr PJ_CONTEXT;
     key: cstring): cstring
 proc proj_context_set_enable_network*(ctx: ptr PJ_CONTEXT; enabled: cint): cint
@@ -157,20 +174,20 @@ proc proj_get_name*(p: ptr PJ): cstring
 proc proj_get_id_auth_name*(p: ptr PJ; index: cint): cstring
 proc proj_get_id_code*(p: ptr PJ; index: cint): cstring
 proc proj_as_wkt*(ctx: ptr PJ_CONTEXT; p: ptr PJ; kind: PJ_WKT_TYPE;
-    options: cstringArray): cstring
+    options: ConstCStringArray): cstring
 proc proj_as_proj_string*(ctx: ptr PJ_CONTEXT; p: ptr PJ;
-    kind: PJ_PROJ_STRING_TYPE; options: cstringArray): cstring
+    kind: PJ_PROJ_STRING_TYPE; options: ConstCStringArray): cstring
 proc proj_is_equivalent_to_with_ctx*(ctx: ptr PJ_CONTEXT; a, b: ptr PJ;
     criterion: PJ_COMPARISON_CRITERION): cint
 proc proj_get_area_of_use*(ctx: ptr PJ_CONTEXT; p: ptr PJ;
-    west, south, east, north: ptr cdouble; areaName: ptr cstring): cint
+    west, south, east, north: ptr cdouble; areaName: ptr ptr ConstChar): cint
 
 proc proj_area_create*(): ptr PJ_AREA
 proc proj_area_set_bbox*(area: ptr PJ_AREA; west, south, east, north: cdouble)
 proc proj_area_destroy*(area: ptr PJ_AREA)
 
 proc proj_create_crs_to_crs_from_pj*(ctx: ptr PJ_CONTEXT; source, target: ptr PJ;
-    area: ptr PJ_AREA; options: cstringArray): ptr PJ
+    area: ptr PJ_AREA; options: ConstCStringArray): ptr PJ
 proc proj_normalize_for_visualization*(ctx: ptr PJ_CONTEXT; p: ptr PJ): ptr PJ
 proc proj_trans*(p: ptr PJ; direction: PJ_DIRECTION; coord: PJ_COORD): PJ_COORD
 proc proj_trans_generic*(p: ptr PJ; direction: PJ_DIRECTION;
@@ -206,7 +223,7 @@ proc proj_coordoperation_has_ballpark_transformation*(ctx: ptr PJ_CONTEXT;
 proc proj_coordoperation_get_grid_used_count*(ctx: ptr PJ_CONTEXT;
     op: ptr PJ): cint
 proc proj_coordoperation_get_grid_used*(ctx: ptr PJ_CONTEXT; op: ptr PJ;
-    index: cint; shortName, fullName, packageName, url: ptr cstring;
+    index: cint; shortName, fullName, packageName, url: ptr ptr ConstChar;
     directDownload, openLicense, available: ptr cint): cint
 
 {.pop.}

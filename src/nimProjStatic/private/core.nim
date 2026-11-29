@@ -96,14 +96,15 @@ proc applySearchPaths(c: CtxRef) =
   if paths.len == 0:
     paths.add getAppFilename()
   let arr = allocCStringArray(paths)
-  proj_context_set_search_paths(c.h, cint(paths.len), arr)
+  proj_context_set_search_paths(c.h, cint(paths.len), arr.toConst)
   deallocCStringArray(arr)
 
 proc openDatabase(c: CtxRef) =
   # The database inside the library, never a proj.db on the disk: the path is
   # set explicitly, so PROJ never searches for one. Opening it again also
   # drops PROJ's cache of which grids exist.
-  if proj_context_set_database_path(c.h, EmbeddedProjDb, nil, nil) == 0:
+  if proj_context_set_database_path(c.h, EmbeddedProjDb, nil.ConstCStringArray,
+      nil.ConstCStringArray) == 0:
     raise failure(ProjError, "cannot open the embedded PROJ database", c,
       proj_context_errno(c.h))
 

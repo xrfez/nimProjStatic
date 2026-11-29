@@ -82,9 +82,6 @@ proc `=dup`*(src: Transformer): Transformer {.error.}
 
 # ------------------------------------------------------------ describing --
 
-func cstr(s: cstring): string {.inline.} =
-  if s == nil: "" else: $s
-
 func finite(v: float): bool {.inline.} =
   # False for NaN and both infinities (PROJ's HUGE_VAL).
   v - v == 0.0
@@ -92,7 +89,7 @@ func finite(v: float): bool {.inline.} =
 proc gridsOf(c: CtxRef; op: ptr PJ): seq[GridUse] =
   let n = proj_coordoperation_get_grid_used_count(c.handle, op)
   for i in 0'i32 ..< n:
-    var shortName, fullName, packageName, url: cstring
+    var shortName, fullName, packageName, url: ptr ConstChar
     var direct, open, avail: cint
     if proj_coordoperation_get_grid_used(c.handle, op, i, addr shortName,
         addr fullName, addr packageName, addr url, addr direct, addr open,
@@ -104,12 +101,12 @@ proc gridsOf(c: CtxRef; op: ptr PJ): seq[GridUse] =
 proc operationOf(c: CtxRef; op: ptr PJ): Operation =
   let acc = proj_coordoperation_get_accuracy(c.handle, op)
   var w, s, e, n: cdouble
-  var areaName: cstring
+  var areaName: ptr ConstChar
   let hasArea = proj_get_area_of_use(c.handle, op, addr w, addr s, addr e,
     addr n, addr areaName) != 0
   result = Operation(
     name: cstr(proj_get_name(op)),
-    definition: cstr(proj_as_proj_string(c.handle, op, PJ_PROJ_5, nil)),
+    definition: cstr(proj_as_proj_string(c.handle, op, PJ_PROJ_5, nil.ConstCStringArray)),
     accuracy: if acc >= 0: some(float(acc)) else: none(float),
     ballpark: proj_coordoperation_has_ballpark_transformation(c.handle, op) != 0,
     available: proj_coordoperation_is_instantiable(c.handle, op) != 0,
@@ -250,7 +247,8 @@ proc newTransformer*(source, target: Crs; area = none(LonLatBox);
   let opts = allocCStringArray([
     if allowBallpark: "ALLOW_BALLPARK=YES" else: "ALLOW_BALLPARK=NO",
     if onlyBest: "ONLY_BEST=YES" else: "ONLY_BEST=NO"])
-  let pj = proj_create_crs_to_crs_from_pj(c.handle, src.pj, dst.pj, pa, opts)
+  let pj = proj_create_crs_to_crs_from_pj(c.handle, src.pj, dst.pj, pa,
+    opts.toConst)
   deallocCStringArray(opts)
   if pa != nil:
     proj_area_destroy(pa)
