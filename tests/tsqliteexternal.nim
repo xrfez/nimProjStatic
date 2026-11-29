@@ -3,18 +3,25 @@
 ## program's SQLite, and `sqliteProblem` says whether that SQLite suits PROJ.
 ## `newProjContext` raises `ProjError` with that reason when it does not.
 ## The amalgamation is copied from the native build's source folder, which
-## build.sh leaves beside the build (build/src); nothing is vendored here.
+## build.sh leaves beside the build (build/src); nothing is vendored here, and
+## nothing is built: the script is asked where the build is (`--where`), and
+## the program compiled here may not start a build.
 
 when defined(linux):
-  import std/[os, osproc, strutils]
+  import std/[os, osproc, strutils, tempfiles]
+
+  const nimProjStaticDir {.strdefine.} = "" # as this test was compiled
 
   let
     testsDir = currentSourcePath().parentDir
     root = testsDir.parentDir
     script = root / "src" / "nimProjStatic" / "native" / "build.sh"
 
+  let target = when defined(arm64): "linux-aarch64" else: "linux-x86_64"
+
   proc findAmalgamation(): string =
-    let (where, code) = execCmdEx("sh " & quoteShell(script) & " --quiet")
+    let (where, code) = execCmdEx("sh " & quoteShell(script) & " --where " &
+      target & (if nimProjStaticDir.len > 0: " " & quoteShell(nimProjStaticDir) else: ""))
     doAssert code == 0, where
     for line in where.splitLines:
       if line.startsWith("nimProjStatic-dir: "):
@@ -35,15 +42,14 @@ except ProjError as e:
 """
 
   proc runWith(amalgamation: string; threadsafe: int): string =
-    let dir = getTempDir() / ("nimProjStaticSqlite" & $threadsafe)
-    removeDir(dir)
-    createDir(dir)
+    let dir = createTempDir("nimProjStaticSqlite" & $threadsafe & "-", "")
     defer: removeDir(dir)
     copyFile(amalgamation / "sqlite3.c", dir / "sqlite3.c")
     copyFile(amalgamation / "sqlite3.h", dir / "sqlite3.h")
     writeFile(dir / "app.nim", program % [$threadsafe])
     let (built, code) = execCmdEx(quoteShellCommand([getCurrentCompilerExe(), "c",
       "--skipParentCfg", "--hints:off", "-d:nimProjStaticExternalSqlite",
+      "-d:nimProjStaticNoAutoBuild", "-d:nimProjStaticDir=" & nimProjStaticDir,
       "--path:" & root / "src", "--nimcache:" & dir / "nimcache",
       "-o:" & dir / "app", dir / "app.nim"]))
     doAssert code == 0, built
