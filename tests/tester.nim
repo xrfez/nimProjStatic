@@ -1,8 +1,10 @@
 ## Test runner: compiles every `tests/t*.nim` and runs it, in an environment
-## set up to mislead PROJ (through PROJ_DATA and PROJ_LIB: a garbage proj.db, a
-## proj.ini turning the network and "only best" on, and a grid), so every test
-## also checks that no file outside the program and its grid directories is
-## read. On Linux each test program
+## set up to mislead PROJ, so every test also checks that no file outside the
+## program and its grid directories is read: a decoy directory with a garbage
+## proj.db, a proj.ini turning the network and "only best" on, and a grid, is
+## PROJ_DATA, PROJ_LIB and the working directory of every test; PROJ_AUX_DB
+## names the garbage proj.db (PROJ fails on every context if it reads it);
+## PROJ_NETWORK and PROJ_ONLY_BEST_DEFAULT are on. On Linux each test program
 ## is checked with `ldd` to load no PROJ, SQLite or libtiff shared library.
 ## Each `tests/reject/r*.nim` must fail to compile with the text on its
 ## `## Expect: ` line.
@@ -45,6 +47,13 @@ putEnv("PROJ_DATA", decoy)
 putEnv("PROJ_LIB", decoy)
 putEnv("PROJ_NETWORK", "ON")
 putEnv("PROJ_ONLY_BEST_DEFAULT", "YES")
+putEnv("PROJ_AUX_DB", decoy / "proj.db")
+
+proc run(exe: string): int =
+  # In the decoy directory: PROJ must not look in the working directory.
+  let p = startProcess(exe, workingDir = decoy, options = {poParentStreams})
+  result = p.waitForExit()
+  p.close()
 
 var failed: seq[string]
 var ran = 0
@@ -67,7 +76,7 @@ for f in walkFiles(testsDir / "t*.nim"):
           if "proj" in l or "sqlite" in l or "tiff" in l:
             echo "shared library loaded: ", line.strip
             failed.add name & " (ldd)"
-      if execCmd(quoteShell(exe)) != 0:
+      if run(exe) != 0:
         failed.add name
 
 for f in walkFiles(testsDir / "reject" / "r*.nim"):

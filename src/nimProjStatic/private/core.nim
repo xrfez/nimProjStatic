@@ -2,7 +2,7 @@
 # the translation of PROJ's errors into exceptions. The public modules re-export
 # the types only, never the procs here.
 
-import std/os
+import std/[os, strutils]
 import abi
 import ../errors
 
@@ -71,6 +71,155 @@ proc onLog(appData: pointer; level: cint; msg: ptr ConstChar) {.cdecl,
         c.log.add "; "
       c.log.add $cast[cstring](msg)
 
+# ----------------------------------------------------------- file access --
+# Every file PROJ opens itself (grids, proj.ini, init files) goes through
+# these callbacks. They open only (a) a file below one of the context's grid
+# directories, by an absolute path PROJ built from its search paths or was
+# given, and (b) a file compiled into the library, by its bare name. Anything
+# else does not exist: not the working directory, PROJ_DATA, PROJ's user
+# directory or an installation. Nothing is ever written. SQLite does not use
+# these: the embedded proj.db is read from memory by SQLite itself.
+
+type
+  OpenFile = object
+    f: File                            # nil for a file in the library
+    data: ptr UncheckedArray[uint8]    # the library's copy, else nil
+    size, pos: uint64
+
+const dirSeparators = when defined(windows): {'/', '\\'} else: {'/'}
+
+when defined(windows):
+  proc c_fseek(f: File; offset: int64; whence: cint): cint {.
+    importc: "_fseeki64", header: "<stdio.h>".}
+  proc c_ftell(f: File): int64 {.importc: "_ftelli64", header: "<stdio.h>".}
+else:
+  proc c_fseek(f: File; offset: int64; whence: cint): cint {.
+    importc: "fseeko", header: "<stdio.h>".}
+  proc c_ftell(f: File): int64 {.importc: "ftello", header: "<stdio.h>".}
+proc c_fread(buf: pointer; size, n: csize_t; f: File): csize_t {.
+  importc: "fread", header: "<stdio.h>".}
+proc c_fclose(f: File): cint {.importc: "fclose", header: "<stdio.h>".}
+
+func safeRest(rest: openArray[char]): bool =
+  # A path below a directory: no empty, "." or ".." part, so it stays below.
+  result = rest.len > 0
+  var start = 0
+  for i in 0 .. rest.len:
+    if i == rest.len or rest[i] in dirSeparators:
+      let n = i - start
+      if n == 0 or (n == 1 and rest[start] == '.') or
+          (n == 2 and rest[start] == '.' and rest[start + 1] == '.'):
+        return false
+      start = i + 1
+
+func belowGridDir(c: CtxObj; name: string): bool =
+  # name is a file below one of the grid directories, and not a proj.ini
+  # (PROJ's settings come from the library only).
+  for dir in c.gridDirs:
+    var n = dir.len
+    if n > 0 and dir[n - 1] notin dirSeparators:
+      if name.len > n and name[n] in dirSeparators: inc n
+      else: n = -1
+    if n > 0 and name.len > n and name.startsWith(dir) and
+        name.toOpenArray(n, name.high).safeRest:
+      var base = name.len
+      while base > 0 and name[base - 1] notin dirSeparators: dec base
+      return not (name.len - base == "proj.ini".len and name.endsWith("proj.ini"))
+  false
+
+func isBare(name: openArray[char]): bool =
+  result = name.len > 0
+  for ch in name:
+    if ch in dirSeparators: return false
+
+proc embedded(name: ptr ConstChar; size: var cuint): ptr UncheckedArray[uint8] =
+  size = 0
+  result = pj_get_embedded_resource(name, addr size)
+
+proc onOpen(ctx: ptr PJ_CONTEXT; filename: ptr ConstChar; access: PROJ_OPEN_ACCESS;
+    userData: pointer): ptr PROJ_FILE_HANDLE {.cdecl, raises: [], gcsafe.} =
+  result = nil
+  if filename != nil and access == PROJ_OPEN_ACCESS_READ_ONLY:
+    let name = $cast[cstring](filename)
+    let c = cast[ptr CtxObj](userData)
+    if isBare(name):
+      var size: cuint
+      let data = embedded(filename, size)
+      if data != nil:
+        let h = createShared(OpenFile)
+        h[] = OpenFile(data: data, size: uint64(size))
+        result = cast[ptr PROJ_FILE_HANDLE](h)
+    elif c[].belowGridDir(name):
+      var f: File
+      if open(f, name, fmRead):
+        let h = createShared(OpenFile)
+        h[] = OpenFile(f: f)
+        result = cast[ptr PROJ_FILE_HANDLE](h)
+
+proc onRead(ctx: ptr PJ_CONTEXT; fh: ptr PROJ_FILE_HANDLE; buffer: pointer;
+    sizeBytes: csize_t; userData: pointer): csize_t {.cdecl, raises: [], gcsafe.} =
+  let h = cast[ptr OpenFile](fh)
+  if h.f != nil:
+    result = c_fread(buffer, 1, sizeBytes, h.f)
+  elif h.pos >= h.size:
+    result = 0
+  else:
+    let n = min(uint64(sizeBytes), h.size - h.pos)
+    copyMem(buffer, addr h.data[h.pos], n)
+    h.pos += n
+    result = csize_t(n)
+
+proc onWrite(ctx: ptr PJ_CONTEXT; fh: ptr PROJ_FILE_HANDLE; buffer: ptr ConstVoid;
+    sizeBytes: csize_t; userData: pointer): csize_t {.cdecl, raises: [], gcsafe.} =
+  0 # opened read-only
+
+proc onSeek(ctx: ptr PJ_CONTEXT; fh: ptr PROJ_FILE_HANDLE; offset: clonglong;
+    whence: cint; userData: pointer): cint {.cdecl, raises: [], gcsafe.} =
+  let h = cast[ptr OpenFile](fh)
+  if h.f != nil:
+    result = cint(c_fseek(h.f, offset, whence) == 0)
+  else:
+    let base =
+      case whence
+      of 0: 0'i64                # SEEK_SET
+      of 1: int64(h.pos)         # SEEK_CUR
+      else: int64(h.size)        # SEEK_END
+    let p = base + offset
+    result = cint(p >= 0)
+    if p >= 0:
+      h.pos = uint64(p)
+
+proc onTell(ctx: ptr PJ_CONTEXT; fh: ptr PROJ_FILE_HANDLE;
+    userData: pointer): culonglong {.cdecl, raises: [], gcsafe.} =
+  let h = cast[ptr OpenFile](fh)
+  if h.f != nil: culonglong(max(c_ftell(h.f), 0)) else: culonglong(h.pos)
+
+proc onClose(ctx: ptr PJ_CONTEXT; fh: ptr PROJ_FILE_HANDLE;
+    userData: pointer) {.cdecl, raises: [], gcsafe.} =
+  let h = cast[ptr OpenFile](fh)
+  if h.f != nil:
+    discard c_fclose(h.f)
+  freeShared(h)
+
+proc onExists(ctx: ptr PJ_CONTEXT; filename: ptr ConstChar;
+    userData: pointer): cint {.cdecl, raises: [], gcsafe.} =
+  result = 0
+  if filename != nil:
+    let name = $cast[cstring](filename)
+    if isBare(name):
+      var size: cuint
+      result = cint(embedded(filename, size) != nil)
+    elif cast[ptr CtxObj](userData)[].belowGridDir(name):
+      result = cint(fileExists(name))
+
+proc onRefuse(ctx: ptr PJ_CONTEXT; filename: ptr ConstChar;
+    userData: pointer): cint {.cdecl, raises: [], gcsafe.} =
+  0 # mkdir, unlink: nothing is ever created or removed
+
+proc onRename(ctx: ptr PJ_CONTEXT; oldPath, newPath: ptr ConstChar;
+    userData: pointer): cint {.cdecl, raises: [], gcsafe.} =
+  0
+
 proc handle*(c: CtxRef): ptr PJ_CONTEXT {.inline.} = c.h
 
 proc clearLog*(c: CtxRef) {.inline.} = c.log.setLen 0
@@ -88,23 +237,25 @@ proc failure*[T: ProjError](kind: typedesc[T]; what: string; c: CtxRef;
   result = (ref T)(msg: what & ": " & why, code: int(code))
 
 proc applySearchPaths(c: CtxRef) =
-  # A context with search paths looks for files only there (and in the
-  # library): never in PROJ_DATA, PROJ's user directory or an installation.
-  # With no grid directory, the one path is this program's file, which is not
-  # a directory, so nothing can be found under it.
-  var paths = c.gridDirs
-  if paths.len == 0:
-    paths.add getAppFilename()
-  let arr = allocCStringArray(paths)
-  proj_context_set_search_paths(c.h, cint(paths.len), arr.toConst)
+  # PROJ looks for a grid by name in its search paths: the grid directories.
+  # What it may open in the end is decided by the file callbacks above.
+  let arr = allocCStringArray(c.gridDirs)
+  proj_context_set_search_paths(c.h, cint(c.gridDirs.len), arr.toConst)
   deallocCStringArray(arr)
 
 proc openDatabase(c: CtxRef) =
   # The database inside the library, never a proj.db on the disk: the path is
   # set explicitly, so PROJ never searches for one. Opening it again also
   # drops PROJ's cache of which grids exist.
-  if proj_context_set_database_path(c.h, EmbeddedProjDb, nil.ConstCStringArray,
-      nil.ConstCStringArray) == 0:
+  #
+  # With no auxiliary database PROJ attaches those PROJ_AUX_DB names (a
+  # planted one adds CRS and operations; a bad path breaks every context).
+  # One empty in-memory database as the auxiliary one: PROJ then reads no
+  # variable, and the empty database adds nothing (PROJ accepts databases
+  # without its tables).
+  var aux = [cstring":memory:", nil]
+  if proj_context_set_database_path(c.h, EmbeddedProjDb,
+      cast[ConstCStringArray](addr aux), nil.ConstCStringArray) == 0:
     raise failure(ProjError, "cannot open the embedded PROJ database", c,
       proj_context_errno(c.h))
 
@@ -116,6 +267,14 @@ proc newContextState*(): CtxRef =
     raise (ref ProjError)(msg: "PROJ could not create a context")
   proj_log_level(result.h, PJ_LOG_ERROR)
   proj_log_func(result.h, addr result[], onLog)
+  # PROJ copies the callbacks; the user data is the CtxObj, which outlives the
+  # PROJ context (its destructor destroys it).
+  var api = PROJ_FILE_API(version: 1, open_cbk: onOpen, read_cbk: onRead,
+    write_cbk: onWrite, seek_cbk: onSeek, tell_cbk: onTell, close_cbk: onClose,
+    exists_cbk: onExists, mkdir_cbk: onRefuse, unlink_cbk: onRefuse,
+    rename_cbk: onRename)
+  if proj_context_set_fileapi(result.h, addr api, addr result[]) == 0:
+    raise (ref ProjError)(msg: "PROJ refused the file access callbacks")
   result.applySearchPaths()
   result.openDatabase()
   # PROJ is built without network code; this also reads PROJ's settings
