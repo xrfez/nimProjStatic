@@ -1,0 +1,40 @@
+# Tasks for working on this package: `nim <task>` from its directory.
+import std/[os, strutils]
+
+let zigcc =
+  if findExe("zigcc").len > 0: "zigcc"
+  else: thisDir() / "tools" / "zigcc"
+
+# Windows x86-64 with zig as the C compiler and linker, as the native build.
+let windowsFlags = "--os:windows --cpu:amd64 --cc:clang -d:zigcc" &
+  " --clang.exe:" & quoteShell(zigcc) & " --clang.linkerexe:" & quoteShell(zigcc) &
+  " --passC:\"-target x86_64-windows-gnu\" --passL:\"-target x86_64-windows-gnu\""
+
+task buildNative, "Build PROJ for this machine into build/ (once; about 2 minutes)":
+  exec "sh src/nimProjStatic/native/build.sh"
+
+task buildNativeWindows, "Cross-build PROJ for Windows x86-64 with zig into build/":
+  exec "sh src/nimProjStatic/native/build.sh windows-x86_64"
+
+# --skipParentCfg: this package's builds read no configuration of a project
+# it sits inside (deps/ of another one).
+const tester = "c --skipParentCfg -r --hints:off -o:tests/bin/tester tests/tester.nim"
+
+task test, "Run the test suite (after buildNative)":
+  selfExec tester
+
+task testRelease, "Run the test suite in release and danger builds":
+  selfExec tester & " -d:release"
+  selfExec tester & " -d:danger"
+
+task windowsTests, "Cross-build the tests for Windows into tests/bin/windows (not run)":
+  mkDir "tests/bin/windows"
+  for f in listFiles("tests"):
+    let name = f.lastPathPart
+    if name.startsWith("t") and name.endsWith(".nim") and name != "tester.nim":
+      selfExec "c --skipParentCfg --hints:off -d:release " & windowsFlags &
+        " --path:src --path:tests -o:tests/bin/windows/" & name.changeFileExt("exe") &
+        " " & f
+
+task docs, "Generate the HTML documentation into htmldocs/":
+  selfExec "doc --skipParentCfg --project --outdir:htmldocs src/nimProjStatic.nim"

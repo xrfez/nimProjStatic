@@ -1,0 +1,212 @@
+# Raw binding of the part of PROJ's C API (proj.h) this package uses, and the
+# link to the static PROJ built by native/build.sh. Names follow proj.h.
+# Not part of the public API: the modules beside this one wrap it.
+
+import std/[os, strutils]
+
+const
+  ProjVersion* = "9.9.0" ## The PROJ release the native build must hold.
+
+  nimProjStaticDir {.strdefine.} = ""
+    # -d:nimProjStaticDir=DIR: a native build made elsewhere
+    # (native/build.sh TARGET DIR).
+
+  cpuName =
+    when defined(amd64): "x86_64"
+    elif defined(arm64): "aarch64"
+    else: hostCPU
+
+  targetName =
+    when defined(windows): "windows-" & cpuName
+    elif defined(linux): "linux-" & cpuName
+    else: "unsupported"
+
+  # Paths are joined with '/', not os.`/`: in a cross-build that would use
+  # the target's separator for files on the building machine.
+  thisFile = currentSourcePath()
+  moduleDir = thisFile[0 ..< thisFile.len - "/private/abi.nim".len] # .../nimProjStatic
+  # The package root holds the .nimble file: above src/ in the repository,
+  # directly above nimProjStatic/ where Nimble installed it (only src/ kept).
+  packageDir =
+    when fileExists(moduleDir & "/../nimProjStatic.nimble"): moduleDir & "/.."
+    else: moduleDir & "/../.."
+
+  nativeDir =
+    when nimProjStaticDir.len > 0: nimProjStaticDir
+    else: packageDir & "/build/" & targetName
+
+  buildHint = "run `sh " & moduleDir & "/native/build.sh " & targetName &
+    "` once (see the README), or pass -d:nimProjStaticDir=DIR"
+
+when targetName == "unsupported":
+  {.error: "nimProjStatic: only Linux and Windows are supported".}
+when targetName == "windows-x86_64" and not defined(clang):
+  {.error: "nimProjStatic: the Windows build links C++ code compiled by zig: " &
+    "compile with zig cc as the C compiler (see the README)".}
+when not fileExists(nativeDir & "/BUILD-INFO"):
+  {.error: "nimProjStatic: no native PROJ build in " & nativeDir & ": " & buildHint.}
+when "proj=" & ProjVersion notin staticRead(nativeDir & "/BUILD-INFO"):
+  {.error: "nimProjStatic: the native build in " & nativeDir & " is not PROJ " &
+    ProjVersion & ": " & buildHint.}
+
+const
+  libDir = nativeDir & "/lib/"
+  cxxRuntime =
+    when defined(windows): " -lc++ -lshell32 -lole32"
+    else: " -lstdc++ -lm -lpthread -ldl"
+
+{.passC: "-I" & quoteShell(nativeDir & "/include").}
+# Order matters for a static link: PROJ, then what it uses.
+{.passL: quoteShell(libDir & "libproj.a") & " " & quoteShell(libDir & "libtiff.a") &
+  " " & quoteShell(libDir & "libz.a") & " " & quoteShell(libDir & "libsqlite3.a") &
+  cxxRuntime.}
+
+type
+  PJ_CONTEXT* {.importc, header: "proj.h", incompleteStruct.} = object
+  PJ* {.importc, header: "proj.h", incompleteStruct.} = object
+  PJ_AREA* {.importc, header: "proj.h", incompleteStruct.} = object
+  PJ_OBJ_LIST* {.importc, header: "proj.h", incompleteStruct.} = object
+  PJ_OPERATION_FACTORY_CONTEXT* {.importc, header: "proj.h",
+    incompleteStruct.} = object
+
+  PJ_COORD* {.importc, header: "proj.h", union, bycopy.} = object
+    v*: array[4, cdouble] ## x, y, z, t
+
+  PJ_INFO* {.importc, header: "proj.h", bycopy.} = object
+    major*, minor*, patch*: cint
+    release*, version*, searchpath*: cstring
+
+  PJ_PROJ_INFO* {.importc, header: "proj.h", bycopy.} = object
+    id*, description*, definition*: cstring
+    has_inverse*: cint
+    accuracy*: cdouble
+
+  ConstChar* {.importc: "const char", nodecl.} = char
+    ## `const char`: for `PJ_LOG_FUNCTION`'s message, which C compilers check
+    ## exactly in a function pointer.
+
+  PJ_LOG_FUNCTION* = proc (appData: pointer; level: cint;
+    msg: ptr ConstChar) {.cdecl.}
+
+  # C enums, as their int values (proj.h).
+  PJ_DIRECTION* = cint
+  PJ_LOG_LEVEL* = cint
+  PJ_COMPARISON_CRITERION* = cint
+  PJ_WKT_TYPE* = cint
+  PJ_PROJ_STRING_TYPE* = cint
+  PROJ_GRID_AVAILABILITY_USE* = cint
+  PROJ_SPATIAL_CRITERION* = cint
+
+const
+  PJ_FWD* = PJ_DIRECTION(1)
+  PJ_INV* = PJ_DIRECTION(-1)
+
+  PJ_LOG_NONE* = PJ_LOG_LEVEL(0)
+  PJ_LOG_ERROR* = PJ_LOG_LEVEL(1)
+
+  PJ_COMP_STRICT* = PJ_COMPARISON_CRITERION(0)
+  PJ_COMP_EQUIVALENT* = PJ_COMPARISON_CRITERION(1)
+  PJ_COMP_EQUIVALENT_EXCEPT_AXIS_ORDER_GEOGCRS* = PJ_COMPARISON_CRITERION(2)
+
+  PJ_WKT2_2015* = PJ_WKT_TYPE(0)
+  PJ_WKT2_2019* = PJ_WKT_TYPE(2)
+  PJ_WKT1_GDAL* = PJ_WKT_TYPE(4)
+  PJ_WKT1_ESRI* = PJ_WKT_TYPE(5)
+
+  PJ_PROJ_5* = PJ_PROJ_STRING_TYPE(0)
+
+  PROJ_GRID_AVAILABILITY_DISCARD_OPERATION_IF_MISSING_GRID* =
+    PROJ_GRID_AVAILABILITY_USE(1)
+  PROJ_GRID_AVAILABILITY_KNOWN_AVAILABLE* = PROJ_GRID_AVAILABILITY_USE(3)
+  PROJ_SPATIAL_CRITERION_PARTIAL_INTERSECTION* = PROJ_SPATIAL_CRITERION(1)
+
+  PROJ_ERR_INVALID_OP* = 1024
+  PROJ_ERR_COORD_TRANSFM* = 2048
+  PROJ_ERR_OTHER* = 4096
+
+  # PROJ's name for its embedded database (src/iso19111/factory.cpp,
+  # EMBEDDED_PROJ_DB): as the database path it opens the copy in the library.
+  EmbeddedProjDb* = "__embedded_proj_db__"
+
+{.push importc, cdecl, header: "proj.h".}
+
+proc proj_info*(): PJ_INFO
+
+proc proj_context_create*(): ptr PJ_CONTEXT
+proc proj_context_destroy*(ctx: ptr PJ_CONTEXT): ptr PJ_CONTEXT {.discardable.}
+proc proj_context_set_search_paths*(ctx: ptr PJ_CONTEXT; countPaths: cint;
+    paths: cstringArray)
+proc proj_context_set_database_path*(ctx: ptr PJ_CONTEXT; dbPath: cstring;
+    auxDbPaths, options: cstringArray): cint
+proc proj_context_get_database_metadata*(ctx: ptr PJ_CONTEXT;
+    key: cstring): cstring
+proc proj_context_set_enable_network*(ctx: ptr PJ_CONTEXT; enabled: cint): cint
+proc proj_log_level*(ctx: ptr PJ_CONTEXT; level: PJ_LOG_LEVEL): PJ_LOG_LEVEL
+  {.discardable.}
+proc proj_log_func*(ctx: ptr PJ_CONTEXT; appData: pointer; logf: PJ_LOG_FUNCTION)
+
+proc proj_context_errno*(ctx: ptr PJ_CONTEXT): cint
+proc proj_context_errno_string*(ctx: ptr PJ_CONTEXT; err: cint): cstring
+proc proj_errno*(p: ptr PJ): cint
+proc proj_errno_reset*(p: ptr PJ): cint {.discardable.}
+
+proc proj_create*(ctx: ptr PJ_CONTEXT; definition: cstring): ptr PJ
+proc proj_destroy*(p: ptr PJ): ptr PJ {.discardable.}
+proc proj_is_crs*(p: ptr PJ): cint
+proc proj_get_name*(p: ptr PJ): cstring
+proc proj_get_id_auth_name*(p: ptr PJ; index: cint): cstring
+proc proj_get_id_code*(p: ptr PJ; index: cint): cstring
+proc proj_as_wkt*(ctx: ptr PJ_CONTEXT; p: ptr PJ; kind: PJ_WKT_TYPE;
+    options: cstringArray): cstring
+proc proj_as_proj_string*(ctx: ptr PJ_CONTEXT; p: ptr PJ;
+    kind: PJ_PROJ_STRING_TYPE; options: cstringArray): cstring
+proc proj_is_equivalent_to_with_ctx*(ctx: ptr PJ_CONTEXT; a, b: ptr PJ;
+    criterion: PJ_COMPARISON_CRITERION): cint
+proc proj_get_area_of_use*(ctx: ptr PJ_CONTEXT; p: ptr PJ;
+    west, south, east, north: ptr cdouble; areaName: ptr cstring): cint
+
+proc proj_area_create*(): ptr PJ_AREA
+proc proj_area_set_bbox*(area: ptr PJ_AREA; west, south, east, north: cdouble)
+proc proj_area_destroy*(area: ptr PJ_AREA)
+
+proc proj_create_crs_to_crs_from_pj*(ctx: ptr PJ_CONTEXT; source, target: ptr PJ;
+    area: ptr PJ_AREA; options: cstringArray): ptr PJ
+proc proj_normalize_for_visualization*(ctx: ptr PJ_CONTEXT; p: ptr PJ): ptr PJ
+proc proj_trans*(p: ptr PJ; direction: PJ_DIRECTION; coord: PJ_COORD): PJ_COORD
+proc proj_trans_generic*(p: ptr PJ; direction: PJ_DIRECTION;
+    x: ptr cdouble; sx, nx: csize_t; y: ptr cdouble; sy, ny: csize_t;
+    z: ptr cdouble; sz, nz: csize_t; t: ptr cdouble; st, nt: csize_t): csize_t
+proc proj_trans_get_last_used_operation*(p: ptr PJ): ptr PJ
+proc proj_pj_info*(p: ptr PJ): PJ_PROJ_INFO
+
+proc proj_create_operation_factory_context*(ctx: ptr PJ_CONTEXT;
+    authority: cstring): ptr PJ_OPERATION_FACTORY_CONTEXT
+proc proj_operation_factory_context_destroy*(
+    fctx: ptr PJ_OPERATION_FACTORY_CONTEXT)
+proc proj_operation_factory_context_set_allow_ballpark_transformations*(
+    ctx: ptr PJ_CONTEXT; fctx: ptr PJ_OPERATION_FACTORY_CONTEXT; allow: cint)
+proc proj_operation_factory_context_set_area_of_interest*(ctx: ptr PJ_CONTEXT;
+    fctx: ptr PJ_OPERATION_FACTORY_CONTEXT; west, south, east, north: cdouble)
+proc proj_operation_factory_context_set_spatial_criterion*(ctx: ptr PJ_CONTEXT;
+    fctx: ptr PJ_OPERATION_FACTORY_CONTEXT; criterion: PROJ_SPATIAL_CRITERION)
+proc proj_operation_factory_context_set_grid_availability_use*(
+    ctx: ptr PJ_CONTEXT; fctx: ptr PJ_OPERATION_FACTORY_CONTEXT;
+    use: PROJ_GRID_AVAILABILITY_USE)
+proc proj_create_operations*(ctx: ptr PJ_CONTEXT; source, target: ptr PJ;
+    fctx: ptr PJ_OPERATION_FACTORY_CONTEXT): ptr PJ_OBJ_LIST
+proc proj_list_get_count*(list: ptr PJ_OBJ_LIST): cint
+proc proj_list_get*(ctx: ptr PJ_CONTEXT; list: ptr PJ_OBJ_LIST;
+    index: cint): ptr PJ
+proc proj_list_destroy*(list: ptr PJ_OBJ_LIST)
+
+proc proj_coordoperation_get_accuracy*(ctx: ptr PJ_CONTEXT; op: ptr PJ): cdouble
+proc proj_coordoperation_is_instantiable*(ctx: ptr PJ_CONTEXT; op: ptr PJ): cint
+proc proj_coordoperation_has_ballpark_transformation*(ctx: ptr PJ_CONTEXT;
+    op: ptr PJ): cint
+proc proj_coordoperation_get_grid_used_count*(ctx: ptr PJ_CONTEXT;
+    op: ptr PJ): cint
+proc proj_coordoperation_get_grid_used*(ctx: ptr PJ_CONTEXT; op: ptr PJ;
+    index: cint; shortName, fullName, packageName, url: ptr cstring;
+    directDownload, openLicense, available: ptr cint): cint
+
+{.pop.}
