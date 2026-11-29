@@ -85,10 +85,10 @@ type
     ## and in `outsideArea` when it was refused for being there. `isClean`
     ## says whether anything is to be told.
     ##
-    ## A point outside the area of use of every operation PROJ can run gets a
-    ## ballpark operation when there is one (`ballpark`), else PROJ's last
-    ## resort, the first operation that needs no grid, wherever that is meant
-    ## for (`outsideArea`).
+    ## A point outside the area of use of every other operation PROJ can run
+    ## gets a ballpark operation, whose area is the world, when there is one
+    ## (`ballpark`), else PROJ's last resort, the first operation that needs
+    ## no grid, wherever that is meant for (`outsideArea`).
     points*: int ## points in the call
     failed*: int ## not transformed: +Inf (or NaN) out, or an error raised
     ballpark*: int ## transformed by a ballpark operation
@@ -160,7 +160,9 @@ proc `=copy`(dst: var OpHandle; src: OpHandle) {.error.}
 proc `=dup`(src: OpHandle): OpHandle {.error.}
 
 proc `=copy`*(dst: var Transformer; src: Transformer) {.error.}
+  ## A `Transformer` cannot be copied: move it.
 proc `=dup`*(src: Transformer): Transformer {.error.}
+  ## A `Transformer` cannot be copied: move it.
 
 const world = LonLatBox(west: -180, south: -90, east: 180, north: 90)
 
@@ -536,10 +538,11 @@ proc candidates*(t: Transformer): lent seq[Operation] {.inline.} =
   ## For each point PROJ takes, among the operations it runs whose area of
   ## use (a bounding box, in the source CRS) holds the point, the one with
   ## the best stated accuracy, and between equals the one with the smallest
-  ## area; if that one fails for the point it retries with the next (twice);
-  ## when no area holds the point it uses the first operation that needs no
-  ## grid, a ballpark one if there is one. `Outcome` reports which, per call
-  ## or per point.
+  ## area; if that one fails for the point it retries with the next (twice).
+  ## A ballpark operation's area is the world: it is taken where nothing
+  ## better holds the point. When no area holds it (no ballpark), PROJ uses
+  ## the first operation that needs no grid, wherever that is meant for.
+  ## `Outcome` reports which, per call or per point.
   t.candidates
 
 proc betterAnywhere*(t: Transformer): lent seq[Operation] {.inline.} =

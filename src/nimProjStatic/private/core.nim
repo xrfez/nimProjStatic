@@ -59,7 +59,9 @@ proc `=copy`(dst: var CtxObj; src: CtxObj) {.error.}
 proc `=dup`(src: CtxObj): CtxObj {.error.}
 
 proc `=copy`*(dst: var ProjContext; src: ProjContext) {.error.}
+  ## A `ProjContext` cannot be copied: move it, or pass it as a parameter.
 proc `=dup`*(src: ProjContext): ProjContext {.error.}
+  ## A `ProjContext` cannot be copied: move it, or pass it as a parameter.
 
 proc `=destroy`(c: CrsObj) =
   if c.pj != nil:
@@ -262,9 +264,13 @@ template checkThread*(c: CtxRef) =
   ## Raises `ProjThreadError` unless this is the thread that made `c`.
   if c.owner != currentThread(): foreignThread(c)
 
-proc handle*(c: CtxRef): ptr PJ_CONTEXT {.inline.} = c.h
+proc handle*(c: CtxRef): ptr PJ_CONTEXT {.inline.} =
+  ## The PROJ context.
+  c.h
 
-proc clearLog*(c: CtxRef) {.inline.} = c.log.setLen 0
+proc clearLog*(c: CtxRef) {.inline.} =
+  ## Forgets PROJ's logged messages (after a call that succeeded).
+  c.log.setLen 0
 
 template track*(c: CtxRef; body: untyped) =
   ## Runs `body` (a call of proj_trans) with PROJ telling which of its
@@ -274,8 +280,13 @@ template track*(c: CtxRef; body: untyped) =
   body
   proj_log_level(c.h, PJ_LOG_ERROR)
 
-proc opChanged*(c: CtxRef): bool {.inline.} = c.opChanged
-proc opName*(c: CtxRef): lent string {.inline.} = c.opName
+proc opChanged*(c: CtxRef): bool {.inline.} =
+  ## PROJ switched to another of its operations during the last `track`.
+  c.opChanged
+
+proc opName*(c: CtxRef): lent string {.inline.} =
+  ## The name of the operation PROJ last switched to.
+  c.opName
 
 proc failure*[T: ProjError](kind: typedesc[T]; what: string; c: CtxRef;
     code: cint): ref T =
@@ -335,7 +346,9 @@ proc newContextState*(): CtxRef =
   discard proj_context_set_enable_network(result.h, 0)
   result.clearLog()
 
-proc gridDirs*(c: CtxRef): lent seq[string] {.inline.} = c.gridDirs
+proc gridDirs*(c: CtxRef): lent seq[string] {.inline.} =
+  ## The grid directories, absolute, in search order.
+  c.gridDirs
 
 proc addGridDir*(c: CtxRef; dir: string) =
   ## Appends `dir` (absolute) to the search paths. PROJ remembers which grids
@@ -346,7 +359,9 @@ proc addGridDir*(c: CtxRef; dir: string) =
   c.openDatabase()
   c.clearLog()
 
-proc toContext*(c: sink CtxRef): ProjContext {.inline.} = ProjContext(c: c)
+proc toContext*(c: sink CtxRef): ProjContext {.inline.} =
+  ## The public handle of `c`.
+  ProjContext(c: c)
 
 proc state*(ctx: ProjContext): CtxRef {.inline.} =
   ## The context's state, after checking the thread.

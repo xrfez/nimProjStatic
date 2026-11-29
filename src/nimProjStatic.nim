@@ -4,16 +4,17 @@
 ##
 ## * `context`: `ProjContext`, one per thread; grid directories.
 ## * `crs`: `Crs` from "EPSG:nnnn", WKT or a PROJ string.
-## * `transform`: `Transformer`: points and arrays, forward and inverse, in
-##   longitude/easting, latitude/northing order always; and which operation
-##   was used, its accuracy, and the better ones skipped for a missing grid.
+## * `transform`: `Transformer`: points and arrays, forward and inverse, x
+##   east and y north (a CRS for which that would be false is refused unless
+##   asked for); per call, how the points were transformed (`Outcome`); and
+##   the better operations a missing grid keeps out, where they would apply.
 ## * `errors`: `ProjError` and its subtypes.
 runnableExamples:
   let ctx = newProjContext()
   let t = ctx.newTransformer("EPSG:4326", "EPSG:32614") # WGS 84 -> UTM 14N
   let p = t.transform(Coord(x: -99.5, y: 30.5))         # longitude, latitude
   doAssert abs(p.x - 452_019.44) < 0.01
-  doAssert t.isBestAvailable
+  doAssert t.lastOutcome.isClean and t.isBestAnywhere
 
 import nimProjStatic/[context, crs, errors, transform]
 

@@ -1,22 +1,82 @@
 # The accuracy report
 
-PROJ chooses, for every point, the operation it thinks best among those it can run. When the
-operation it would prefer needs a grid file that is not in the search path, PROJ drops that
-operation and uses the next one, without telling the caller. The next one is often much
-coarser: for NAD27 to NAD83 in Texas, NADCON with `us_noaa_conus.tif` is stated at 0.15 m; the
-fallback through WGS 84 is stated at 11 m and, at the test point, differs from the grid's
-result by 2.18 m.
+PROJ chooses, for every point, an operation among those it can run, and says nothing about
+it. Three things can make that choice much worse than the caller thinks:
 
-A `Transformer` therefore keeps, besides PROJ's own transformation object, the list of
-operations PROJ considered, and exposes:
+- **A missing grid.** The operation PROJ would prefer needs a grid file that is not in the
+  search path: PROJ drops it and uses the next one. For NAD27 to NAD83 in Texas, NADCON with
+  `us_noaa_conus.tif` is stated at 0.15 m; the fallback through WGS 84 is stated at 11 m and,
+  at the test point, differs from the grid's result by 2.18 m.
+- **A point outside every area of use.** PROJ then uses a ballpark operation (datum
+  differences ignored), or, when ballparks are refused, the first operation that needs no
+  grid, wherever that operation is meant for: a European point through a North American
+  datum shift. This package refuses the latter with `allowBallpark = false`.
+- **A time-dependent operation without an epoch.** PROJ runs it at the operation's
+  reference epoch.
+
+And a fourth thing is not the choice of operation at all: from a CRS without heights into one
+with heights, the height that comes out is the height that went in.
+
+This package tells each of these.
+
+## Per call: the `Outcome`
+
+Every array transform returns an `Outcome`; a point transform records one (`lastOutcome`).
+
+| field | counts the points |
+|---|---|
+| `points`, `failed` | in the call; not transformed (+Inf or NaN out, or an exception) |
+| `ballpark` | transformed by a ballpark operation |
+| `outsideArea` | outside the area of use of the operation PROJ chose (PROJ's last resort); refused, and failed too, with `allowBallpark = false` |
+| `noEpoch` | through a time-dependent operation, with no epoch given (`Coord.t`, `epoch`, `epochs`) |
+| `heightUntransformed` | with a height out that is the height in (`Transformer.heightUntransformed`) |
+| `unknownAccuracy` | through an operation whose accuracy is not stated |
+| `worstAccuracy` | the worst stated accuracy, in metres, of the operations used |
+| `operation`, `mixed` | the index in `candidates` of the operation every point used, or `mixed` |
+
+`isClean` is true when there is nothing to tell. The array forms with a `used` array give the
+operation of each point (an index in `candidates`, -1 for a point that failed);
+`lastUsedOperation` is the last point's (none when it failed).
+
+The operation used is the one PROJ itself reports switching to (at its debug log level, on
+the first point and whenever it changes), so it costs nothing per point: a million points
+NAD27 to NAD83 take 0.29 s against PROJ's own 0.24 s.
+
+"Outside the area of use" is judged as PROJ judges it when it chooses: the operation's area
+of use (a box in degrees) as a bounding box in the CRS of the point, computed the same way.
+
+## Per place: better operations a missing grid keeps out
+
+A `Transformer` keeps the list of operations PROJ considered (`candidates`), each with its
+name, PROJ pipeline, stated accuracy (`Option[float]`, metres), whether it is a ballpark,
+whether PROJ can run it, whether it depends on time, the grids it needs (found or not, with
+PROJ's download URL) and its area of use.
+
+An operation `u` is **better at a place** when PROJ cannot run it, it is not a ballpark, and
+where `u`'s area of use meets the place:
+
+- `u`'s stated accuracy is strictly better than that of every operation PROJ can run whose
+  area of use contains that part of the place (operations without a stated accuracy, and
+  ballparks, do not count), or no such operation exists;
+- or, when `u`'s accuracy is not stated, no operation PROJ can run (other than a ballpark)
+  covers that part at all.
+
+Equal accuracy is not better: PROJ ranks NADCON5 (`NAD27 to NAD83 (7)`) above NADCON (`(1)`),
+both stated at 0.15 m, so with only the NADCON grid nothing is reported, while
+`onlyBest = true` (PROJ's own rule: the first-ranked operation or nothing) still refuses those
+points and names the NADCON5 grid.
 
 | | |
 |---|---|
-| `candidates` | every operation found from the source to the target CRS (within the area of interest, if given), each with its name, PROJ pipeline, stated accuracy (`Option[float]`, metres), whether it is a ballpark, whether PROJ can run it, the grids it needs (found or not, with PROJ's download URL), and its area of use |
-| `skippedBetter` | the candidates PROJ cannot run for want of a grid that no runnable candidate matches |
-| `missingGrids` | the grids those need, each once |
-| `isBestAvailable` | `skippedBetter.len == 0` |
-| `lastUsedOperation` | the operation PROJ used for the last point transformed, with its accuracy |
+| `betterAt(p)` | better at the point `p` (given in the source CRS) |
+| `betterIn(box)`, `betterIn(xs, ys)` | better somewhere in a box in degrees, or in the bounding box of points |
+| `betterAnywhere` | better somewhere in the transformer's `area`, or anywhere in the world when none was given |
+| `isBestAnywhere` | `betterAnywhere` is empty |
+| `missingGrids(ops)`, `missingGridsAnywhere` | the grids those need, each once |
+
+Without an `area`, "anywhere" is the world: NAD27 to NAD83 with the CONUS grid present still
+lists the Alaska and Canada operations, which says nothing about work in Texas. Ask
+`betterIn` or `betterAt` for the place of the work, or make the transformer with an `area`.
 
 ## How the candidates are found
 
@@ -24,40 +84,30 @@ The same search `proj_create_crs_to_crs` makes, run twice through `proj_create_o
 
 1. with every grid PROJ's database knows counted as present
    (`PROJ_GRID_AVAILABILITY_KNOWN_AVAILABLE`), which is how PROJ ranks operations when it may
-   download grids: the best operations, whether their grids are here or not;
+   download grids, and what it chooses from with `onlyBest`: the best operations, whether
+   their grids are here or not;
 2. with operations needing a missing grid dropped
-   (`PROJ_GRID_AVAILABILITY_DISCARD_OPERATION_IF_MISSING_GRID`), which is what PROJ runs with
-   when the network is off. A missing grid can bring in other routes (NAD27 to NAD83 then
-   goes through WGS 84), and those are added.
+   (`PROJ_GRID_AVAILABILITY_DISCARD_OPERATION_IF_MISSING_GRID`), which is what PROJ chooses
+   from otherwise. A missing grid can bring in other routes (NAD27 to NAD83 then goes through
+   WGS 84), and those are added.
 
 Both use the area of interest passed to `newTransformer` and the same spatial criterion
 (partial intersection) and ballpark setting as the transformation itself. The search runs
 once, when the transformer is made; grids added to the context later need a new
 transformer.
 
-## When a skipped operation counts as better
+The first search is most of the cost of making a transformer: for WGS 84 to WGS 84 + EGM2008
+height, 3.4 s of 3.5 s (PROJ combines every geoid model it knows); for NAD27 to NAD83, 0.08 s
+of 0.35 s. Writing the pipelines of the candidates costs 6 to 9 ms.
 
-An operation `u` is listed in `skippedBetter` when PROJ cannot run it, it is not a
-ballpark, and no operation `a` that PROJ can run
+## How PROJ picks per point
 
-- is not a ballpark and has a stated accuracy,
-- has an area of use that contains `u`'s (both known; across the antimeridian only when
-  equal),
-- and is at least as accurate (`a.accuracy <= u.accuracy`, or `u`'s accuracy unknown).
-
-So an operation is not reported when a runnable one at least as good covers everywhere it
-applies; it is reported when it would be better somewhere, or when that cannot be told
-(unknown areas count as not covered). A transformer over a large area (NAD27 to NAD83 over
-all of North America) lists every regional grid missing; pass an `area` to narrow it to
-where the data is.
-
-This is judged on stated accuracy, not on PROJ's ranking. PROJ ranks NADCON5 (`NAD27 to
-NAD83 (7)`) above NADCON (`(1)`), both stated at 0.15 m: with only the NADCON grid present
-`isBestAvailable` is true, while `onlyBest = true` (PROJ's own rule: the first-ranked
-operation or nothing) still refuses those points and names the NADCON5 grid.
-
-## Per point
-
-PROJ picks the operation per point, by area of use; a point outside every operation's area
-gets the first one that needs no grid. `lastUsedOperation` tells which was used for the last
-point transformed (for an array, the last element). Ask after each point that matters.
+Among the operations it can run whose area of use (as a bounding box in the source CRS)
+holds the point, PROJ takes the one with the best stated accuracy, and between equals the
+one with the smallest area; if it fails for the point PROJ retries with the next, twice.
+A ballpark operation's area is the world, so it holds every point
+and is taken when nothing better does. When no area holds the point (no ballpark, as with
+`allowBallpark = false`), PROJ uses the first operation that needs no grid, wherever that is
+meant for: `outsideArea`, refused here with `allowBallpark = false`. Operation names are PROJ's for the CRS
+with normalized axes, so they include its axis order steps ("axis order change (2D) + NAD27
+to NAD83 (1) + axis order change (2D)").

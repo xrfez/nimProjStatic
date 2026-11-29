@@ -5,16 +5,20 @@ and PROJ's EPSG database are linked statically into your program, so it needs no
 installation and never reads a `proj.db` from the disk. Linux and Windows (cross-built with
 zig).
 
-- **CRS** from `"EPSG:nnnn"`, WKT or a PROJ string; name, identifier, WKT out, equality.
-- **Transformers** between two CRS: one point, or arrays of x, y (and z) in place with no
-  allocation; forward and inverse. Coordinates are **always longitude/easting first**,
-  latitude/northing second, whatever axis order the CRS itself defines.
-- **Never silent about accuracy.** When the best operation needs a grid file that is not
-  there, PROJ quietly uses a coarser one (NAD27 to NAD83 in Texas without
-  `us_noaa_conus.tif`: 2.18 m off). A transformer says which operation it used, its stated
-  accuracy, and which better operations it skipped for which missing grids.
-- **Grids** are read from directories you name, at run time. Network access is not compiled
-  in: a missing grid is reported, never fetched.
+- **CRS** from `"EPSG:nnnn"`, WKT or a PROJ string; name, identifier, axes, WKT out, equality.
+- **Transformers** between two CRS: one point, or arrays of x, y (and z, and epochs) in place
+  with no allocation; forward and inverse. x is **east and y north** (longitude or easting
+  first), whatever axis order the CRS itself defines, in degrees or the CRS's linear unit; a
+  CRS for which that would be false (south-oriented Krovak, grads) is refused unless asked for.
+- **Never silent about accuracy.** PROJ quietly uses a coarser operation when the best one
+  needs a grid file that is not there (NAD27 to NAD83 in Texas without `us_noaa_conus.tif`:
+  2.18 m off), a ballpark or any grid-free operation for a point outside every area of use,
+  and an operation's reference epoch when none is given. Every transform says, per call or
+  per point, which operation it used, its stated accuracy, and whether a point went through a
+  ballpark, an operation outside its area, a time-dependent one without an epoch, or kept its
+  height untransformed; and which better operations a missing grid keeps out, where.
+- **Grids** are read only from directories you name, at run time. Network access is not
+  compiled in: a missing grid is reported, never fetched.
 
 Status: 0.1.0, the first stage. PROJ 9.9.0, EPSG dataset v13.102.
 
@@ -29,18 +33,19 @@ let t = ctx.newTransformer("EPSG:4326", "EPSG:32614") # WGS 84 -> UTM zone 14N
 let p = t.transform(Coord(x: -99.5, y: 30.5))         # longitude, latitude
 echo p.x, " ", p.y                                    # easting, northing (m)
 
-# Arrays, in place: returns how many points could not be transformed (set to Inf).
+# Arrays, in place: the Outcome counts the points that failed (set to Inf), went
+# through a ballpark, ...
 var xs = @[-99.5, -99.0]
 var ys = @[30.5, 31.0]
-doAssert t.transform(xs, ys) == 0
+let o = t.transform(xs, ys)
+doAssert o.failed == 0 and o.isClean
 
-# Which operation, how accurate, and what was skipped.
+# Which operation, how accurate, and what a missing grid keeps out where you work.
 let nad = ctx.newTransformer("EPSG:32039", "EPSG:2277") # NAD27 -> NAD83, Texas Central
 discard nad.transform(Coord(x: 2_100_000.0, y: 500_000.0))
-echo nad.lastUsedOperation.get.name, " ", nad.lastUsedOperation.get.accuracy
-if not nad.isBestAvailable:
-  for g in nad.missingGrids:
-    echo "missing grid: ", g.name, " ", g.url   # e.g. us_noaa_conus.tif
+echo nad.lastUsedOperation.get.name, " ", nad.lastOutcome.worstAccuracy
+for g in nad.betterAt(Coord(x: 2_100_000.0, y: 500_000.0)).missingGrids:
+  echo "missing grid: ", g.name, " ", g.url   # e.g. us_noaa_conus.tif
 
 # With the grid in a directory of yours (raises ValueError if it does not exist):
 #   let ctx = newProjContext(["/path/to/grids"])
@@ -109,9 +114,11 @@ imports only KERNEL32, SHELL32, WS2_32 and the universal C runtime.
 - About 17 MB added to the executable (16.8 MB stripped on Linux, 16.9 MB on Windows),
   mostly the embedded database.
 - Run-time dependencies on Linux: libstdc++, libm, libgcc_s and libc only.
-- No file is read but the grid files in the directories you give: not `PROJ_DATA`,
-  `PROJ_LIB`, PROJ's user directory, a PROJ installation, or a `proj.db` or `proj.ini`
-  anywhere (the test suite runs with all of these set to decoys).
+- No file is read but the grid files below the directories you give: not the working
+  directory, `PROJ_DATA`, `PROJ_LIB`, `PROJ_AUX_DB`, PROJ's user directory, a PROJ
+  installation, a path a PROJ string names elsewhere, or a `proj.db` or `proj.ini` anywhere
+  (the test suite runs with all of these set to decoys). PROJ's own small files (`proj.ini`,
+  init files such as `nad27`) come from the library.
 - PROJ's messages are not printed to stderr: they are in the exceptions.
 
 ## API
@@ -119,23 +126,42 @@ imports only KERNEL32, SHELL32, WS2_32 and the universal C runtime.
 | Module | |
 |---|---|
 | `context` | `ProjContext` (`newProjContext(gridDirs)`, `addGridDirectory`, `gridDirectories`), `projVersion`, `databaseMetadata` |
-| `crs` | `Crs` (`newCrs`, `name`, `id`, `toWkt`, `==`, `isEquivalentTo`, `$`, `isNil`), `WktVersion` |
-| `transform` | `Transformer` (`newTransformer`, `transform`, `inverse`, `source`, `target`, `candidates`, `skippedBetter`, `missingGrids`, `isBestAvailable`, `lastUsedOperation`), `Coord`, `Operation`, `GridUse`, `LonLatBox` |
-| `errors` | `ProjError` (with PROJ's `code`), `ProjDefinitionError`, `ProjOperationError`, `ProjTransformError` |
+| `crs` | `Crs` (`newCrs`, `name`, `id`, `axes`, `toWkt`, `==`, `isEquivalentTo`, `$`, `isNil`), `Axis`, `WktVersion` |
+| `transform` | `Transformer` (`newTransformer(source, target, area, allowBallpark, onlyBest, allowOtherAxes)`, `transform`, `inverse`, `lastOutcome`, `lastUsedOperation`, `candidates`, `betterAt`, `betterIn`, `betterAnywhere`, `isBestAnywhere`, `missingGridsAnywhere`, `source`, `target`, `sourceAxes`, `targetAxes`, `area`, `heightUntransformed`), `Outcome` (`isClean`), `Coord` (with an epoch `t`), `NoEpoch`, `Operation`, `GridUse`, `LonLatBox`, `missingGrids` |
+| `errors` | `ProjError` (with PROJ's `code`), `ProjDefinitionError`, `ProjOperationError`, `ProjTransformError`, `ProjAxisError`, `ProjThreadError` |
 
 `nim docs` builds the API reference. [docs/accuracy.md](docs/accuracy.md) explains the
 accuracy report, [docs/native-build.md](docs/native-build.md) the native build.
 
-**Threads.** A `ProjContext` and everything made with it belong to one thread (PROJ's rule);
-make a context per thread. A `ProjContext` and a `Transformer` cannot be copied (move them);
-a `Crs` can, and copies share one immutable object. CRS and transformers keep their
-context's PROJ state alive, so they stay valid after the `ProjContext` is gone.
+**Transforming.** `transform(t, point)` returns the point and raises `ProjTransformError`
+when it cannot be transformed; `t.lastOutcome` then tells how it went. The array forms
+`transform(t, xs, ys)`, `(xs, ys, zs)`, with `epoch = ...` or per-point `epochs`, and with a
+`used: var openArray[int16]` receiving the operation of each point, work in place and return
+the `Outcome`; a point that fails comes out as +Inf (NaN stays NaN). `inverse` is the same
+backwards.
+
+**Is it the best?** `isBestAnywhere` is true when no operation a missing grid keeps out
+would be more accurate anywhere in the transformer's `area`, which is the whole world when
+none was given (a missing Alaska grid then counts against work in Texas). For the place of
+the work ask `betterAt(point)` or `betterIn(box)`, or give the transformer an `area`.
+
+**Axes.** x is east and y north (z up) in degrees or the CRS's linear unit, after PROJ
+normalizes the CRS (EPSG:4326, EPSG:2180, EPSG:3035 are northing first in their own
+definition). A CRS for which that is false, such as EPSG:2065 (south, west) or EPSG:4807
+(grads), is refused with `ProjAxisError`; with `allowOtherAxes = true` the coordinates are
+in the axes `sourceAxes` and `targetAxes` give. Geocentric CRS are X, Y, Z in metres.
+
+**Threads.** A `ProjContext` and everything made with it belong to the thread that made the
+context (PROJ's objects belong to their context, which is not thread-safe, and the references
+between them are not atomic): every call checks it and raises `ProjThreadError` on another
+thread. Make a context per thread, and do not send a `Crs` or `Transformer` to another thread
+at all: destroying it there is not checked. A `ProjContext` and a `Transformer` cannot be
+copied (move them); a `Crs` can, and copies share one immutable object. CRS and transformers
+keep their context's PROJ state alive, so they stay valid after the `ProjContext` is gone.
 
 **Errors.** Everything PROJ reports raises a `ProjError` subtype carrying PROJ's message
 and error number. Arguments this package refuses itself (arrays of different lengths, CRS
-from two contexts, a grid directory that does not exist) raise `ValueError`. A point that
-cannot be transformed raises `ProjTransformError` in the point form; the array form sets it
-to +Inf (NaN stays NaN) and counts it.
+from two contexts, a grid directory that does not exist) raise `ValueError`.
 
 ## Tests
 
