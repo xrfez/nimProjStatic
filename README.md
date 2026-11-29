@@ -102,7 +102,8 @@ Nothing is built by `nimble install` itself, only by the first compile that need
 otherwise silently run PROJ on it. Compile with `-d:nimProjStaticExternalSqlite` to say so
 on purpose: the SQLite from the native build is then not linked, and yours must be
 thread-safe and 3.11 or newer: `newProjContext` raises `ProjError` with the reason when it
-is not (see docs/native-build.md).
+is not. It cannot tell a SQLite switched to single-thread mode at run time, and yours may use
+its temporary directory (see docs/native-build.md).
 
 To keep one build for several projects, give the script an output directory and compile
 with `-d:nimProjStaticDir=<that directory>`:

@@ -87,7 +87,16 @@ not suit PROJ, or `""`. With this define, `newProjContext` calls it first and ra
 SQLite built with `SQLITE_THREADSAFE=0` would otherwise be used by several threads). The
 check is two calls into SQLite (about 4 ns, against about 8 ms for the context itself) and is
 made on every call, not cached; without the define it is compiled out, as the bundled SQLite
-is known to suit PROJ. `tests/tsqliteexternal.nim` compiles the amalgamation from the
+is known to suit PROJ.
+
+What the check cannot see: a program that switches its SQLite to single-thread mode at run
+time (`sqlite3_config(SQLITE_CONFIG_SINGLETHREAD)`), which `sqlite3_threadsafe()` does not
+report; and the program's other compile options. PROJ 9.9.0 needs none of them (it uses no
+R*Tree, so `SQLITE_ENABLE_RTREE` is not required), but that SQLite does not get the bundled
+one's `SQLITE_TEMP_STORE=3` and `SQLITE_OMIT_RANDOMNESS`: it may use its temporary
+directory and read `/dev/urandom`.
+
+`tests/tsqliteexternal.nim` compiles the amalgamation from the
 native build's source folder into a program, once thread-safe and once with
 `SQLITE_THREADSAFE=0`, and checks both outcomes.
 

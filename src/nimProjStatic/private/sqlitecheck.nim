@@ -20,6 +20,15 @@ proc sqliteProblem*(): string =
   ## it is fine. PROJ opens its database with `SQLITE_OPEN_FULLMUTEX` and uses
   ## it from many threads, so SQLite must be built thread-safe
   ## (`SQLITE_THREADSAFE=1` or `2`), and it must be 3.11 or newer.
+  ##
+  ## What it cannot see: a program that switches SQLite to single-thread mode
+  ## at run time (`sqlite3_config(SQLITE_CONFIG_SINGLETHREAD)`, before
+  ## SQLite starts), which `sqlite3_threadsafe` does not report and which
+  ## makes PROJ's use from several threads unsafe; and the compile options
+  ## of the program's SQLite beyond these two (none else matters to PROJ
+  ## 9.9.0, which uses no R*Tree, so `SQLITE_ENABLE_RTREE` is not needed).
+  ## Nor does that SQLite get this package's SQLITE_TEMP_STORE=3: it may keep
+  ## temporary data in its temporary directory.
   if sqlite3_threadsafe() == 0:
     result = "the SQLite linked into this program was built with " &
       "SQLITE_THREADSAFE=0, but PROJ uses its database from several threads; " &
