@@ -29,14 +29,18 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y cmake ninja-build
 
       # The native build (sources, libraries, stamp), keyed on the script that
-      # holds the pinned versions and checksums. On a miss, the first compile
-      # below builds it by itself.
+      # holds the pinned versions and checksums.
       - uses: actions/cache@v4
         with:
           path: build
           key: native-linux-${{ hashFiles('src/nimProjStatic/native/build.sh') }}
 
-      - name: Run the test suite (the first compile builds PROJ when not cached)
+      # In a step of its own, so that its progress shows (inside the test
+      # runner's first compile it would be silent for minutes).
+      - name: Build PROJ (when not cached)
+        run: sh src/nimProjStatic/native/build.sh
+
+      - name: Run the test suite
         run: nim test
 
       - name: Run the test suite in release and danger builds
@@ -67,7 +71,10 @@ jobs:
           path: build
           key: native-linux-gcc14-${{ hashFiles('src/nimProjStatic/native/build.sh') }}
 
-      - name: Run the test suite with gcc 14 (also builds PROJ with it when not cached)
+      - name: Build PROJ with gcc 14 (when not cached)
+        run: sh src/nimProjStatic/native/build.sh
+
+      - name: Run the test suite with gcc 14
         run: nim c --skipParentCfg -r --hints:off -o:tests/bin/tester tests/tester.nim --gcc.exe:gcc-14 --gcc.linkerexe:gcc-14
 
   # The automatic build from a clean checkout: no cache, no build step, only a
