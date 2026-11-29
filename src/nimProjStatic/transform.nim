@@ -846,10 +846,13 @@ proc onePoint(t: Transformer; dir: PJ_DIRECTION; c: var PJ_COORD; hasZ: bool;
   inc o.points
   track(t.h.ctx):
     c = proj_trans(t.h.pj, dir, c)
+  # Before anything else: PROJ may have switched operations for this point
+  # even when it fails, and says so only once.
+  let used = t.identify()
   if not (finite(c.v[0]) and finite(c.v[1]) and finite(c.v[2])):
     inc o.failed
     return -1
-  result = t.identify()
+  result = used
   if result >= 0:
     let op = addr t.st.ops[result]
     if not t.inArea(result, (if dir == PJ_FWD: 0 else: 1), input):
