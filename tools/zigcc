@@ -1,0 +1,3 @@
+#!/bin/sh
+# zig as a C compiler, for nim --cc:clang --clang.exe:tools/zigcc
+exec zig cc "$@"

@@ -1,0 +1,20 @@
+# Native build: downloads, sources, static libraries (src/nimProjStatic/native/build.sh)
+/build/
+
+# Nim compiler outputs
+nimcache/
+/bin/
+/htmldocs/
+/tests/bin/
+*.exe
+*.pdb
+*.o
+*.a
+
+# Editor and OS metadata
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store
+Thumbs.db
