@@ -1,0 +1,62 @@
+## A program that compiles SQLite itself and links with
+## -d:nimProjStaticExternalSqlite: no duplicate symbols, PROJ runs on the
+## program's SQLite, and `sqliteProblem` says whether that SQLite suits PROJ.
+## The amalgamation is copied from the native build's source folder, which
+## build.sh leaves beside the build (build/src); nothing is vendored here.
+
+import std/[os, osproc, strutils]
+
+when defined(linux):
+  let
+    testsDir = currentSourcePath().parentDir
+    root = testsDir.parentDir
+    script = root / "src" / "nimProjStatic" / "native" / "build.sh"
+
+  proc findAmalgamation(): string =
+    let (where, code) = execCmdEx("sh " & quoteShell(script) & " --quiet")
+    doAssert code == 0, where
+    for line in where.splitLines:
+      if line.startsWith("nimProjStatic-dir: "):
+        let buildDir = line["nimProjStatic-dir: ".len .. ^1].strip
+        for d in walkDirs(buildDir.parentDir / "src" / "sqlite-amalgamation-*"):
+          result = d
+
+  const program = """
+{.compile("sqlite3.c", "-O1 -DSQLITE_THREADSAFE=$1 -DSQLITE_OMIT_LOAD_EXTENSION").}
+import nimProjStatic
+import nimProjStatic/private/sqlitecheck
+echo "problem=[", sqliteProblem(), "]"
+let ctx = newProjContext()
+echo "epsg=", ctx.databaseMetadata("EPSG.VERSION")
+"""
+
+  proc runWith(amalgamation: string; threadsafe: int): string =
+    let dir = getTempDir() / ("nimProjStaticSqlite" & $threadsafe)
+    removeDir(dir)
+    createDir(dir)
+    defer: removeDir(dir)
+    copyFile(amalgamation / "sqlite3.c", dir / "sqlite3.c")
+    copyFile(amalgamation / "sqlite3.h", dir / "sqlite3.h")
+    writeFile(dir / "app.nim", program % [$threadsafe])
+    let (built, code) = execCmdEx(quoteShellCommand([getCurrentCompilerExe(), "c",
+      "--skipParentCfg", "--hints:off", "-d:nimProjStaticExternalSqlite",
+      "--path:" & root / "src", "--nimcache:" & dir / "nimcache",
+      "-o:" & dir / "app", dir / "app.nim"]))
+    doAssert code == 0, built
+    let (output, ran) = execCmdEx(quoteShell(dir / "app"))
+    doAssert ran == 0, output
+    result = output
+
+  block external_sqlite:
+    let amalgamation = findAmalgamation()
+    if amalgamation.len == 0:
+      echo "skipped: no SQLite source beside the native build"
+    else:
+      let fine = runWith(amalgamation, 1)
+      doAssert "problem=[]" in fine, fine
+      doAssert "epsg=v" in fine, fine
+      let unsafe = runWith(amalgamation, 0)
+      doAssert "SQLITE_THREADSAFE=0" in unsafe, unsafe
+      doAssert "problem=[]" notin unsafe, unsafe
+else:
+  echo "skipped: Linux only"

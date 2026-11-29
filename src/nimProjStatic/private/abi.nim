@@ -3,13 +3,10 @@
 # Not part of the public API: the modules beside this one wrap it.
 
 import std/[os, strutils]
+import ./nativebuild
 
 const
   ProjVersion* = "9.9.0" ## The PROJ release the native build must hold.
-
-  nimProjStaticDir {.strdefine.} = ""
-    # -d:nimProjStaticDir=DIR: a native build made elsewhere
-    # (native/build.sh TARGET DIR).
 
   cpuName =
     when defined(amd64): "x86_64"
@@ -25,41 +22,42 @@ const
   # the target's separator for files on the building machine.
   thisFile = currentSourcePath()
   moduleDir = thisFile[0 ..< thisFile.len - "/private/abi.nim".len] # .../nimProjStatic
-  # The package root holds the .nimble file: above src/ in the repository,
-  # directly above nimProjStatic/ where Nimble installed it (only src/ kept).
-  packageDir =
-    when fileExists(moduleDir & "/../nimProjStatic.nimble"): moduleDir & "/.."
-    else: moduleDir & "/../.."
-
-  nativeDir =
-    when nimProjStaticDir.len > 0: nimProjStaticDir
-    else: packageDir & "/build/" & targetName
-
-  buildHint = "run `sh " & moduleDir & "/native/build.sh " & targetName &
-    "` once (see the README), or pass -d:nimProjStaticDir=DIR"
 
 when targetName == "unsupported":
   {.error: "nimProjStatic: only Linux and Windows are supported".}
 when targetName == "windows-x86_64" and not defined(clang):
   {.error: "nimProjStatic: the Windows build links C++ code compiled by zig: " &
     "compile with zig cc as the C compiler (see the README)".}
-when not fileExists(nativeDir & "/BUILD-INFO"):
-  {.error: "nimProjStatic: no native PROJ build in " & nativeDir & ": " & buildHint.}
-when "proj=" & ProjVersion notin staticRead(nativeDir & "/BUILD-INFO"):
-  {.error: "nimProjStatic: the native build in " & nativeDir & " is not PROJ " &
-    ProjVersion & ": " & buildHint.}
+
+const
+  # The native build for the target: found, or built now by native/build.sh
+  # (nativebuild.nim), unless -d:nimProjStaticNoAutoBuild.
+  native = resolveNative(moduleDir & "/native/build.sh", targetName, ProjVersion)
+  nativeDir = native.dir
+
+when native.error.len > 0:
+  {.error: native.error.}
+when not fileExists(nativeDir & "/BUILD-INFO") or
+    "proj=" & ProjVersion & "\n" notin staticRead(nativeDir & "/BUILD-INFO") or
+    "complete=yes" notin staticRead(nativeDir & "/BUILD-INFO"):
+  {.error: "nimProjStatic: the native build in " & nativeDir &
+    " is not a finished build of PROJ " & ProjVersion.}
 
 const
   libDir = nativeDir & "/lib/"
   cxxRuntime =
     when defined(windows): " -lc++ -lshell32 -lole32"
     else: " -lstdc++ -lm -lpthread -ldl"
+  # -d:nimProjStaticExternalSqlite: the program supplies SQLite (see
+  # private/sqlitecheck.nim), so none is linked from the native build.
+  sqliteLib =
+    when defined(nimProjStaticExternalSqlite): ""
+    else: " " & quoteShell(libDir & "libsqlite3.a")
 
 {.passC: "-I" & quoteShell(nativeDir & "/include").}
 # Order matters for a static link: PROJ, then what it uses.
 {.passL: quoteShell(libDir & "libproj.a") & " " & quoteShell(libDir & "libtiff.a") &
-  " " & quoteShell(libDir & "libz.a") & " " & quoteShell(libDir & "libsqlite3.a") &
-  cxxRuntime.}
+  " " & quoteShell(libDir & "libz.a") & sqliteLib & cxxRuntime.}
 
 type
   PJ_CONTEXT* {.importc, header: "proj.h", incompleteStruct.} = object

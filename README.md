@@ -49,27 +49,39 @@ if not nad.isBestAvailable:
 ## Building the native part
 
 PROJ is C++ and is built once, from pinned source releases, into static libraries the Nim
-code links. The build needs:
+code links. **You do not run anything**: the first compile of a program that imports
+`nimProjStatic` builds them by itself, at compile time, for the target you compile for
+(Linux x86-64 or aarch64, or Windows x86-64 with zig: see below), and prints where. Later
+compiles find the finished build and only read a stamp file. What that first compile needs
+on the machine:
 
 - `sh`, `curl` (or `wget`), `sha256sum` (or `shasum`)
 - CMake 3.16 or newer (Ninja is used when present)
 - a C compiler and a C++17 compiler (`cc` and `c++`, or `$CC` and `$CXX`)
 - for Windows: [zig](https://ziglang.org) (the build cross-compiles from Linux)
 
-It downloads PROJ 9.9.0, SQLite 3.54.1, libtiff 4.7.1 and zlib 1.3.1, checks each against
-its SHA-256, and builds them into `build/<target>/` (`lib/`, `include/`) beside
-`nimProjStatic.nimble`. On a 32-core machine: about 1.5 min for Linux, 2 min for Windows;
-about 0.5 GB of disk while building (`KEEP_WORK=1` keeps the build trees), 25 MB (Linux) or
-75 MB (Windows) of libraries after.
+A build that fails stops the compile with the end of its log and the tool that is missing.
 
-In this repository:
+It downloads about 15 MB of pinned source archives, PROJ 9.9.0 (`github.com`), SQLite 3.54.1
+(`www.sqlite.org`), zlib 1.3.1 (`github.com`) and libtiff 4.7.1 (`download.osgeo.org`), checks
+each against its SHA-256, and builds them into `build/<target>/` (`lib/`, `include/`) beside
+`nimProjStatic.nimble`; if that folder cannot be written (a read-only package folder), into
+`$XDG_CACHE_HOME/nimProjStatic/` (default `~/.cache/nimProjStatic/`). On a 32-core machine
+this takes about 1.5 min for Linux and 1 to 1.5 min for Windows (7 CPU-minutes: about 8
+minutes on 4 cores), and about 0.5 GB of disk while building, 25 MB (Linux) or 75 MB
+(Windows) of libraries after. Two compiles started at once share one build: the second
+waits. The details, the stamp and the checksums' origin are in
+[docs/native-build.md](docs/native-build.md).
+
+To stop a compile from building (and have it stop with a message instead), compile with
+`-d:nimProjStaticNoAutoBuild`. To build explicitly, in this repository:
 
 ```sh
 nim buildNative          # this machine: build/linux-x86_64
 nim buildNativeWindows   # build/windows-x86_64, with zig
 ```
 
-In a project that uses this package, run the same script once in the package's directory:
+or, in a project that uses this package, run the script yourself:
 
 ```sh
 # Nimble (installed packages keep only src/, so the script is under nimProjStatic/):
@@ -79,9 +91,12 @@ sh "$(nimble path nimProjStatic)/nimProjStatic/native/build.sh" windows-x86_64
 sh deps/nimProjStatic/src/nimProjStatic/native/build.sh
 ```
 
-Until that is done, compiling stops with an error naming the command. Nothing is built
-behind your back by `nimble install`: the build takes minutes and needs CMake and a C++
-compiler, and failing halfway inside an install would be worse than one explicit step.
+Nothing is built by `nimble install` itself, only by the first compile that needs it.
+
+**Your own SQLite.** A program that compiles SQLite itself (the amalgamation) would
+otherwise silently run PROJ on it. Compile with `-d:nimProjStaticExternalSqlite` to say so
+on purpose: the SQLite from the native build is then not linked, and yours must be
+thread-safe and 3.11 or newer (see docs/native-build.md).
 
 To keep one build for several projects, give the script an output directory and compile
 with `-d:nimProjStaticDir=<that directory>`:
@@ -149,4 +164,9 @@ nim windowsTests    # cross-builds the test programs for Windows (tests/bin/wind
 
 MIT (see [LICENSE](LICENSE)). The programs built with this package contain PROJ (MIT),
 SQLite (public domain), libtiff and zlib (permissive licences) and the EPSG dataset: see
-[THIRD-PARTY.md](THIRD-PARTY.md).
+[THIRD-PARTY.md](THIRD-PARTY.md), which also lists the licences of the code inside PROJ.
+
+The EPSG Geodetic Parameter Dataset embedded in programs built with this package is owned by
+IOGP (the International Association of Oil and Gas Producers) and is used under its Terms of
+Use, which anyone redistributing such a program must pass on:
+see [THIRD-PARTY.md](THIRD-PARTY.md#epsg-geodetic-parameter-dataset).
