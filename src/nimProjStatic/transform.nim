@@ -121,6 +121,9 @@ type
     lonLat: array[2, OpHandle] # source, target -> longitude, latitude
     lonLatMade: array[2, bool]
     boxes: array[2, seq[CrsBox]] # per candidate: its area in source, target
+    ops: seq[Operation]  # the candidates: what PROJ holds, then the full search
+    better: seq[Operation] # betterAnywhere, once complete
+    complete: bool       # the full search has run
 
   CrsBox = object
     # An operation's area of use in a CRS's own coordinates, as PROJ
@@ -144,7 +147,6 @@ type
     area: Option[LonLatBox]
     allowBallpark: bool
     fixed: int                   # the only operation PROJ can use, else -1
-    candidates, better: seq[Operation]
     st: ref TransformState
 
 proc `=destroy`(h: OpHandle) =
@@ -247,15 +249,11 @@ proc searchOperations(c: CtxRef; source, target: Crs; area: Option[LonLatBox];
   finally:
     proj_list_destroy(list)
 
-proc candidatesOf(c: CtxRef; source, target: Crs; area: Option[LonLatBox];
+proc runnableOf(c: CtxRef; source, target: Crs; area: Option[LonLatBox];
     allowBallpark: bool): seq[Operation] =
-  # What proj_create_crs_to_crs chooses from: first every operation with the
-  # grids PROJ knows counted as present, in PROJ's ranking (what it chooses
-  # from with onlyBest); then those it finds when it drops the operations
-  # with a missing grid (what it chooses from otherwise: a missing grid can
-  # bring in other routes, such as through WGS 84).
-  searchOperations(c, source, target, area, allowBallpark,
-    PROJ_GRID_AVAILABILITY_KNOWN_AVAILABLE, result)
+  # What proj_create_crs_to_crs chooses from (without onlyBest): the
+  # operations it finds when it drops those with a missing grid (a missing
+  # grid can bring in other routes, such as through WGS 84). Cheap.
   searchOperations(c, source, target, area, allowBallpark,
     PROJ_GRID_AVAILABILITY_DISCARD_OPERATION_IF_MISSING_GRID, result)
 
@@ -389,6 +387,34 @@ proc checkAxes(crs: Crs; axes: seq[Axis]) =
     raise (ref ProjAxisError)(msg: $crs & ": " & why & " (here: " & dirs &
       "); pass allowOtherAxes = true to use it so")
 
+proc completeSearch(c: CtxRef; st: ref TransformState; source, target: Crs;
+    area: Option[LonLatBox]; allowBallpark: bool) =
+  # The full search: every operation with the grids PROJ knows counted as
+  # present, in PROJ's ranking (what it chooses from with onlyBest), appended
+  # after those already listed, so that their indices stay; then the
+  # report. Leaves st as it was when it raises, so a later call tries again.
+  when defined(nimProjStaticRunner):
+    if failFullSearches > 0:
+      dec failFullSearches
+      raise (ref ProjOperationError)(msg: "cannot list the operations: " &
+        "failure injected by the test")
+  var known: seq[Operation]
+  searchOperations(c, source, target, area, allowBallpark,
+    PROJ_GRID_AVAILABILITY_KNOWN_AVAILABLE, known)
+  inc fullSearches
+  var extra = 0
+  for op in known:
+    if not st.ops.hasName(op.name):
+      inc extra
+  if st.ops.len + extra > int(high(int16)):
+    raise (ref ProjOperationError)(msg: "more than " & $high(int16) &
+      " operations from " & $source & " to " & $target)
+  for op in known.mitems:
+    if not st.ops.hasName(op.name):
+      st.ops.add move(op)
+  st.better = betterIn(st.ops, if area.isSome: area.get else: world)
+  st.complete = true
+
 # ------------------------------------------------------------ creating --
 
 proc newTransformer*(source, target: Crs; area = none(LonLatBox);
@@ -415,10 +441,12 @@ proc newTransformer*(source, target: Crs; area = none(LonLatBox);
   ## an empty `Crs` or CRS of two contexts. The grids are looked up now: a
   ## grid directory added to the context later needs a new transformer.
   ##
-  ## Making one costs what PROJ's search of operations costs, done twice:
-  ## with every grid PROJ knows of counted as present (for the report) and
-  ## without the missing ones (what it runs): 0.05 s for WGS 84 to UTM, 0.35 s
-  ## for NAD27 to NAD83, 3.5 s for WGS 84 to WGS 84 + EGM2008 height.
+  ## Making one costs PROJ's search of the operations it can run, twice
+  ## (once for the list, once inside PROJ): 0.03 s for WGS 84 to UTM, 0.25 s
+  ## for NAD27 to NAD83, 0.12 s for WGS 84 to WGS 84 + EGM2008 height. The
+  ## full search the report needs (`candidates`) runs the first time a report
+  ## is asked for: 0.13 s more for NAD27 to NAD83, 3.6 s for the EGM2008
+  ## height; with `onlyBest` it runs at once, PROJ choosing from it.
   runnableExamples:
     import nimProjStatic
     let ctx = newProjContext()
@@ -443,10 +471,15 @@ proc newTransformer*(source, target: Crs; area = none(LonLatBox);
   if not allowOtherAxes:
     checkAxes(source, srcAxes)
     checkAxes(target, dstAxes)
-  let candidates = candidatesOf(c, src, dst, area, allowBallpark)
-  if candidates.len > int(high(int16)):
+  let st = (ref TransformState)(current: -1, lastIndex: -1,
+    last: Outcome(operation: -1),
+    ops: runnableOf(c, src, dst, area, allowBallpark))
+  if st.ops.len > int(high(int16)):
     raise (ref ProjOperationError)(msg: what & ": more than " & $high(int16) &
       " operations")
+  if onlyBest:
+    # PROJ then chooses from the full search: run it now.
+    completeSearch(c, st, src, dst, area, allowBallpark)
   var pa: ptr PJ_AREA = nil
   if area.isSome:
     let a = area.get
@@ -466,20 +499,17 @@ proc newTransformer*(source, target: Crs; area = none(LonLatBox);
   # use only one; else "unavailable until proj_trans is called".
   var fixed = -1
   let first = cstr(proj_pj_info(pj).description)
-  for i, op in candidates:
+  for i, op in st.ops:
     if op.name == first:
       fixed = i
   c.clearLog()
-  let better = betterIn(candidates, if area.isSome: area.get else: world)
   result = Transformer(h: OpHandle(ctx: c, pj: pj), source: source,
     target: target, normal: [src, dst], axes: [srcAxes, dstAxes],
     degrees: [isLonLatDegrees(c, src, srcAxes), isLonLatDegrees(c, dst, dstAxes)],
     geocentric: [proj_get_type(src.pj) == PJ_TYPE_GEOCENTRIC_CRS,
       proj_get_type(dst.pj) == PJ_TYPE_GEOCENTRIC_CRS],
     height: [srcAxes.len >= 3, dstAxes.len >= 3], area: area,
-    allowBallpark: allowBallpark, fixed: fixed, candidates: candidates,
-    better: better, st: (ref TransformState)(current: -1, lastIndex: -1,
-      last: Outcome(operation: -1)))
+    allowBallpark: allowBallpark, fixed: fixed, st: st)
 
 proc newTransformer*(ctx: ProjContext; source, target: string;
     area = none(LonLatBox); allowBallpark = true; onlyBest = false;
@@ -530,10 +560,34 @@ proc heightUntransformed*(t: Transformer): bool {.inline.} =
   ## per point in `Outcome.heightUntransformed`.
   t.height[1] and not t.height[0]
 
-proc candidates*(t: Transformer): lent seq[Operation] {.inline.} =
+proc complete(t: Transformer) =
+  # Runs the full search the first time a report needs it.
+  if not t.st.complete:
+    let c = t.ctxChecked
+    completeSearch(c, t.st, t.normal[0], t.normal[1], t.area, t.allowBallpark)
+    c.clearLog()
+
+proc candidates*(t: Transformer): lent seq[Operation] =
   ## Every operation PROJ considered from `source` to `target` (within the
-  ## area of interest, if one was given), as PROJ ranks them, including those
-  ## it cannot run (`available == false`).
+  ## area of interest, if one was given), including those it cannot run
+  ## (`available == false`):
+  ##
+  ## 1. first the operations PROJ chooses from when it transforms, as its
+  ##    search without the operations needing a missing grid gives them;
+  ##    found when the transformer is made;
+  ## 2. then those of its search with every grid it knows of counted as
+  ##    present, in its ranking, less those already listed: the full search,
+  ##    run the first time a report needs it (this call, `betterAt`,
+  ##    `betterIn`, `betterAnywhere`, `isBestAnywhere`,
+  ##    `missingGridsAnywhere`), or when the transformer is made with
+  ##    `onlyBest` (PROJ then chooses from it). For WGS 84 to WGS 84 +
+  ##    EGM2008 height it takes 3.4 s.
+  ##
+  ## The full search only appends: an index in this list (`used`,
+  ## `Outcome.operation`) means the same operation before and after it, and
+  ## every operation a transform uses is in the first part. Raises
+  ## `ProjOperationError` when the full search fails; the next call that
+  ## needs it tries again.
   ##
   ## For each point PROJ takes, among the operations it runs whose area of
   ## use (a bounding box, in the source CRS) holds the point, the one with
@@ -543,9 +597,10 @@ proc candidates*(t: Transformer): lent seq[Operation] {.inline.} =
   ## better holds the point. When no area holds it (no ballpark), PROJ uses
   ## the first operation that needs no grid, wherever that is meant for.
   ## `Outcome` reports which, per call or per point.
-  t.candidates
+  t.complete()
+  t.st.ops
 
-proc betterAnywhere*(t: Transformer): lent seq[Operation] {.inline.} =
+proc betterAnywhere*(t: Transformer): lent seq[Operation] =
   ## The operations PROJ cannot run, because a grid file is missing (see
   ## their `grids`), that would be strictly more accurate somewhere in the
   ## transformer's `area` than every operation it can run there (or that
@@ -553,14 +608,17 @@ proc betterAnywhere*(t: Transformer): lent seq[Operation] {.inline.} =
   ## area). Without an `area`, "somewhere" is anywhere in the world: a
   ## missing Alaska grid is listed for a transformer used in Texas. Use
   ## `betterIn` or `betterAt` for the place of the work. Ballpark operations
-  ## are never listed; equal stated accuracy is not better.
-  t.better
+  ## are never listed; equal stated accuracy is not better. Runs the full
+  ## search if it has not run (see `candidates`).
+  t.complete()
+  t.st.better
 
-proc isBestAnywhere*(t: Transformer): bool {.inline.} =
+proc isBestAnywhere*(t: Transformer): bool =
   ## True when `betterAnywhere` is empty: no operation skipped for a missing
   ## grid would be more accurate anywhere in the transformer's `area` (the
   ## world when none was given).
-  t.better.len == 0
+  t.complete()
+  t.st.better.len == 0
 
 proc missingGrids*(ops: openArray[Operation]): seq[GridUse] =
   ## The missing grid files of `ops`, each once, in that order. Put one in a
@@ -578,7 +636,8 @@ proc missingGrids*(ops: openArray[Operation]): seq[GridUse] =
 
 proc missingGridsAnywhere*(t: Transformer): seq[GridUse] =
   ## `missingGrids` of `betterAnywhere`.
-  missingGrids(t.better)
+  t.complete()
+  missingGrids(t.st.better)
 
 proc betterIn*(t: Transformer; place: LonLatBox): seq[Operation] =
   ## The operations PROJ cannot run for a missing grid that would be
@@ -590,7 +649,8 @@ proc betterIn*(t: Transformer; place: LonLatBox): seq[Operation] =
     let t = ctx.newTransformer("EPSG:4267", "EPSG:4269") # NAD27 -> NAD83
     let texas = LonLatBox(west: -100, south: 29, east: -97, north: 32)
     doAssert t.betterIn(texas).missingGrids.len > 0 # no us_noaa_conus.tif
-  betterIn(t.candidates, place)
+  t.complete()
+  betterIn(t.st.ops, place)
 
 # ------------------------------------------------------- longitude, latitude --
 
@@ -676,10 +736,10 @@ proc reproject(t: Transformer; side: int; w, s, e, n: float): array[4, float] =
 
 proc boxOf(t: Transformer; i, side: int): lent CrsBox =
   let st = t.st
-  if st.boxes[side].len == 0:
-    st.boxes[side].setLen t.candidates.len
+  if st.boxes[side].len < st.ops.len:
+    st.boxes[side].setLen st.ops.len
   if not st.boxes[side][i].made:
-    let a = t.candidates[i].areaOf
+    let a = st.ops[i].areaOf
     var b = CrsBox(made: true)
     if t.geocentric[side] or t.degrees[side]:
       # PROJ compares a geocentric point's longitude, latitude; for a CRS in
@@ -734,7 +794,8 @@ proc betterAt*(t: Transformer; p: Coord): seq[Operation] =
     raise (ref ProjTransformError)(msg: "no longitude and latitude for (" &
       $p.x & ", " & $p.y & ")")
   t.h.ctx.clearLog()
-  betterIn(t.candidates, LonLatBox(west: lon, south: lat, east: lon, north: lat))
+  t.complete()
+  betterIn(t.st.ops, LonLatBox(west: lon, south: lat, east: lon, north: lat))
 
 proc betterIn*(t: Transformer; x, y: openArray[float]): seq[Operation] =
   ## `betterIn` for the bounding box, in longitude and latitude, of the
@@ -755,7 +816,8 @@ proc betterIn*(t: Transformer; x, y: openArray[float]): seq[Operation] =
         east: max(box.east, lon), north: max(box.north, lat))
   t.h.ctx.clearLog()
   if box.west <= box.east:
-    result = betterIn(t.candidates, box)
+    t.complete()
+    result = betterIn(t.st.ops, box)
 
 # --------------------------------------------------------- transforming --
 
@@ -768,7 +830,7 @@ proc identify(t: Transformer): int =
     let st = t.st
     if c.opChanged:
       st.current = -2 # not among the candidates (never seen)
-      for i, op in t.candidates:
+      for i, op in st.ops:
         if op.name == c.opName:
           st.current = i
           break
@@ -787,7 +849,7 @@ proc onePoint(t: Transformer; dir: PJ_DIRECTION; c: var PJ_COORD; hasZ: bool;
     return -1
   result = t.identify()
   if result >= 0:
-    let op = addr t.candidates[result]
+    let op = addr t.st.ops[result]
     if not t.inArea(result, (if dir == PJ_FWD: 0 else: 1), input):
       inc o.outsideArea
       if not t.allowBallpark:
@@ -873,7 +935,7 @@ proc lastUsedOperation*(t: Transformer): Option[Operation] =
   ## point failed or was refused. Points far apart may use different
   ## operations: see `Outcome`, or the array forms with `used`.
   let i = t.st.lastIndex
-  if i >= 0: some(t.candidates[i]) else: none(Operation)
+  if i >= 0: some(t.st.ops[i]) else: none(Operation)
 
 proc transformArrays(t: Transformer; dir: PJ_DIRECTION;
     x, y: var openArray[float]; z: ptr UncheckedArray[float]; nz: int;

@@ -82,23 +82,30 @@ lists the Alaska and Canada operations, which says nothing about work in Texas. 
 
 The same search `proj_create_crs_to_crs` makes, run twice through `proj_create_operations`:
 
-1. with every grid PROJ's database knows counted as present
-   (`PROJ_GRID_AVAILABILITY_KNOWN_AVAILABLE`), which is how PROJ ranks operations when it may
-   download grids, and what it chooses from with `onlyBest`: the best operations, whether
-   their grids are here or not;
-2. with operations needing a missing grid dropped
-   (`PROJ_GRID_AVAILABILITY_DISCARD_OPERATION_IF_MISSING_GRID`), which is what PROJ chooses
-   from otherwise. A missing grid can bring in other routes (NAD27 to NAD83 then goes through
-   WGS 84), and those are added.
+1. with operations needing a missing grid dropped
+   (`PROJ_GRID_AVAILABILITY_DISCARD_OPERATION_IF_MISSING_GRID`): what PROJ chooses from when
+   it transforms (without `onlyBest`). A missing grid can bring in other routes (NAD27 to
+   NAD83 then goes through WGS 84). This one runs when the transformer is made, and its
+   operations take the first places in `candidates`, in its order.
+2. with every grid PROJ's database knows counted as present
+   (`PROJ_GRID_AVAILABILITY_KNOWN_AVAILABLE`): how PROJ ranks operations when it may
+   download grids, and what it chooses from with `onlyBest`; the best operations, whether
+   their grids are here or not. This is the **full search**. Its operations not already
+   listed are appended, in PROJ's ranking, the first time a report needs them (`candidates`,
+   `betterAt`, `betterIn`, `betterAnywhere`, `isBestAnywhere`, `missingGridsAnywhere`), or
+   when the transformer is made with `onlyBest`. It only appends: an index handed out by a
+   transform (`used`, `Outcome.operation`) names the same operation before and after, and
+   transforms give the same results before and after it. If it fails, the call that needed
+   it raises `ProjOperationError` and the next one tries again.
 
 Both use the area of interest passed to `newTransformer` and the same spatial criterion
-(partial intersection) and ballpark setting as the transformation itself. The search runs
-once, when the transformer is made; grids added to the context later need a new
-transformer.
+(partial intersection) and ballpark setting as the transformation itself. Each runs once per
+transformer; grids added to the context later need a new transformer.
 
-The first search is most of the cost of making a transformer: for WGS 84 to WGS 84 + EGM2008
-height, 3.4 s of 3.5 s (PROJ combines every geoid model it knows); for NAD27 to NAD83, 0.08 s
-of 0.35 s. Writing the pipelines of the candidates costs 6 to 9 ms.
+The full search is the expensive one: making a transformer for WGS 84 to WGS 84 + EGM2008
+height takes 0.12 s, and its first report 3.6 s more (PROJ combines every geoid model it
+knows); NAD27 to NAD83, 0.25 s and 0.13 s; WGS 84 to UTM, 0.03 s and 0.02 s. Writing the
+pipelines of the candidates costs 6 to 9 ms.
 
 ## How PROJ picks per point
 

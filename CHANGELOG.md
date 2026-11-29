@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- `newTransformer` no longer runs the full operation search (every grid PROJ knows of
+  counted as present); the first report that needs it does (`candidates`, `betterAt`,
+  `betterIn`, `betterAnywhere`, `isBestAnywhere`, `missingGridsAnywhere`), or creation with
+  `onlyBest`. WGS 84 to WGS 84 + EGM2008 height: 0.12 s to make instead of 3.8 s; the first
+  report 3.6 s. `candidates` now lists first the operations PROJ transforms with, then the
+  full search's others: indices are stable across the search, but differ from 0.1.0's
+  (which listed the full search's ranking first). A failed deferred search raises
+  `ProjOperationError` at the call that needed it; the next call tries again.
 - The native libraries build themselves: compiling a program that imports the library runs
   `native/build.sh` for the target when they are missing (into `build/<target>/`, or a
   per-user cache when the package folder is read-only), under a lock, with a stamp written
