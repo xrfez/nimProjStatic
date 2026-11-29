@@ -25,9 +25,30 @@ proc tailOf(output: string; lines = 40): string =
   let all = output.strip.splitLines
   all[max(0, all.len - lines) .. ^1].join("\n")
 
+proc completeIn(dir, script, version: string): bool =
+  # dir holds a finished build of this script's recipe: what the script's
+  # `complete_in` checks, read here without running a shell (a Windows host
+  # with -d:nimProjStaticDir needs none).
+  var recipe = ""
+  for line in staticRead(script).splitLines:
+    if line.startsWith("RECIPE="):
+      recipe = line["RECIPE=".len .. ^1].strip
+  if recipe.len == 0 or not fileExists(dir & "/BUILD-INFO"):
+    return false
+  let info = staticRead(dir & "/BUILD-INFO")
+  result = ("\nrecipe=" & recipe & "\n") in "\n" & info and
+    ("\nproj=" & version & "\n") in "\n" & info and "\ncomplete=yes" in info
+  for f in ["/lib/libproj.a", "/lib/libtiff.a", "/lib/libz.a",
+      "/lib/libsqlite3.a", "/include/proj.h"]:
+    result = result and fileExists(dir & f)
+
 proc resolveNative*(script, target, version: string): tuple[dir, error: string] =
   ## The directory with the native build of PROJ `version` for `target`, built
   ## now when it is missing (and building is allowed); otherwise `error` says why not.
+  ## With -d:nimProjStaticDir and a finished build there, no shell is run.
+  when nimProjStaticDir.len > 0:
+    if completeIn(nimProjStaticDir, script, version):
+      return (nimProjStaticDir, "")
   let build = scriptCommand(script, " --quiet", target, nimProjStaticDir)
   let hint = "run `" & scriptCommand(script, "", target, nimProjStaticDir) &
     "` once (see the README), or compile without -d:nimProjStaticNoAutoBuild"
