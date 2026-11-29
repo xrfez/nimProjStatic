@@ -54,6 +54,7 @@ proc `=destroy`(c: CtxObj) =
     proj_context_destroy(c.h)
   `=destroy`(c.log)
   `=destroy`(c.gridDirs)
+  `=destroy`(c.opName)
 
 proc `=copy`(dst: var CtxObj; src: CtxObj) {.error.}
 proc `=dup`(src: CtxObj): CtxObj {.error.}
