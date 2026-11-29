@@ -1,6 +1,6 @@
 # The native build
 
-`src/nimProjStatic/native/build.sh [TARGET] [OUTDIR]` builds four static libraries and
+`src/nimProjStatic/native/build.sh [--quiet] [--where] [TARGET] [OUTDIR]` builds four static libraries and
 copies their headers:
 
 | Library | Version | How |
@@ -11,9 +11,11 @@ copies their headers:
 | `libproj.a` | PROJ 9.9.0 | CMake, see below |
 
 Each archive is downloaded once into `build/downloads/` and must match the SHA-256 pinned in
-the script; a mismatch is refused and the next URL tried. The script also compiles a
-`sqlite3` program for the building machine (`build/host/`): PROJ's build uses it to turn its
-SQL files into `proj.db`.
+the script; a mismatch is refused and the next URL tried. An unpacked source tree is reused
+only when a marker, written after unpacking, holds the SHA-256 of the archive it came from
+(otherwise it is removed and unpacked again). The script also compiles a `sqlite3` program
+for the building machine (`build/host/`): PROJ's build uses it to turn its SQL files into
+`proj.db`.
 
 PROJ's CMake options:
 
@@ -26,19 +28,93 @@ PROJ's CMake options:
 - `ENABLE_CURL=OFF`: no network code. `ENABLE_TIFF=ON`: GeoTIFF grids.
 - `BUILD_SHARED_LIBS=OFF`, `CMAKE_POSITION_INDEPENDENT_CODE=ON`, no apps, tests or examples.
 
+## When it runs
+
+Compiling a program that imports `nimProjStatic` runs the script by itself when the
+libraries for the target are missing, at compile time (`private/nativebuild.nim`, from
+`private/abi.nim`). The target comes from the compile flags, not the machine: Linux
+(x86-64 or aarch64, as `--cpu` says, on a machine of that kind), or Windows x86-64 with
+`--os:windows` and zig (see the README). The compiler prints one line saying what it builds
+and where the log is (`build-<target>.log`); a failed build stops the compile with the end of
+the log and what is missing.
+
+- **Where.** `build/<target>/` beside `nimProjStatic.nimble` (a Nimble `pkgs2` folder, a
+  `deps/` folder or this repository). When that cannot be written, in
+  `$XDG_CACHE_HOME/nimProjStatic/<PROJ version>/<target>/` (default `~/.cache/...`); the
+  downloads and sources go in the same parent folder. `NIMPROJSTATIC_BUILD_ROOT=DIR`
+  chooses that parent folder, and `-d:nimProjStaticDir=DIR` the output folder itself (built
+  into when incomplete).
+- **Finished or not.** `BUILD-INFO` is written last (to a temporary name, then renamed) and
+  holds the target, the recipe number and the version and SHA-256 of every source. The build
+  counts as finished only when the file equals what the script would write now and the
+  libraries exist; changing a pinned version or checksum, or the recipe number, rebuilds.
+  Both the script and the Nim code look at it, never at a file's existence alone.
+- **Two compiles at once.** The script takes a lock, the directory `build.lock` in the
+  parent folder (removed on exit, also on a signal; a lock left by a process that no longer
+  exists is removed). The second compile waits (up to an hour), then finds the first one's
+  result and does not build.
+- **Switching it off.** `-d:nimProjStaticNoAutoBuild` stops the compile with the message
+  naming the command, as before. `nim buildNative` and `nim buildNativeWindows` run the
+  same script in the foreground.
+
+What the first compile needs: `sh`, `curl` (or `wget`), `sha256sum` (or `shasum`), CMake
+3.16 or newer, a C compiler and a C++17 compiler (`cc`, `c++`, or `$CC`, `$CXX`), and for the
+Windows target zig. It downloads about 15 MB of pinned source archives from `github.com`
+(PROJ, zlib), `www.sqlite.org` (SQLite) and `download.osgeo.org` (libtiff; PROJ and zlib's
+`zlib.net/fossils` are the second addresses tried), each checked against its SHA-256.
+Measured on a 32-core machine, with the archives already downloaded: 1 min 32 s to
+1 min 41 s for Linux x86-64 (7 CPU-minutes, so about 8 minutes on 4 cores), 55 to 92 s for
+Windows. Every later compile only reads the finished `BUILD-INFO`.
+
+Paths of the build machine are kept out of the libraries: the script passes
+`-ffile-prefix-map` and `-fdebug-prefix-map` for its build folder and `-g0`. The Windows
+archives still name their object files with the full build path in the archive's member
+table; that table is not linked into programs.
+
+## The program's own SQLite
+
+PROJ reads `proj.db` through SQLite. By default that is the SQLite in `libsqlite3.a`. A
+program that compiles SQLite itself (the amalgamation, with `{.compile.}`) would otherwise
+get PROJ running on its SQLite silently, because the linker takes the program's symbols
+first. To do that on purpose, compile with `-d:nimProjStaticExternalSqlite`: `libsqlite3.a`
+is then left off the link line and the program supplies the `sqlite3_*` symbols. Its SQLite
+must be thread-safe (`SQLITE_THREADSAFE=1` or `2`; PROJ opens its database with
+`SQLITE_OPEN_FULLMUTEX` and uses it from many threads) and 3.11 or newer (PROJ's CMake
+`find_package(SQLite3 3.11 REQUIRED)` and the warning in `SQLiteHandle::open`).
+`private/sqlitecheck.nim` has `sqliteProblem()`, which returns why the linked SQLite does
+not suit PROJ, or `""`. `tests/tsqliteexternal.nim` compiles the amalgamation from the
+native build's source folder into a program and checks both outcomes.
+
+## Where each checksum comes from
+
+The pins in `build.sh` are SHA-256 of the archives as first downloaded by the author of this
+package, then compared with what the upstream publishes:
+
+| Archive | SHA-256 pinned | Compared with |
+|---|---|---|
+| `proj-9.9.0.tar.gz` | `791a0610...e2bcf3` | The release asset on GitHub (the pinned copy) and `download.osgeo.org/proj/` give the same SHA-256. The folder also has `proj-9.9.0.tar.gz.md5` (`50ed234d73d68f7bf4378e9a020a40a7`), which the file matches: MD5 only, and on the same host as the file. No signature is published. |
+| `sqlite-amalgamation-3540100.zip` | `0a9c8e34...30ad1f9` | `www.sqlite.org/download.html` publishes SHA3-256, not SHA-256: `92281c86e2957f9b9305890f9ac04204caa7b677cc868dc326d942689df28e30`; the downloaded file's SHA3-256 (computed with Python's `hashlib`) is the same. The SHA-256 pinned here is therefore our own computation of a file whose SHA3-256 the upstream confirms. |
+| `zlib-1.3.1.tar.gz` | `9a93b2b7...72df23` | The GitHub release asset (pinned) and `zlib.net/fossils/zlib-1.3.1.tar.gz` give the same SHA-256. The release also has a detached signature (`.asc`, GPG), not verified here: no `gpg` on the build machine. zlib.net's front page now lists only zlib 1.4 with its hashes, so it no longer states one for 1.3.1. |
+| `tiff-4.7.1.tar.gz` | `f698d94f...fe9b69` | Downloaded twice from `download.osgeo.org/libtiff/` (the second time on 2026-11-29, after 502 errors and stalled transfers), both with this SHA-256. The folder has `tiff-4.7.1.tar.gz.sig` (GPG), not verified (no `gpg`, and the signing key is not in hand); the release page on libtiff.gitlab.io lists no checksum. So this one is "our first download, repeated", and no upstream checksum. |
+
+The sources' comparison dates are 2026-11-29. A pin that is only ours (libtiff) is no weaker
+than the others against corruption in transit, which the SHA-256 check does catch, but it
+does not prove that the upstream site served what its maintainers released.
+
+## The result
+
 The result, in `OUTDIR` (default `build/<target>/` beside `nimProjStatic.nimble`):
 
 ```
-BUILD-INFO      versions; the Nim code refuses a build of another PROJ release
+BUILD-INFO      the stamp, written last; the Nim code refuses anything but a finished PROJ build
 include/        proj.h, sqlite3.h, zlib.h, ...
 lib/            libproj.a libtiff.a libz.a libsqlite3.a
 ```
 
-`src/nimProjStatic/private/abi.nim` finds that directory at compile time (or takes
-`-d:nimProjStaticDir=DIR`), stops with an error naming the build command when it is
-missing, and links:
+`src/nimProjStatic/private/abi.nim` asks `nativebuild.nim` for that directory at compile
+time and links:
 
-- Linux: the four archives, `-lstdc++ -lm -lpthread -ldl`
+- Linux: the four archives (three with `-d:nimProjStaticExternalSqlite`), `-lstdc++ -lm -lpthread -ldl`
 - Windows: the four archives, `-lc++ -lshell32 -lole32` (zig's libc++)
 
 Targets: `linux-x86_64` and `linux-aarch64` (on a machine of that kind, with its `cc` and
@@ -46,4 +122,7 @@ Targets: `linux-x86_64` and `linux-aarch64` (on a machine of that kind, with its
 `zig cc`/`zig c++ -target x86_64-windows-gnu`).
 
 Environment: `CC`, `CXX` (Linux compilers), `JOBS` (parallel jobs, default all cores),
-`KEEP_WORK=1` (keep the build trees in `OUTDIR/work`).
+`KEEP_WORK=1` (keep the build trees in `OUTDIR/work`), `NIMPROJSTATIC_BUILD_ROOT`.
+Options: `--quiet` (log to `build-<target>.log`, print the end of it on failure),
+`--where` (build nothing; print the directory and whether it is complete). Folders with
+spaces in their names work.

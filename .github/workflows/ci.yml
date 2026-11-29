@@ -28,16 +28,15 @@ jobs:
       - name: Install CMake and Ninja
         run: sudo apt-get update && sudo apt-get install -y cmake ninja-build
 
-      # The pinned source archives (checked by SHA-256 in the build script).
+      # The native build (sources, libraries, stamp), keyed on the script that
+      # holds the pinned versions and checksums. On a miss, the first compile
+      # below builds it by itself.
       - uses: actions/cache@v4
         with:
-          path: build/downloads
-          key: downloads-${{ hashFiles('src/nimProjStatic/native/build.sh') }}
+          path: build
+          key: native-linux-${{ hashFiles('src/nimProjStatic/native/build.sh') }}
 
-      - name: Build PROJ (static, database embedded)
-        run: sh src/nimProjStatic/native/build.sh linux-x86_64
-
-      - name: Run the test suite
+      - name: Run the test suite (the first compile builds PROJ when not cached)
         run: nim test
 
       - name: Run the test suite in release and danger builds
@@ -45,6 +44,47 @@ jobs:
 
       - name: Build the API docs (runs every runnable example)
         run: nim docs
+
+  # The automatic build from a clean checkout: no cache, no build step, only a
+  # compile of a small program, twice (the second must not build), and a
+  # compile with the build switched off.
+  autobuild:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: jiro4989/setup-nim-action@v2
+        with:
+          nim-version: ${{ env.NIM_VERSION }}
+
+      - name: Install CMake and Ninja
+        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build
+
+      - name: Write a program
+        run: |
+          mkdir -p /tmp/app
+          printf 'import nimProjStatic\necho projVersion()\n' > /tmp/app/app.nim
+
+      - name: First compile builds PROJ
+        run: |
+          test ! -e build
+          time nim c --skipParentCfg --hints:off --path:src -o:/tmp/app/app /tmp/app/app.nim
+          /tmp/app/app
+          test -f build/linux-x86_64/BUILD-INFO
+
+      - name: Second compile finds the build
+        run: |
+          start=$(date +%s)
+          nim c --skipParentCfg --hints:off --path:src -f -o:/tmp/app/app /tmp/app/app.nim
+          test $(( $(date +%s) - start )) -lt 30
+          /tmp/app/app
+
+      - name: The opt-out names the command
+        run: |
+          rm build/linux-x86_64/BUILD-INFO
+          if nim c --skipParentCfg --hints:off --path:src -d:nimProjStaticNoAutoBuild \
+              -o:/tmp/app/app /tmp/app/app.nim > /tmp/app/err.txt 2>&1; then exit 1; fi
+          grep -q "build.sh" /tmp/app/err.txt
 
   windows-cross:
     runs-on: ubuntu-latest
@@ -64,8 +104,8 @@ jobs:
 
       - uses: actions/cache@v4
         with:
-          path: build/downloads
-          key: downloads-${{ hashFiles('src/nimProjStatic/native/build.sh') }}
+          path: build
+          key: native-windows-${{ hashFiles('src/nimProjStatic/native/build.sh') }}
 
       - name: Cross-build PROJ for Windows with zig
         run: sh src/nimProjStatic/native/build.sh windows-x86_64

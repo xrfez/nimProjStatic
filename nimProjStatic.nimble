@@ -14,5 +14,5 @@ requires "nim >= 2.2.0"
 
 # Tasks
 
-task buildNative, "Build PROJ for this machine into build/ (once; about 2 minutes)":
+task buildNative, "Build PROJ for this machine into build/ now (compiling does it by itself)":
   exec "sh src/nimProjStatic/native/build.sh"
