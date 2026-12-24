@@ -1,0 +1,13 @@
+{
+  // A minimal build-and-test container for nimProjStatic. To use it, copy this folder to
+  // .devcontainer/ at the repository's root (see README.md here).
+  "name": "nimProjStatic (build and test)",
+  "build": { "dockerfile": "Dockerfile" },
+  "remoteUser": "dev",
+  "init": true,
+  // PROJ, built ahead of the first compile.
+  "postCreateCommand": "nim buildNative",
+  "customizations": {
+    "vscode": { "extensions": ["nimlang.nimlang"] }
+  }
+}

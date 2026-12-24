@@ -212,6 +212,9 @@ nim test            # or: nim testRelease
 nim windowsTests    # cross-builds the test programs for Windows (tests/bin/windows)
 ```
 
+[contrib/devcontainer](contrib/devcontainer/README.md) is a container that builds and tests this
+package without installing Nim, CMake or a compiler.
+
 ## Licence
 
 MIT (see [LICENSE](LICENSE)). The programs built with this package contain PROJ (MIT),
