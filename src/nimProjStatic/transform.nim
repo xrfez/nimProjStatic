@@ -536,7 +536,8 @@ proc newTransformer*(
   ## for NAD27 to NAD83, 0.12 s for WGS 84 to WGS 84 + EGM2008 height. The
   ## full search the report needs (`candidates`) runs the first time a report
   ## is asked for: 0.13 s more for NAD27 to NAD83, 3.6 s for the EGM2008
-  ## height; with `onlyBest` it runs at once, PROJ choosing from it.
+  ## height (release build, EPSG v13.102); with `onlyBest` it runs at once,
+  ## PROJ choosing from it.
   runnableExamples:
     import nimProjStatic
     let ctx = newProjContext()
@@ -728,7 +729,7 @@ proc candidates*(t: Transformer): lent seq[Operation] =
   ##    `betterIn`, `betterAnywhere`, `isBestAnywhere`,
   ##    `missingGridsAnywhere`), or when the transformer is made with
   ##    `onlyBest` (PROJ then chooses from it). For WGS 84 to WGS 84 +
-  ##    EGM2008 height it takes 3.4 s.
+  ##    EGM2008 height it takes 3.6 s (release build, EPSG v13.102).
   ##
   ## The full search only appends: an index in this list (`used`,
   ## `Outcome.operation`) means the same operation before and after it, and

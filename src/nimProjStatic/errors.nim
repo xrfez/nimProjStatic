@@ -7,7 +7,7 @@
 ## raise `ValueError`. Nothing here raises a `Defect` for bad input; using a
 ## default or moved-from `ProjContext`, `Crs` or `Transformer` (see `isNil`)
 ## is a programming error and raises `AssertionDefect`, with `-d:danger`
-## too.
+## too, except that `newTransformer` raises `ValueError` for such a `Crs`.
 ## `ProjThreadError` is raised by any call that uses an object on another
 ## thread than the one that made its context.
 

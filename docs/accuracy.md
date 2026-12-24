@@ -112,7 +112,7 @@ transformer; grids added to the context later need a new transformer.
 
 The full search is the expensive one: making a transformer for WGS 84 to WGS 84 + EGM2008
 height takes 0.12 s, and its first report 3.6 s more (PROJ combines every geoid model it
-knows); NAD27 to NAD83, 0.25 s and 0.13 s; WGS 84 to UTM, 0.03 s and 0.02 s. Writing the
+knows; release build, EPSG v13.102); NAD27 to NAD83, 0.25 s and 0.13 s; WGS 84 to UTM, 0.03 s and 0.02 s. Writing the
 pipelines of the candidates costs 6 to 9 ms.
 
 ## How PROJ picks per point

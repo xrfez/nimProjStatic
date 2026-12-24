@@ -67,7 +67,7 @@ proc crsCatalog*(
   ##
   ## The list is plain data, safe to keep and to sort or filter by name; make
   ## the CRS itself with `ctx.newCrs(info.id)`. Kinds are filtered here, after
-  ## PROJ's list is read, which takes about 40 ms (release build, EPSG v12)
+  ## PROJ's list is read, which takes about 40 ms (release build, EPSG v13.102)
   ## whatever `kinds` is; build the list once and keep it. Raises
   ## `ProjError` when PROJ cannot read its database, and `ProjThreadError` on
   ## another thread than the context's.

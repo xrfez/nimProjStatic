@@ -81,7 +81,7 @@ then listed with the rest, marked in `CrsInfo.deprecated`).
 
 The list is plain data, safe to keep and to sort or filter by name; make
 the CRS itself with `ctx.newCrs(info.id)`. Kinds are filtered here, after
-PROJ's list is read, which takes about 40 ms (release build, EPSG v12)
+PROJ's list is read, which takes about 40 ms (release build, EPSG v13.102)
 whatever `kinds` is; build the list once and keep it. Raises
 `ProjError` when PROJ cannot read its database, and `ProjThreadError` on
 another thread than the context's.
@@ -357,7 +357,7 @@ lengths, objects of two contexts, a grid directory that does not exist)
 raise `ValueError`. Nothing here raises a `Defect` for bad input; using a
 default or moved-from `ProjContext`, `Crs` or `Transformer` (see `isNil`)
 is a programming error and raises `AssertionDefect`, with `-d:danger`
-too.
+too, except that `newTransformer` raises `ValueError` for such a `Crs`.
 `ProjThreadError` is raised by any call that uses an object on another
 thread than the one that made its context.
 
@@ -625,7 +625,8 @@ Making one costs PROJ's search of the operations it can run, twice
 for NAD27 to NAD83, 0.12 s for WGS 84 to WGS 84 + EGM2008 height. The
 full search the report needs (`candidates`) runs the first time a report
 is asked for: 0.13 s more for NAD27 to NAD83, 3.6 s for the EGM2008
-height; with `onlyBest` it runs at once, PROJ choosing from it.
+height (release build, EPSG v13.102); with `onlyBest` it runs at once,
+PROJ choosing from it.
 
 Raises `ProjThreadError`, `ValueError`, `ProjOperationError`, `ProjAxisError`.
 
@@ -739,7 +740,7 @@ area of interest, if one was given), including those it cannot run
    `betterIn`, `betterAnywhere`, `isBestAnywhere`,
    `missingGridsAnywhere`), or when the transformer is made with
    `onlyBest` (PROJ then chooses from it). For WGS 84 to WGS 84 +
-   EGM2008 height it takes 3.4 s.
+   EGM2008 height it takes 3.6 s (release build, EPSG v13.102).
 
 The full search only appends: an index in this list (`used`,
 `Outcome.operation`) means the same operation before and after it, and
