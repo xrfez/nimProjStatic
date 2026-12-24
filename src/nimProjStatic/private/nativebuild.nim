@@ -42,6 +42,7 @@ proc tailOf(output: string, lines = 40): string =
 
 proc stampText(script, target: string): string =
   ## Reproduce build.sh's stamp_text from its literal pin assignments.
+  ## Returns "" when a pin cannot be read.
   var pins = @["target", target]
   for line in staticRead(script).splitLines:
     for name in [
@@ -50,8 +51,9 @@ proc stampText(script, target: string): string =
     ]:
       if line.startsWith(name & "="):
         pins.add [name, line.substr(name.len + 1)]
-  result =
-    """
+  try:
+    result =
+      """
 target=$target
 recipe=$RECIPE
 proj=$PROJ_VERSION
@@ -64,14 +66,17 @@ libtiff=$TIFF_VERSION
 libtiff-sha256=$TIFF_SHA256
 complete=yes
 """ %
-    pins
+      pins
+  except ValueError:
+    result = ""
 
 proc completeIn(dir, script, target: string): bool =
   ## Check the whole stamp and required files without a shell.
   let info = dir & "/BUILD-INFO"
   result = false
   if fileExists(info):
-    result = staticRead(info) == stampText(script, target)
+    let stamp = stampText(script, target)
+    result = stamp.len > 0 and staticRead(info) == stamp
     for f in [
       "/lib/libproj.a", "/lib/libtiff.a", "/lib/libz.a", "/lib/libsqlite3.a",
       "/include/proj.h",
