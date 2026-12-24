@@ -21,7 +21,7 @@ All paths are below `src/`. `nimProjStatic.nim` imports and re-exports the publi
 | build | `native/build.sh` | builds PROJ and what it uses |
 
 The `private/` paths are inside `nimProjStatic/`. They are not exported and not documented in
-the API reference. Public modules re-export types from `core`, never its procs.
+the API reference. Public modules re-export types from `core`, and `crs` re-exports `isNil`.
 
 ## Who owns what, and on which thread
 
@@ -88,8 +88,9 @@ Builds with different pinned sources rebuild such a folder in turn: see
 [one build for several projects](native-build.md#one-build-for-several-projects).
 
 Besides the tests of the library there are guard tests: `tpages` (the pages and their
-examples), `tformat` (nph), `tcontainer`, `tpackage` and `tbuildscript`. Each
-`tests/reject/r*.nim` must fail to compile with the text after `## Expect:`.
+examples), `tapidoc` (API reference generation), `tformat` (nph), `tcontainer`, `tpackage`
+and `tbuildscript`. Each `tests/reject/r*.nim` must fail to compile with the text after
+`## Expect:`.
 
 ## What the runner's decoys prove
 

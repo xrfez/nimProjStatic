@@ -79,10 +79,11 @@ them. An `AssertionDefect` is a programming error and is not caught by `Catchabl
 The array forms do not raise for a point that fails: they give +Inf (NaN stays NaN) and count
 it in `Outcome.failed`.
 
-A compile can also stop:
+A compile can also stop. Native build messages start with `nimProjStatic:`.
 
-| Message starts with `nimProjStatic:` then | What to do |
+| Message starts with | What to do |
 |---|---|
+| `'=copy' is not available for type <ProjContext>` | pass the context as a parameter, or transfer it with `move` from a `var`. Make one context per thread |
 | `only Linux and Windows are supported` | compile for one of them |
 | `the Windows build links C++ code compiled by zig` | [use zig](guide/windows.md) |
 | `no native PROJ build for …` | run the command it names, or drop `-d:nimProjStaticNoAutoBuild` |
@@ -105,7 +106,7 @@ let t = ctx.newTransformer("EPSG:4326", "EPSG:32614")
 discard t.transform(Coord(x: -99.5, y: 30.5)) # longitude first
 
 # A point outside the area of use. Wrong: taking any result as good.
-discard t.transform(Coord(x: 10.0, y: 50.0)) # Europe, in a Texas zone
+discard t.transform(Coord(x: 10.0, y: 50.0)) # Europe, outside WGS 84 / UTM zone 14N
 doAssert t.lastOutcome.isClean # not flagged: check the CRS's area yourself
 let shift =
   ctx.newTransformer("EPSG:4267", "EPSG:4269", refuseOutsideArea = true,

@@ -60,8 +60,10 @@ proc crsCatalog*(
 ): seq[CrsInfo] =
   ## The CRS of `kinds` that the embedded database holds for `authority`
   ## ("" for every authority) on the celestial `body` ("" for every body: the
-  ## IAU_2015 authority lists the systems of other planets), sorted by
-  ## authority, then code (as text). An empty `kinds` lists every kind.
+  ## IAU_2015 authority lists the systems of other planets). The list keeps
+  ## PROJ's order by authority. Within each authority, codes stored as numbers
+  ## come first in numeric order, followed by codes stored as text in text
+  ## order. An empty `kinds` lists every kind.
   ## Deprecated entries are left out unless `deprecated` is true (they are
   ## then listed with the rest, marked in `CrsInfo.deprecated`).
   ##

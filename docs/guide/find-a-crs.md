@@ -67,7 +67,9 @@ authority and the body: see [the API reference](../api.md#crscatalog). Filter by
 area or method with ordinary Nim, then call `ctx.newCrs(info.id)`.
 
 An area is a box in degrees. `west > east` means it crosses the antimeridian, so the simple
-test above does not fit such a box. The list is sorted by authority, then by code as text.
+test above does not fit such a box. The list keeps PROJ's order by authority. Within an
+authority, numeric codes come first in numeric order (`EPSG:9990` before `EPSG:10158`),
+followed by text codes in text order.
 
 ## What a `Crs` tells
 

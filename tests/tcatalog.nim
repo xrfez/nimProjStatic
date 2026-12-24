@@ -1,4 +1,4 @@
-import std/[monotimes, options, times, typedthreads, unittest]
+import std/[monotimes, options, strutils, times, typedthreads, unittest]
 import nimProjStatic
 
 type Foreign = object
@@ -72,6 +72,16 @@ suite "crs catalog":
     check ctx.crsCatalog(kinds = {}).len > ctx.crsCatalog().len
     check ctx.crsCatalog(authority = "").len >= ctx.crsCatalog().len
     check ctx.crsCatalog(authority = "NOSUCH").len == 0
+
+  test "EPSG codes in the all-authority catalogue ascend numerically":
+    # Seen to fail when the EPSG codes were compared as text.
+    var previous = 0
+    for info in ctx.crsCatalog(kinds = {}, authority = ""):
+      if info.authority == "EPSG":
+        let code = parseInt(info.code)
+        check previous <= code
+        previous = code
+    check previous > 0
 
   test "each kind is the matching part of the full list":
     let full = ctx.crsCatalog(kinds = {}, deprecated = true)
