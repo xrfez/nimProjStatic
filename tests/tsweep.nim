@@ -8,10 +8,16 @@
 # refusals per grid setting, case and direction, evenly spaced, to check that
 # PROJ still gives a finite result without state from earlier points.
 #
-# Seen failing with every 17th point inside an area refused (forward and inverse
-# separately), refusals disabled only with grids, and an empty or nil factory
-# list. Also tested a nil fresh transformation, Texas refusals disabled without
-# grids, and Texas refusals injected with grids.
+# Without ballparks, where the list holds more than one operation, an accepted
+# point must not get -1: a point outside every area must be refused. Longitudes
+# near -184 (176 E, Aleutians) must be wrapped to lie in an area.
+#
+# Seen failing with the inverse input judged against the source side's area in
+# `onePoint`, with `normalLon` dropped from `inArea`, with every 17th point
+# inside an area refused (forward and inverse separately), refusals disabled only
+# with grids, and an empty or nil factory list. Also tested a nil fresh
+# transformation, Texas refusals disabled without grids, and Texas refusals
+# injected with grids.
 
 import std/[math, random, unittest]
 import nimProjStatic
@@ -97,7 +103,11 @@ proc point(r: var Rand, c: Case): (float, float, float) =
     # out of the domain
     of 3:
       if c.geographic: # the edges of the CONUS and Alaska grids
-        x = r.sample([-131.0, -63.0, -194.0, -128.0]) + r.rand(0.5) - 0.25
+        x =
+          r.sample([-131.0, -63.0, -194.0, -128.0, -184.0, -184.0]) + r.rand(0.5) - 0.25
+        # -184 is 176 E, in an Aleutian operation's area only once wrapped
+        if abs(x + 184) <= 0.25:
+          y = 52.0 + r.rand(1.0)
     else:
       discard
   (x, y, r.rand(100.0))
@@ -109,6 +119,7 @@ suite "operations against PROJ's own answer":
     var refused: array[2, array[cases.len, array[2, int]]]
       # grid setting, case, direction
     var mismatches: seq[string]
+    var wrapped: array[2, int] # compared near -184 without ballparks, per direction
     for gridIndex, grids in [newSeq[string](), @[gridDir]]:
       for caseIndex, c in cases:
         for allowBallpark in [true, false]:
@@ -177,6 +188,15 @@ suite "operations against PROJ's own answer":
                 let name = cstr(proj_get_name(op))
                 proj_destroy(op)
                 inc checked
+                if not allowBallpark:
+                  if proj_list_get_count(operations) > 1:
+                    if proj_get_suggested_operation(
+                      ctx.state.handle, operations, dir, pc
+                    ) == -1:
+                      mismatches.add c.source & " " & $dir & " accepted " & $x0[k] & ", " &
+                        $y0[k] & " but PROJ suggests nothing"
+                  if c.geographic and abs(x0[k] + 184) <= 0.25:
+                    inc wrapped[side]
                 if t.candidates[used[k]].name != name or p.v[0] != xs[k] or
                     p.v[1] != ys[k]:
                   mismatches.add c.source & " " & $dir & " at " & $x0[k] & ", " & $y0[k] &
@@ -195,10 +215,12 @@ suite "operations against PROJ's own answer":
     echo "  ",
       checked, " operations compared, ", failedBoth, " failed in both, ", nonFinite,
       " not finite in; refused [forward, inverse] per case [without grids, with grids]: ",
-      refused, ", ", replayCount, " replayed"
+      refused, ", ", replayCount, " replayed, wrapped ", wrapped
     check checked > 10_000
     check failedBoth > 500
     check nonFinite > 1_000
+    for n in wrapped:
+      check n >= 20
     # EPSG:9518 has only a ballpark operation: without ballparks there is no
     # transformer, so no refusal.
     for side in 0 .. 1:
