@@ -21,8 +21,8 @@ Building PROJ downloads its sources, so the first build needs the network.
     docker build -t nimprojstatic-dev --build-arg USER_UID=$(id -u) --build-arg USER_GID=$(id -g) contrib/devcontainer
     docker run --rm -it --init -v "$PWD":/src -w /src nimprojstatic-dev bash
 
-A `build/` folder made outside the container is reused as it stands: if it comes from another
-system, remove it first.
+A `build/` folder made outside the container is reused when it is a finished build of this recipe
+for this system.
 
 ## Inside the container
 
