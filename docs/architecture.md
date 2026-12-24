@@ -19,6 +19,7 @@ All paths are below `src/`. `nimProjStatic.nim` imports and re-exports the publi
 | private | `private/abi` | the raw binding of `proj.h` and the link flags |
 | private | `private/nativebuild` | finds or builds the native libraries, at compile time |
 | private | `private/sqlitecheck` | checks a SQLite that the program supplies |
+| private | `private/gridcheck` | whether a grid file is whole, asked before PROJ gets it |
 | build | `native/build.sh` | builds PROJ and what it uses |
 
 The `private/` paths are inside `nimProjStatic/`. They are not exported and not documented in
