@@ -44,7 +44,9 @@
 - Not checked by the test suite, but by tracing the program's file calls on Linux: the SQLite
   inside is built to keep its temporary data in memory and to read no `/dev/urandom`, and
   PROJ is given its user directory, so nothing looks at `/var/tmp` or `$HOME` either.
-- PROJ's messages are not printed to stderr: they are in the exceptions.
+- PROJ's messages are not printed to stderr: they are in the exceptions. This is not
+  true for a damaged GeoTIFF grid in a folder you name: libtiff, inside PROJ, prints
+  its own lines to stderr for each point tried.
 
 ## Errors
 
