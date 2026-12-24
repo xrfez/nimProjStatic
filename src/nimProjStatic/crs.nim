@@ -1,7 +1,8 @@
 ## Coordinate reference systems.
 ##
-## A `Crs` is made from an authority code ("EPSG:4326"), WKT (1 or 2) or a
-## PROJ string with `+type=crs`, read with the context's embedded database.
+## A `Crs` is made from an authority code ("EPSG:4326"), WKT (1 or 2), PROJ
+## JSON, a PROJ string with `+type=crs` or a name ("WGS 84"), read with
+## the context's embedded database.
 
 import std/strutils
 import private/[abi, core]
@@ -27,12 +28,39 @@ type
     unitFactor*: float ## the unit in metres (linear) or radians (angular)
     angular*: bool ## an angle: a geographic CRS's longitude or latitude
 
+proc found(c: CtxRef, name: string, approximate: cint): string =
+  # Up to five CRS that PROJ's search by name finds, each on a line with its
+  # code. The exact search takes whole names and alternative names in any case.
+  let types = [PJ_TYPE_CRS]
+  let list = proj_create_from_name(
+    c.handle, nil, name.cstring, addr types[0], 1, approximate, 5, nil
+  )
+  for i in 0.cint ..< proj_list_get_count(list):
+    let pj = proj_list_get(c.handle, list, i)
+    result.add "\n  " & cstr(proj_get_name(pj)) & " (" &
+      cstr(proj_get_id_auth_name(pj, 0)) & ":" & cstr(proj_get_id_code(pj, 0)) & ")"
+    proj_destroy(pj)
+  proj_list_destroy(list)
+
+proc checkName(c: CtxRef, pj: ptr PJ, text, what: string) =
+  # A shorter spelling can itself be a whole name or alias, e.g. SIRGAS.
+  let name = cstr(proj_get_name(pj)).replace(" ", "").toLowerAscii
+  let part = text.replace(" ", "").toLowerAscii
+  if part.len < name.len and part in name and found(c, text, approximate = 0).len == 0:
+    raise (ref ProjDefinitionError)(
+      msg: what & ": name is not whole" & found(c, text, approximate = 1)
+    )
+
 proc newCrs*(ctx: ProjContext, definition: string): Crs =
-  ## The CRS `definition` describes: "EPSG:nnnn" (or another authority's
-  ## code), WKT, PROJ JSON, or a PROJ string with `+type=crs` such as
-  ## "+proj=utm +zone=14 +datum=WGS84 +type=crs". Raises
-  ## `ProjDefinitionError` when PROJ cannot read it or it is not a CRS (an
-  ## operation, an ellipsoid, a datum).
+  ## Reads an authority code ("EPSG:4326", "OGC:CRS84"), a compound code
+  ## ("EPSG:2277+5703"), a URN ("urn:ogc:def:crs:EPSG::4326"), an OGC URL,
+  ## WKT, PROJ JSON, a PROJ string with `+type=crs`, a name or an alternative
+  ## name. "A + B" joins two names.
+  ##
+  ## Raises `ProjDefinitionError` if PROJ cannot read the text or it describes
+  ## something other than a CRS. If the text is only part of the name found
+  ## (ignoring case and spaces) and has no exact match, the same error lists
+  ## up to five candidates with codes. Check `name` and `id` or use a code.
   runnableExamples:
     import nimProjStatic
     let ctx = newProjContext()
@@ -42,23 +70,28 @@ proc newCrs*(ctx: ProjContext, definition: string): Crs =
       discard ctx.newCrs("EPSG:99999999")
   let c = ctx.state
   c.clearLog()
+  let what = "cannot read CRS '" & definition & "'"
   let pj = proj_create(c.handle, definition.cstring)
   if pj == nil:
-    raise failure(
-      ProjDefinitionError,
-      "cannot read CRS '" & definition & "'",
-      c,
-      proj_context_errno(c.handle),
-    )
+    raise failure(ProjDefinitionError, what, c, proj_context_errno(c.handle))
   if proj_is_crs(pj) == 0:
     proj_destroy(pj)
     var hint = "it is not a CRS"
     if definition.contains("+proj=") and not definition.contains("+type=crs"):
       hint.add " (a PROJ string for a CRS needs +type=crs)"
-    raise
-      (ref ProjDefinitionError)(msg: "cannot read CRS '" & definition & "': " & hint)
-  c.clearLog()
+    raise (ref ProjDefinitionError)(msg: what & ": " & hint)
   result = toCrs(c, pj)
+  let text = $definition.cstring # Only the bytes PROJ saw, up to the first NUL.
+  # A compound PROJ assembled from two names has no identifier of its own.
+  if " + " in text and proj_get_type(pj) == PJ_TYPE_COMPOUND_CRS and
+      proj_get_id_code(pj, 0) == nil:
+    let parts = text.split(" + ", maxsplit = 1)
+    for i, part in parts:
+      let sub = toCrs(c, proj_crs_get_sub_crs(c.handle, pj, cint(i)))
+      checkName(c, sub.pj, part, what)
+  else:
+    checkName(c, pj, text, what)
+  c.clearLog()
 
 proc axesOf(c: CtxRef, pj: ptr PJ, into: var seq[Axis]) =
   # The axes of pj: a compound CRS's horizontal then vertical ones, a bound

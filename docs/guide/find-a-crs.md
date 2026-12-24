@@ -1,7 +1,20 @@
 # Find a CRS and read what it says
 
-A `Crs` is made from an authority code, WKT, PROJ JSON or a PROJ string. When you do not know
-the code, search the list of CRS in the embedded database.
+A `Crs` is made from one of these texts:
+
+- an authority code (`EPSG:4326`, `OGC:CRS84`) or a compound code (`EPSG:2277+5703`)
+- a URN (`urn:ogc:def:crs:EPSG::4326`) or an OGC URL (`http://www.opengis.net/def/crs/EPSG/0/4326`)
+- WKT, PROJ JSON, or a PROJ string with `+type=crs`
+- a name (`wgs 84/utm zone 14n`) or an alternative name (`WGS_1984_UTM_Zone_14N`).
+  Two names can be joined (`NAD83 + NAVD88 height`).
+
+If the text is only part of the name PROJ found (`Pulkovo` in `Pulkovo 1995`, ignoring case and
+spaces) and has no exact match, `newCrs` raises `ProjDefinitionError` with up to five candidates
+and their codes. When PROJ joins two names, the rule applies to each.
+
+PROJ can still match part of an alternative name (`Ukraine` gives `UCS-2000`). A few names,
+such as `Graciosa`, belong to several systems and PROJ picks one. Check `name` and `id`, or
+use a code from the [list of CRS](#searching-the-list).
 
 ## The example
 
@@ -94,7 +107,8 @@ coordinates are what `sourceAxes` and `targetAxes` say. Geocentric CRS are X, Y,
 
 ## What can go wrong
 
-- PROJ cannot read the text, or it is not a CRS: `ProjDefinitionError`.
+- `ProjDefinitionError` means PROJ could not read the text, it describes something other than
+  a CRS, or `newCrs` refused a partial name.
 - A PROJ string without `+type=crs` is an operation, not a CRS.
 - A CRS from a PROJ string, or from WKT without an identifier, has `id` "". No code is
   guessed for it.

@@ -24,8 +24,8 @@ type
       ## be transformed; 4096 and above: other errors.
 
   ProjDefinitionError* = object of ProjError
-    ## A CRS definition (an "EPSG:nnnn" code, WKT or a PROJ string) that PROJ
-    ## cannot read, or that describes something other than a CRS.
+    ## PROJ could not read the text, it describes something other than a CRS,
+    ## or it matches only part of the CRS name and has no exact match.
 
   ProjOperationError* = object of ProjError
     ## No coordinate operation could be set up between two CRS (or none that

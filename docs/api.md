@@ -192,8 +192,9 @@ Raises `ProjThreadError`.
 
 Coordinate reference systems.
 
-A `Crs` is made from an authority code ("EPSG:4326"), WKT (1 or 2) or a
-PROJ string with `+type=crs`, read with the context's embedded database.
+A `Crs` is made from an authority code ("EPSG:4326"), WKT (1 or 2), PROJ
+JSON, a PROJ string with `+type=crs` or a name ("WGS 84"), read with
+the context's embedded database.
 
 ### `Crs`
 
@@ -259,11 +260,15 @@ One axis of a CRS's coordinate system.
 proc newCrs(ctx: ProjContext; definition: string): Crs
 ```
 
-The CRS `definition` describes: "EPSG:nnnn" (or another authority's
-code), WKT, PROJ JSON, or a PROJ string with `+type=crs` such as
-"+proj=utm +zone=14 +datum=WGS84 +type=crs". Raises
-`ProjDefinitionError` when PROJ cannot read it or it is not a CRS (an
-operation, an ellipsoid, a datum).
+Reads an authority code ("EPSG:4326", "OGC:CRS84"), a compound code
+("EPSG:2277+5703"), a URN ("urn:ogc:def:crs:EPSG::4326"), an OGC URL,
+WKT, PROJ JSON, a PROJ string with `+type=crs`, a name or an alternative
+name. "A + B" joins two names.
+
+Raises `ProjDefinitionError` if PROJ cannot read the text or it describes
+something other than a CRS. If the text is only part of the name found
+(ignoring case and spaces) and has no exact match, the same error lists
+up to five candidates with codes. Check `name` and `id` or use a code.
 
 Raises `ProjThreadError`, `ProjDefinitionError`.
 
@@ -384,8 +389,8 @@ asked for.
 ProjDefinitionError = object of ProjError
 ```
 
-A CRS definition (an "EPSG:nnnn" code, WKT or a PROJ string) that PROJ
-cannot read, or that describes something other than a CRS.
+PROJ could not read the text, it describes something other than a CRS,
+or it matches only part of the CRS name and has no exact match.
 
 ### `ProjOperationError`
 
@@ -652,8 +657,8 @@ proc newTransformer(ctx: ProjContext; source, target: string;
 ```
 
 A transformer between the CRS that `source` and `target` describe (see
-`newCrs`). Raises `ProjDefinitionError` for a definition PROJ cannot
-read, else as the other `newTransformer`.
+`newCrs`). Raises `ProjDefinitionError` for a definition `newCrs`
+refuses, else as the other `newTransformer`.
 
 Raises `ProjThreadError`, `ValueError`, `ProjOperationError`, `ProjAxisError`, `ProjDefinitionError`.
 

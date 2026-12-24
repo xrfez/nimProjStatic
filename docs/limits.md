@@ -59,7 +59,7 @@ them. An `AssertionDefect` is a programming error and is not caught by `Catchabl
 
 | Type | Message starts with | What it means | What to do |
 |---|---|---|---|
-| `ProjDefinitionError` | `cannot read CRS '…'` | PROJ cannot read the text, or it is not a CRS | check the code or WKT; a PROJ string needs `+type=crs` |
+| `ProjDefinitionError` | `cannot read CRS '…'` | PROJ cannot read the text, it describes something other than a CRS, or it matches only part of the name found and has no exact match | check the code or WKT, or use a code from the candidates listed for `name is not whole`. A PROJ string needs `+type=crs` |
 | `ProjOperationError` | `no operation from … to …` | no operation between the two, or none the options allow (`onlyBest`, `allowBallpark`); or more than 32767 | check the pair and the options; [add the grid](guide/grids.md) |
 | `ProjOperationError` | `cannot list the operations` | PROJ's search for operations failed, or `newTransformer` got CRS of two celestial bodies | read PROJ's reason; use two CRS of the same body. If a report raised it, a later report tries again |
 | `ProjOperationError` | `more than 32767 operations from …` | the full search found too many to index | give `newTransformer` an `area` |

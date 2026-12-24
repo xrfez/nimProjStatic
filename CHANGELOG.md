@@ -7,6 +7,9 @@
 - `refuseOutsideArea = true` now also refuses points flagged by `outsideCrs`. This is a breaking
   change. The point API names the CRS in `ProjTransformError`. The array API counts the point in
   both `failed` and `outsideCrs`.
+- Breaking: `newCrs` and the text form of `newTransformer` refuse text that matches only part
+  of the CRS name PROJ found (such as "Pulkovo") and has no exact match. The
+  `ProjDefinitionError` lists up to five candidates with their codes.
 
 ## 0.2.0
 

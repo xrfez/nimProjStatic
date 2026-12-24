@@ -654,8 +654,8 @@ proc newTransformer*(
     refuseOutsideArea = false,
 ): Transformer =
   ## A transformer between the CRS that `source` and `target` describe (see
-  ## `newCrs`). Raises `ProjDefinitionError` for a definition PROJ cannot
-  ## read, else as the other `newTransformer`.
+  ## `newCrs`). Raises `ProjDefinitionError` for a definition `newCrs`
+  ## refuses, else as the other `newTransformer`.
   runnableExamples:
     import nimProjStatic
     let ctx = newProjContext()

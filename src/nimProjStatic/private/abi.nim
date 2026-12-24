@@ -394,6 +394,7 @@ type
 
 # C enum members by their C names (the compiler checks them against proj.h).
 var
+  PJ_TYPE_CRS* {.importc, header: "proj.h", nodecl.}: PJ_TYPE
   PJ_TYPE_GEOCENTRIC_CRS* {.importc, header: "proj.h", nodecl.}: PJ_TYPE
   PJ_TYPE_GEOGRAPHIC_2D_CRS* {.importc, header: "proj.h", nodecl.}: PJ_TYPE
   PJ_TYPE_GEOGRAPHIC_3D_CRS* {.importc, header: "proj.h", nodecl.}: PJ_TYPE
@@ -407,6 +408,16 @@ var
     PJ_COORDINATE_SYSTEM_TYPE
 
 {.push importc, cdecl, header: "proj.h".}
+
+proc proj_create_from_name*(
+  ctx: ptr PJ_CONTEXT,
+  authName, searchedName: cstring,
+  types: ptr PJ_TYPE,
+  typesCount: csize_t,
+  approximateMatch: cint,
+  limitResultCount: csize_t,
+  options: ConstCStringArray,
+): ptr PJ_OBJ_LIST
 
 proc proj_get_type*(p: ptr PJ): PJ_TYPE
 proc proj_crs_get_coordinate_system*(ctx: ptr PJ_CONTEXT, crs: ptr PJ): ptr PJ
