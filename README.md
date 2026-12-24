@@ -19,7 +19,8 @@ are fixed when you compile: PROJ 9.9.0, EPSG dataset v13.102.
   access is not compiled in: a missing grid is reported, never fetched.
 - **x is east and y north**, whatever axis order the CRS itself defines. A CRS for which that
   would be false is refused unless you ask for it.
-- **Arrays in place.** Transform arrays of x, y, z and epochs with no allocation.
+- **Arrays in place.** Transform arrays of x, y, z and epochs with no allocation per point.
+  The first point judged allocates the transformer's area caches.
 - **CRS** from `"EPSG:nnnn"`, WKT or a PROJ string, with name, identifier, axes and WKT out.
   The database's CRS can be listed.
 

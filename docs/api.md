@@ -917,8 +917,9 @@ proc transform(t: Transformer; x, y: var openArray[float]; epoch = NoEpoch): Out
 
 Transforms the points (`x[i]`, `y[i]`) in place, with z = 0 and the
 epoch `epoch` for all. A point that fails comes out as +Inf (PROJ's
-HUGE_VAL) in x and y, or NaN for a NaN in. Allocates nothing. Raises
-`ValueError` when the arrays differ in length.
+HUGE_VAL) in x and y, or NaN for a NaN in. The first point judged
+allocates the transformer's area caches. There is no allocation per point.
+Raises `ValueError` when the arrays differ in length.
 
 Raises `ValueError`, `ProjThreadError`.
 
@@ -1055,7 +1056,8 @@ func isClean(o: Outcome): bool
 
 No point failed, and none went through a ballpark operation, an
 operation outside its area of use, a time-dependent one without an
-epoch, or one of unknown accuracy. Every transformed point is within the
-areas of both CRS where they can be judged and has no untransformed height.
+epoch, or one of unknown accuracy. No point was flagged by `outsideCrs`
+or had an untransformed height. Projected bounding boxes approximate
+the CRS areas of use.
 
 Raises nothing.

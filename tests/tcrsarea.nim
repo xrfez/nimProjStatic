@@ -9,6 +9,9 @@
 ## (latitude 91 counted in `outsideArea`).
 ## Seen to fail without CRS-area refusal: no point error, and only the NaN
 ## failed in each strict batch instead of all three outside or invalid points.
+## Seen to fail when only the first usage could unbound the CRS (Europe
+## counted 1), and when projected target areas were skipped (outsideCrs was 0
+## for the point at 92 W in both directions).
 ## Forcing the policy on refused Europe with only allowBallpark disabled and
 ## counted three failures in arrays with the policy off. Skipping the CRS
 ## diagnostic lost the CRS name and code. Always naming the target picked
@@ -203,12 +206,14 @@ suite "CRS area":
       ("SCOPE[\"any\"],AREA[\"without bounds\"]", 0),
       ("SCOPE[\"any\"]", 0),
     ]:
-      let twoUsages = wkt[0 ..< first] & "USAGE[" & usage & "]," & wkt[first ..^ 1]
-      let t = ctx.newTransformer("EPSG:4326", twoUsages)
-      discard t.transform(texas)
-      check t.lastOutcome.outsideCrs == 0
-      discard t.transform(europe)
-      check t.lastOutcome.outsideCrs == count
+      # The final ID belongs to the CRS and follows the existing USAGE.
+      for at in [first, wkt.rfind("ID[")]:
+        let twoUsages = wkt[0 ..< at] & "USAGE[" & usage & "]," & wkt[at ..^ 1]
+        let t = ctx.newTransformer("EPSG:4326", twoUsages)
+        discard t.transform(texas)
+        check t.lastOutcome.outsideCrs == 0
+        discard t.transform(europe)
+        check t.lastOutcome.outsideCrs == count
 
   test "the areas are made at the first point judged, once":
     let before = crsAreasMade
@@ -298,6 +303,15 @@ suite "CRS area":
     let identity = ctx.newTransformer("EPSG:32614", "EPSG:32614")
     discard identity.transform(Coord(x: 1e20, y: 1e20))
     check identity.lastOutcome.failed == 0 and identity.lastOutcome.outsideCrs == 0
+
+  test "a projected target CRS is checked in both directions":
+    let mercator = ctx.newTransformer("EPSG:4326", "EPSG:3857")
+    let t = ctx.newTransformer("EPSG:3857", "EPSG:32614")
+    let input = mercator.transform(Coord(x: -92, y: 30.5))
+    let output = t.transform(input)
+    check t.lastOutcome.outsideCrs == 1
+    discard t.inverse(output)
+    check t.lastOutcome.outsideCrs == 1
 
   test "a projected box's sampled edge can miss an in-area extremum":
     let fromNad = ctx.newTransformer("EPSG:4269", "EPSG:2277")

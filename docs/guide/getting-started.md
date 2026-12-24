@@ -73,8 +73,9 @@ transformed. `t.lastOutcome` then tells how it went. `inverse` is the same backw
 
 ## Arrays in place
 
-`transform(t, xs, ys)` and `(xs, ys, zs)` work in place with no allocation and return an
-`Outcome`. They also take `epoch = ...` for all points, and `used: var openArray[int16]`,
+`transform(t, xs, ys)` and `(xs, ys, zs)` return an `Outcome` and work in place with no
+allocation per point. The first point judged allocates the transformer's area caches.
+They also take `epoch = ...` for all points, and `used: var openArray[int16]`,
 which receives the operation of each point. `epochs`, one per point, goes with `zs`. A point
 that fails comes out as +Inf (NaN stays NaN).
 
