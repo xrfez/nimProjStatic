@@ -21,10 +21,11 @@
   `epochs` (one per point, with `zs`). A time-dependent operation without one runs at its
   reference epoch, and `Outcome.noEpoch` counts the point. A CRS cannot carry a coordinate
   epoch: a definition such as "ITRF2014@2010.0" is refused.
-- **A CRS's own area.** `outsideCrs` flags a successful transform outside every area that the
-  source or the target CRS states. This catches points far outside a UTM zone even when PROJ's
-  projection operation has a worldwide area. `outsideArea` and `refuseOutsideArea` apply to the
-  operation used.
+- **A CRS's own area.** `outsideCrs` flags a point outside every area that the source or the
+  target CRS states. This catches points far outside a UTM zone even when PROJ's projection
+  operation has a worldwide area. `refuseOutsideArea = true` refuses flagged points in either
+  CRS as well as points outside the operation's area. Only `refuseOutsideArea` enables refusal
+  for a CRS's own area.
   See [how CRS areas are checked](accuracy.md#per-call-the-outcome).
 - **Codes.** A CRS without an identifier is not matched to one.
 - **Database.** PROJ 9.9.0 with EPSG dataset v13.102, fixed when you compile. A newer code

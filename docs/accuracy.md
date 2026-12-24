@@ -28,7 +28,7 @@ Every array transform returns an `Outcome`; a point transform records one (`last
 | `points`, `failed` | in the call; not transformed (+Inf or NaN out, or an exception) |
 | `ballpark` | transformed by a ballpark operation |
 | `outsideArea` | outside the stated area of use of the operation used; refused, and failed too, with `allowBallpark = false` where that was PROJ's last resort, or with `refuseOutsideArea` |
-| `outsideCrs` | transformed outside every area of use that the source or target CRS states |
+| `outsideCrs` | outside every area of use that the source or target CRS states, including points refused by `refuseOutsideArea` |
 | `noEpoch` | through a time-dependent operation, with no epoch given (`Coord.t`, `epoch`, `epochs`) |
 | `heightUntransformed` | with a height out that is the height in (`Transformer.heightUntransformed`) |
 | `unknownAccuracy` | through an operation whose accuracy is not stated |
@@ -59,7 +59,11 @@ CRS: its horizontal part; a bound CRS: its base). It is judged in degrees when a
 degrees from Greenwich. Otherwise the areas' bounding boxes in the CRS's own coordinates are
 used, and a point in such a box but not in the area is missed. Not judged: a CRS that states
 no area, or the world, and, with neither side in degrees from Greenwich, one not projected
-with axes east, north. `refuseOutsideArea` applies to the operation's area.
+with axes east, north. `refuseOutsideArea = true` refuses a point flagged by `outsideCrs`.
+A point call raises `ProjTransformError` naming the CRS and gives its code when available.
+An array call writes +Inf and `used[i] = -1` when `used` is supplied, and counts the point
+in both `failed` and `outsideCrs`. Operation-area refusals are counted in `outsideArea`.
+`allowBallpark = false` alone still accepts points flagged by `outsideCrs`.
 
 ## Per place: better operations a missing grid keeps out
 

@@ -539,10 +539,10 @@ Outcome = object
                              ## computed as PROJ does): transformed so, or refused
                              ## (`allowBallpark = false` where PROJ chose that
                              ## operation as its last resort, `refuseOutsideArea`)
-  outsideCrs*: int ## transformed outside every area of use the source or
-                   ## the target CRS states (a compound CRS: its
-                   ## horizontal part; a bound CRS: its base), once per
-                   ## point. Not judged: a CRS that states no area, or
+  outsideCrs*: int ## outside every area of use the source or the target CRS
+                   ## states (a compound CRS: its horizontal part; a bound CRS:
+                   ## its base), once per point, including points refused by
+                   ## `refuseOutsideArea`. Not judged: a CRS that states no area, or
                    ## the world, and, with neither side in degrees from
                    ## Greenwich, one not projected with axes east, north.
   noEpoch*: int ## by a time-dependent operation, without an epoch: at the
@@ -562,9 +562,9 @@ Outcome = object
 
 What happened to the points of one transform call. The counts are of
 points and overlap (a point can be both `ballpark` and
-`heightUntransformed`); a failed point counts in nothing but `failed`,
-and in `outsideArea` when it was refused for being there. `isClean`
-says whether anything is to be told.
+`heightUntransformed`). A failed point counts in `failed` and, when
+refused for its area, in `outsideArea` or `outsideCrs`. `isClean` says
+whether anything is to be told.
 
 A point outside the area of use of every other operation PROJ can run
 gets a ballpark operation, whose area is the world, when there is one
@@ -618,7 +618,9 @@ context.
   areas only when it found more than one operation; a sole operation
   is used everywhere and is not refused for that.
 * `refuseOutsideArea = true` refuses every point outside the stated
-  area of use of the operation used, a sole operation's too.
+  area of use of the operation used, a sole operation's too, or flagged
+  by `Outcome.outsideCrs` for the source or target CRS. Only
+  `refuseOutsideArea` enables refusal for a CRS's own area.
 * `onlyBest = true` refuses to fall back: a point for which the
   best-ranked operation cannot run fails, and creating fails when there
   is only one operation and it cannot run.
@@ -866,8 +868,8 @@ proc transform(t: Transformer; p: Coord): Coord
 
 `p` in the target CRS. Raises `ProjTransformError` when PROJ cannot
 transform it (outside the projection's or every operation's domain, a
-NaN or infinite coordinate in), or when an operation is refused because
-of `allowBallpark = false`, `refuseOutsideArea = true` or `onlyBest = true`.
+NaN or infinite coordinate in) or when `allowBallpark = false`,
+`refuseOutsideArea = true` or `onlyBest = true` refuses the point.
 `lastOutcome` tells how it was transformed.
 
 Raises `ProjThreadError`, `ProjTransformError`.

@@ -7,8 +7,16 @@
 ## `areaTolerance` (the edge of UTM zone 33 counted 1); the areas made in
 ## `newTransformer` (`crsAreasMade` went up); the world bounded in `boxOf`
 ## (latitude 91 counted in `outsideArea`).
+## Seen to fail without CRS-area refusal: no point error, and only the NaN
+## failed in each strict batch instead of all three outside or invalid points.
+## Forcing the policy on refused Europe with only allowBallpark disabled and
+## counted three failures in arrays with the policy off. Skipping the CRS
+## diagnostic lost the CRS name and code. Always naming the target picked
+## WGS 84 in reversed transformers. Always appending the code added empty
+## parentheses to the bound CRS name. Skipping strict operation-area refusal
+## counted the point outside the CRS instead.
 
-import std/[strutils, unittest]
+import std/[options, strutils, unittest]
 import nimProjStatic
 import nimProjStatic/private/core # the count of areas made
 
@@ -20,7 +28,7 @@ const
 
 suite "CRS area":
   test "point outcomes, including a projection far beyond its zone":
-    let t = ctx.newTransformer("EPSG:4326", "EPSG:32614", refuseOutsideArea = true)
+    let t = ctx.newTransformer("EPSG:4326", "EPSG:32614", allowBallpark = false)
     check t.lastOutcome.outsideCrs == 0
     for p in [europe, swappedParis, texas]:
       let outside = int(p != texas)
@@ -38,11 +46,38 @@ suite "CRS area":
     discard reversed.inverse(europe)
     check reversed.lastOutcome.outsideCrs == 1
 
-  test "every array overload counts successes in both directions":
+  test "point refusals name the CRS in both directions and CRS orders":
+    let loose = ctx.newTransformer("EPSG:4326", "EPSG:32614")
+    let projectedEurope = loose.transform(europe)
+    let projectedTexas = loose.transform(texas)
+    template checkRefusal(call: untyped, t: Transformer, point: Coord) =
+      try:
+        discard call(t, point)
+        fail()
+      except ProjTransformError as e:
+        check "outside the area of use of WGS 84 / UTM zone 14N (EPSG:32614)" in e.msg
+        check "refused: refuseOutsideArea" in e.msg
+      check t.lastOutcome == Outcome(points: 1, failed: 1, outsideCrs: 1, operation: -1)
+      check t.lastUsedOperation.isNone
+
+    let forward =
+      ctx.newTransformer("EPSG:4326", "EPSG:32614", refuseOutsideArea = true)
+    let reversed =
+      ctx.newTransformer("EPSG:32614", "EPSG:4326", refuseOutsideArea = true)
+    checkRefusal(transform, forward, europe)
+    checkRefusal(inverse, forward, projectedEurope)
+    checkRefusal(transform, reversed, projectedEurope)
+    checkRefusal(inverse, reversed, europe)
+    check forward.transform(texas) == projectedTexas
+    check forward.lastOutcome.isClean
+
+  test "every array overload counts or refuses CRS-area misses in both directions":
     let t = ctx.newTransformer("EPSG:4326", "EPSG:32614")
     let projectedTexas = t.transform(texas)
     let projectedEurope = t.transform(europe)
-    template checkArrays(call: untyped, inside, outside: Coord) =
+    template checkArrays(
+        call: untyped, tr: Transformer, inside, outside: Coord, strict: bool
+    ) =
       for overload in 0 ..< 6:
         var xs = [inside.x, outside.x, outside.x, NaN]
         var ys = [inside.y, outside.y, outside.y, outside.y]
@@ -52,23 +87,37 @@ suite "CRS area":
         let o =
           case overload
           of 0:
-            call(t, xs, ys)
+            call(tr, xs, ys)
           of 1:
-            call(t, xs, ys, zs)
+            call(tr, xs, ys, zs)
           of 2:
-            call(t, xs, ys, zs, epochs)
+            call(tr, xs, ys, zs, epochs)
           of 3:
-            call(t, xs, ys, used)
+            call(tr, xs, ys, used)
           of 4:
-            call(t, xs, ys, zs, used)
+            call(tr, xs, ys, zs, used)
           else:
-            call(t, xs, ys, zs, epochs, used)
-        check o.failed == 1
+            call(tr, xs, ys, zs, epochs, used)
+        check o.failed == (if strict: 3 else: 1)
         check o.outsideCrs == 2
-        check t.lastOutcome == o
+        check o.outsideArea == 0
+        check tr.lastOutcome == o
+        if strict:
+          check xs[0] != Inf and ys[0] != Inf and o.operation == 0 and not o.mixed
+          for i in [1, 2]:
+            check xs[i] == Inf and ys[i] == Inf
+            if overload notin [0, 3]:
+              check zs[i] == Inf
+            if overload >= 3:
+              check used[i] == -1
+          if overload >= 3:
+            check used[0] == 0 and used[3] == -1
 
-    checkArrays(transform, texas, europe)
-    checkArrays(inverse, projectedTexas, projectedEurope)
+    checkArrays(transform, t, texas, europe, false)
+    checkArrays(inverse, t, projectedTexas, projectedEurope, false)
+    let strict = ctx.newTransformer("EPSG:4326", "EPSG:32614", refuseOutsideArea = true)
+    checkArrays(transform, strict, texas, europe, true)
+    checkArrays(inverse, strict, projectedTexas, projectedEurope, true)
 
   test "antimeridian and wrapped longitude":
     let t = ctx.newTransformer("EPSG:4326", "EPSG:3832")
@@ -198,6 +247,14 @@ suite "CRS area":
     let t = newTransformer(ctx.newCrs("EPSG:4326"), bound)
     discard t.transform(europe)
     check t.lastOutcome.outsideCrs == 1
+    require bound.id == ""
+    let strict =
+      newTransformer(ctx.newCrs("EPSG:4326"), bound, refuseOutsideArea = true)
+    try:
+      discard strict.transform(europe)
+      fail()
+    except ProjTransformError as e:
+      check e.msg.endsWith("of " & bound.name & " (refused: refuseOutsideArea)")
 
   test "an unstated area and the world are unbounded":
     let custom = "+proj=utm +zone=14 +datum=WGS84 +type=crs"

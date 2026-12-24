@@ -78,9 +78,9 @@ type
   Outcome* = object
     ## What happened to the points of one transform call. The counts are of
     ## points and overlap (a point can be both `ballpark` and
-    ## `heightUntransformed`); a failed point counts in nothing but `failed`,
-    ## and in `outsideArea` when it was refused for being there. `isClean`
-    ## says whether anything is to be told.
+    ## `heightUntransformed`). A failed point counts in `failed` and, when
+    ## refused for its area, in `outsideArea` or `outsideCrs`. `isClean` says
+    ## whether anything is to be told.
     ##
     ## A point outside the area of use of every other operation PROJ can run
     ## gets a ballpark operation, whose area is the world, when there is one
@@ -96,10 +96,10 @@ type
       ## (`allowBallpark = false` where PROJ chose that
       ## operation as its last resort, `refuseOutsideArea`)
     outsideCrs*: int
-      ## transformed outside every area of use the source or
-      ## the target CRS states (a compound CRS: its
-      ## horizontal part; a bound CRS: its base), once per
-      ## point. Not judged: a CRS that states no area, or
+      ## outside every area of use the source or the target CRS
+      ## states (a compound CRS: its horizontal part; a bound CRS:
+      ## its base), once per point, including points refused by
+      ## `refuseOutsideArea`. Not judged: a CRS that states no area, or
       ## the world, and, with neither side in degrees from
       ## Greenwich, one not projected with axes east, north.
     noEpoch*: int
@@ -130,6 +130,7 @@ type
     current: int # the candidate PROJ is on (-1 before the first point)
     lastIndex: int # the operation of the last point; -1: none or failed
     last: Outcome
+    refusedSource: bool # which CRS caused the most recent CRS refusal
     lonLat: array[2, OpHandle] # source, target -> longitude, latitude
     lonLatMade: array[2, bool]
     boxes: array[2, seq[CrsBox]] # per candidate: its area in source, target
@@ -533,7 +534,9 @@ proc newTransformer*(
   ##   areas only when it found more than one operation; a sole operation
   ##   is used everywhere and is not refused for that.
   ## * `refuseOutsideArea = true` refuses every point outside the stated
-  ##   area of use of the operation used, a sole operation's too.
+  ##   area of use of the operation used, a sole operation's too, or flagged
+  ##   by `Outcome.outsideCrs` for the source or target CRS. Only
+  ##   `refuseOutsideArea` enables refusal for a CRS's own area.
   ## * `onlyBest = true` refuses to fall back: a point for which the
   ##   best-ranked operation cannot run fails, and creating fails when there
   ##   is only one operation and it cannot run.
@@ -1134,36 +1137,47 @@ proc onePoint(
     inc o.failed
     return -1
   const inputSide = ord(dir == PJ_INV)
-  result = used
-  if result >= 0:
-    let op = addr t.st.ops[result]
-    if not t.inArea(result, inputSide, input):
+
+  var ballpark, timeDependent: bool
+  var accuracy: Option[float]
+  if used >= 0:
+    let op = addr t.st.ops[used]
+    if not t.inArea(used, inputSide, input):
       inc o.outsideArea
       if t.refuseOutside or (not t.allowBallpark and t.areaJudged):
         c.v = [Inf, Inf, Inf, input.v[3]]
         inc o.failed
         return -1
-    if op.ballpark:
-      inc o.ballpark
-    if op.timeDependent and input.v[3] == NoEpoch:
-      inc o.noEpoch
-    if op.accuracy.isNone:
-      inc o.unknownAccuracy
-    elif o.worstAccuracy.isNone or op.accuracy.get > o.worstAccuracy.get:
-      o.worstAccuracy = op.accuracy
-  else:
-    inc o.unknownAccuracy
+    ballpark = op.ballpark
+    timeDependent = op.timeDependent
+    accuracy = op.accuracy
   if t.st.crsAreas[0].kind == unmade:
     t.makeCrsAreas()
-  if t.outsideCrs(0, inputSide, input, c) or t.outsideCrs(1, inputSide, input, c):
+  let outsideSource = t.outsideCrs(0, inputSide, input, c)
+  if outsideSource or t.outsideCrs(1, inputSide, input, c):
     inc o.outsideCrs
+    if t.refuseOutside:
+      t.st.refusedSource = outsideSource
+      c.v = [Inf, Inf, Inf, input.v[3]]
+      inc o.failed
+      return -1
+  if ballpark:
+    inc o.ballpark
+  if timeDependent and input.v[3] == NoEpoch:
+    inc o.noEpoch
+  if accuracy.isNone:
+    inc o.unknownAccuracy
+  elif o.worstAccuracy.isNone or accuracy.get > o.worstAccuracy.get:
+    o.worstAccuracy = accuracy
+  result = used
   if hasZ and t.up[1 - inputSide] and not t.third[inputSide]:
     inc o.heightUntransformed
-  if o.operation == -1 and not o.mixed and o.points - o.failed == 1:
-    o.operation = result
-  elif result != o.operation and not o.mixed:
-    o.mixed = true
-    o.operation = -1
+  if result != o.operation and not o.mixed:
+    if o.operation == -1 and o.points - o.failed == 1:
+      o.operation = result
+    else:
+      o.mixed = true
+      o.operation = -1
 
 proc transformPoint(t: Transformer, p: Coord, dir: static PJ_DIRECTION): Coord =
   let ctx = t.ctxChecked
@@ -1179,6 +1193,15 @@ proc transformPoint(t: Transformer, p: Coord, dir: static PJ_DIRECTION): Coord =
     let what =
       "cannot transform (" & $p.x & ", " & $p.y & ", " & $p.z & ")" &
       (if dir == PJ_INV: " backwards" else: "")
+    if o.outsideCrs > 0:
+      ctx.clearLog()
+      let crs = if t.st.refusedSource: t.source else: t.target
+      let id = crs.id
+      let name = crs.name & (if id.len == 0: "" else: " (" & id & ")")
+      raise (ref ProjTransformError)(
+        msg:
+          what & ": outside the area of use of " & name & " (refused: refuseOutsideArea)"
+      )
     if not (finite(p.x) and finite(p.y) and finite(p.z)) or p.t.isNaN:
       ctx.clearLog()
       raise (ref ProjTransformError)(msg: what & ": not a finite number")
@@ -1197,8 +1220,8 @@ proc transformPoint(t: Transformer, p: Coord, dir: static PJ_DIRECTION): Coord =
 proc transform*(t: Transformer, p: Coord): Coord =
   ## `p` in the target CRS. Raises `ProjTransformError` when PROJ cannot
   ## transform it (outside the projection's or every operation's domain, a
-  ## NaN or infinite coordinate in), or when an operation is refused because
-  ## of `allowBallpark = false`, `refuseOutsideArea = true` or `onlyBest = true`.
+  ## NaN or infinite coordinate in) or when `allowBallpark = false`,
+  ## `refuseOutsideArea = true` or `onlyBest = true` refuses the point.
   ## `lastOutcome` tells how it was transformed.
   runnableExamples:
     import nimProjStatic

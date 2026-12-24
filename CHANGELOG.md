@@ -2,8 +2,11 @@
 
 ## Unreleased
 
-- `Outcome.outsideCrs` counts successfully transformed points outside every area that the source
-  or the target CRS states. A nonzero count makes `isClean` false.
+- `Outcome.outsideCrs` counts points outside every area that the source or the target CRS
+  states. A nonzero count makes `isClean` false.
+- `refuseOutsideArea = true` now also refuses points flagged by `outsideCrs`. This is a breaking
+  change. The point API names the CRS in `ProjTransformError`. The array API counts the point in
+  both `failed` and `outsideCrs`.
 
 ## 0.2.0
 
