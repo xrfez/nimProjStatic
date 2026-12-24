@@ -9,6 +9,8 @@ import std/[os, strutils]
 
 const
   nimProjStaticDir {.strdefine.} = ""
+  NativeBuildGuide =
+    "https://github.com/xrfez/nimProjStatic/blob/HEAD/docs/native-build.md"
   autoBuild* = not defined(nimProjStaticNoAutoBuild)
   checkOnly* = defined(nimcheck) or defined(nimsuggest)
     ## `nim check` and nimsuggest (editors) never link, and the compiler makes
@@ -95,9 +97,9 @@ proc resolveNative*(script, target, version: string): tuple[dir, error: string] 
       return (nimProjStaticDir, "")
   let build = scriptCommand(script, " --quiet", target, nimProjStaticDir)
   let hint =
-    "run `" & scriptCommand(script, "", target, nimProjStaticDir) &
-    "` once (see https://github.com/xrfez/nimProjStatic/blob/HEAD/docs/" &
-    "native-build.md#running-it-yourself), or compile without -d:nimProjStaticNoAutoBuild"
+    "run `" & scriptCommand(script, "", target, nimProjStaticDir) & "` once (see " &
+    NativeBuildGuide &
+    "#running-it-yourself), or compile without -d:nimProjStaticNoAutoBuild"
   var (output, code) =
     gorgeEx(scriptCommand(script, " --where", target, nimProjStaticDir))
   when checkOnly:
@@ -106,7 +108,9 @@ proc resolveNative*(script, target, version: string): tuple[dir, error: string] 
     if code == 0 and output.len == 0:
       return (conventionalDir(script, target), "")
   if code != 0:
-    var msg = "nimProjStatic: the native build script cannot be used:\n"
+    var msg =
+      "nimProjStatic: the native build script cannot be used (see " & NativeBuildGuide &
+      "):\n"
     when nimProjStaticDir.len > 0:
       msg.add nimProjStaticDir & " holds no finished build of this recipe for " & target &
         "\n"
@@ -121,15 +125,15 @@ proc resolveNative*(script, target, version: string): tuple[dir, error: string] 
       )
     echo "nimProjStatic: building PROJ " & version & " (static, database embedded) for " &
       target & " into " & result.dir & ": a few minutes the first time; downloads " &
-      "pinned sources (see docs/native-build.md); log: " &
+      "pinned sources (see " & NativeBuildGuide & "); log: " &
       lastValue(output, "nimProjStatic-log:")
     (output, code) = gorgeEx(build)
     if code != 0:
       return (
         "",
         "nimProjStatic: building the native PROJ failed. Needs: cmake (3.16+), " &
-          "a C and a C++17 compiler, curl, and zig for Windows. The end of the build log:\n" &
-          tailOf(output),
+          "a C and a C++17 compiler, curl, and zig for Windows. See " & NativeBuildGuide &
+          ". The end of the build log:\n" & tailOf(output),
       )
     result.dir = lastValue(output, "nimProjStatic-dir:")
   if result.dir.len == 0:

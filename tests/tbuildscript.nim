@@ -6,6 +6,11 @@ import std/[os, osproc, strtabs, strutils, tempfiles, unittest]
 import fixtures
 
 when defined(linux):
+  from std/posix import geteuid
+
+  const NativeBuildGuide =
+    "https://github.com/xrfez/nimProjStatic/blob/HEAD/docs/native-build.md"
+
   let
     script = testsDir.parentDir / "src" / "nimProjStatic" / "native" / "build.sh"
     target = when defined(arm64): "linux-aarch64" else: "linux-x86_64"
@@ -179,38 +184,63 @@ suite "the native build script":
         removeDir(tools)
 
     # Seen to fail with resolveNative's old DIR/../build-TARGET.log expression.
+    # Seen to fail with the relative guide path or the guide omitted from the build error.
+    # Seen to fail with the root skip disabled: the cache log was missing and the
+    # compiler named the package log instead.
     test "the compiler names the log written by a first build":
-      let pkg = createTempDir("nimProjStatic-", "-log")
+      const version = "9.9.0"
+      let tmp = createTempDir("nimProjStatic-", "-log")
+      let pkg = tmp / "package"
       try:
         let copiedScript = pkg / "nimProjStatic" / "native" / "build.sh"
         createDir(copiedScript.parentDir)
         copyFile(script, copiedScript)
         writeFile(pkg / "nimProjStatic.nimble", "")
-        let program = pkg / "p.nim"
+        let program = tmp / "p.nim"
         writeFile(
           program,
           "import nimProjStatic/private/nativebuild\n" & "const native = resolveNative(" &
-            copiedScript.escape & ", " & target.escape & ", \"9.9.0\")\n" &
+            copiedScript.escape & ", " & target.escape & ", " & version.escape & ")\n" &
             "{.error: native.error.}\n",
         )
         let
+          tools = tmp / "bin"
+          cacheHome = tmp / "xdg-cache"
+          cacheRoot = cacheHome / "nimProjStatic" / version
           defaultRoot = pkg / "build"
           customRoot = pkg / "custom root"
           overrideDir = pkg / "separate output" / target
-        for (buildRoot, outDir) in [("", ""), ("", overrideDir), (customRoot, "")]:
-          let root = if buildRoot.len == 0: defaultRoot else: buildRoot
+        createDir(tools)
+        for name in ["cmake", "cc", "c++", "curl", "wget"]:
+          let tool = tools / name
+          writeFile(tool, "#!/bin/sh\nexit 1\n")
+          setFilePermissions(tool, {fpUserRead, fpUserWrite, fpUserExec})
+        var cases = @[
+          ("", "", defaultRoot),
+          ("", overrideDir, defaultRoot),
+          (customRoot, "", customRoot),
+        ]
+        if geteuid() == 0:
+          echo "Skipping the read-only package cache case as root"
+        else:
+          cases.add ("", "", cacheRoot)
+        for (buildRoot, outDir, root) in cases:
           createDir(root)
           # Stop build.sh just after it opens the log, before fetching any sources.
           writeFile(root / "downloads", "")
+          if root == cacheRoot:
+            discard execCmdEx("chmod -R a-w " & quoteShell(pkg))
           let flags =
             if outDir.len == 0:
               ""
             else:
               "-d:nimProjStaticDir=" & quoteShell(outDir)
           let (output, code) = execCmdEx(
-            "NIMPROJSTATIC_BUILD_ROOT=" & quoteShell(buildRoot) & " " &
-              quoteShell(getCurrentCompilerExe()) & " c --compileOnly --skipParentCfg " &
-              "--hints:off --nimcache:" & quoteShell(pkg / "cache") & " --path:" &
+            "PATH=" & quoteShell(tools) & ":\"$PATH\" CC=cc CXX=c++ XDG_CACHE_HOME=" &
+              quoteShell(cacheHome) & " NIMPROJSTATIC_BUILD_ROOT=" &
+              quoteShell(buildRoot) & " " & quoteShell(getCurrentCompilerExe()) &
+              " c --compileOnly --skipParentCfg " & "--hints:off --nimcache:" &
+              quoteShell(tmp / "nimcache") & " --path:" &
               quoteShell(testsDir.parentDir / "src") & " " & flags & " " &
               quoteShell(program)
           )
@@ -219,9 +249,13 @@ suite "the native build script":
           check code != 0
           check fileExists(log)
           check "; log: " & log & "\n" in output
+          check "pinned sources (see " & NativeBuildGuide & "); log: " in output
+          check "for Windows. See " & NativeBuildGuide & ". The end of the build log:" in
+            output
           removeFile(log)
       finally:
-        removeDir(pkg)
+        discard execCmdEx("chmod -R u+w " & quoteShell(pkg))
+        removeDir(tmp)
 
     # Seen to fail with the README reference in the Windows compiler diagnostic.
     test "Windows without the zig compiler points to the Windows guide":
@@ -232,7 +266,8 @@ suite "the native build script":
         let (output, code) = execCmdEx(
           quoteShell(getCurrentCompilerExe()) &
             " c --compileOnly --skipParentCfg --hints:off --os:windows --cpu:amd64 " &
-            "--cc:gcc --nimcache:" & quoteShell(tmp / "cache") & " --path:" &
+            "--cc:gcc -d:nimProjStaticNoAutoBuild --nimcache:" &
+            quoteShell(tmp / "cache") & " --path:" &
             quoteShell(testsDir.parentDir / "src") & " " & quoteShell(program)
         )
         checkpoint output
@@ -379,6 +414,7 @@ esac
     # Seen to fail with the unfinished-build sentence absent from the no-sh error
     # (nativebuild.nim, the code != 0 branch when DIR is set).
     # Seen to fail with that sentence unconditional: it appeared without an override.
+    # Seen to fail with the guide omitted from the script error, with and without DIR.
     test "no sh on PATH names the unfinished build":
       let tmp = createTempDir("nimProjStatic-", "-nosh")
       try:
@@ -409,6 +445,8 @@ esac
         checkpoint output
         check code != 0
         check "the native build script cannot be used" in output
+        check "the native build script cannot be used (see " & NativeBuildGuide & "):" in
+          output
         check b & " holds no finished build of this recipe for " & target in output
 
         let (defaultOutput, defaultCode) =
@@ -416,6 +454,8 @@ esac
         checkpoint defaultOutput
         check defaultCode != 0
         check "the native build script cannot be used" in defaultOutput
+        check "the native build script cannot be used (see " & NativeBuildGuide & "):" in
+          defaultOutput
         check "holds no finished build" notin defaultOutput
       finally:
         removeDir(tmp)
