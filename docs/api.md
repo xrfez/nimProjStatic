@@ -539,10 +539,12 @@ Outcome = object
                              ## computed as PROJ does): transformed so, or refused
                              ## (`allowBallpark = false` where PROJ chose that
                              ## operation as its last resort, `refuseOutsideArea`)
-  outsideCrs*: int ## transformed outside the stated area of use of the source or target
-                   ## CRS, once per point. Uses the horizontal part of a compound CRS and
-                   ## the base of a bound CRS. Areas that are unstated or cover the world
-                   ## are unbounded.
+  outsideCrs*: int ## transformed outside every area of use the source or
+                   ## the target CRS states (a compound CRS: its
+                   ## horizontal part; a bound CRS: its base), once per
+                   ## point. Not judged: a CRS that states no area, or
+                   ## the world, and, with neither side in degrees from
+                   ## Greenwich, one not projected with axes east, north.
   noEpoch*: int ## by a time-dependent operation, without an epoch: at the
                 ## operation's reference epoch
   heightUntransformed*: int  ## a height out that is the height in, not a

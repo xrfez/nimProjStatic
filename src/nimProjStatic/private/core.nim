@@ -422,6 +422,9 @@ proc foreignThread(c: CtxRef) {.noinline, noreturn.} =
 
 var fullSearches* {.threadvar.}: int
   ## How many full operation searches this thread ran (for the tests).
+var crsAreasMade* {.threadvar.}: int
+  ## For how many transformers this thread made the areas of the two CRS (for
+  ## the tests).
 
 when defined(nimProjStaticRunner):
   var failFullSearches* {.threadvar.}: int

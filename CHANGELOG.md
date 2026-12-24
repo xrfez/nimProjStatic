@@ -2,8 +2,8 @@
 
 ## Unreleased
 
-- `Outcome.outsideCrs` counts successfully transformed points outside the area of either CRS.
-  A nonzero count makes `isClean` false.
+- `Outcome.outsideCrs` counts successfully transformed points outside every area that the source
+  or the target CRS states. A nonzero count makes `isClean` false.
 
 ## 0.2.0
 

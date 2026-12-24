@@ -290,6 +290,15 @@ proc proj_get_area_of_use*(
   areaName: ptr ptr ConstChar,
 ): cint
 
+proc proj_get_domain_count*(p: ptr PJ): cint
+proc proj_get_area_of_use_ex*(
+  ctx: ptr PJ_CONTEXT,
+  p: ptr PJ,
+  domainIdx: cint,
+  west, south, east, north: ptr cdouble,
+  areaName: ptr ptr ConstChar,
+): cint
+
 proc proj_area_create*(): ptr PJ_AREA
 proc proj_area_set_bbox*(area: ptr PJ_AREA, west, south, east, north: cdouble)
 proc proj_area_destroy*(area: ptr PJ_AREA)

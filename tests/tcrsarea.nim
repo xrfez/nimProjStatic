@@ -1,8 +1,16 @@
 ## Seen to fail with CRS-area reporting disabled: outside points counted zero.
 ## The tests also exercise reporting guards at boundaries and for failed points.
+##
+## Seen to fail, each with one thing broken in transform.nim: only the first
+## area of a CRS read (Stockholm counted 1); a usage that is the world, or has
+## no area, skipped instead of ending the judging (Europe counted 1); no
+## `areaTolerance` (the edge of UTM zone 33 counted 1); the areas made in
+## `newTransformer` (`crsAreasMade` went up); the world bounded in `boxOf`
+## (latitude 91 counted in `outsideArea`).
 
 import std/[strutils, unittest]
 import nimProjStatic
+import nimProjStatic/private/core # the count of areas made
 
 let ctx = newProjContext()
 const
@@ -81,6 +89,90 @@ suite "CRS area":
       discard utm60.inverse(projected)
       check utm60.lastOutcome.outsideCrs == 0
 
+  test "a point a rounding error outside an edge is on it":
+    let utm33 = ctx.newTransformer("EPSG:4326", "EPSG:32633")
+    discard utm33.transform(Coord(x: 12.0 - 5e-10, y: 50))
+    check utm33.lastOutcome.outsideCrs == 0
+    discard utm33.transform(Coord(x: 12.0 - 1e-8, y: 50))
+    check utm33.lastOutcome.outsideCrs == 1
+    # Back from the projection some of these are 2e-15 west of 12 E.
+    var xs, ys: seq[float]
+    for i in 0 .. 840:
+      xs.add 12.0
+      ys.add float(i) / 10
+    check utm33.transform(xs, ys).outsideCrs == 0
+    check utm33.inverse(xs, ys).outsideCrs == 0
+
+  test "a CRS that states several areas: outside is outside all of them":
+    # EPSG:3021 and EPSG:2393 state a zone, then the whole country; the two
+    # areas of EPSG:6316 overlap, and neither holds the other.
+    for (code, inFirst, inSecond, outside) in [
+      (
+        "EPSG:3021",
+        Coord(x: 15, y: 60),
+        @[Coord(x: 18, y: 59.3), Coord(x: 12, y: 57.7)], # Stockholm, Gothenburg
+        Coord(x: 25, y: 60),
+      ),
+      (
+        "EPSG:2393",
+        Coord(x: 27, y: 62),
+        @[Coord(x: 22.3, y: 60.45)], # Turku
+        Coord(x: 33, y: 62),
+      ),
+      (
+        "EPSG:6316",
+        Coord(x: 20, y: 45),
+        @[Coord(x: 22.8, y: 41)],
+        Coord(x: 20, y: 41.5), # but within the box around both
+      ),
+    ]:
+      let t = ctx.newTransformer("EPSG:4326", code)
+      # Neither side in degrees: held against projected boxes.
+      let projected = ctx.newTransformer(code, "EPSG:3857")
+      for p in @[inFirst] & inSecond & @[outside]:
+        let q = t.transform(p)
+        check t.lastOutcome.outsideCrs == int(p == outside)
+        check t.lastOutcome.isClean == (p != outside)
+        discard t.inverse(q)
+        check t.lastOutcome.outsideCrs == int(p == outside)
+        if p != outside:
+          let r = projected.transform(q)
+          check projected.lastOutcome.outsideCrs == 0
+          discard projected.inverse(r)
+          check projected.lastOutcome.outsideCrs == 0
+      discard projected.transform(t.transform(europe))
+      check projected.lastOutcome.outsideCrs == 1
+
+  test "a CRS is not judged when one of its usages is the world or has no area":
+    let wkt = ctx.newCrs("EPSG:32614").toWkt(wkt2019)
+    let first = wkt.find("USAGE[")
+    require first >= 0
+    for (usage, count) in [
+      ("SCOPE[\"any\"],AREA[\"Europe\"],BBOX[45,5,55,15]", 0),
+      ("SCOPE[\"any\"],AREA[\"South\"],BBOX[-10,5,0,15]", 1),
+      ("SCOPE[\"any\"],AREA[\"World.\"],BBOX[-90,-180,90,180]", 0),
+      ("SCOPE[\"any\"],AREA[\"without bounds\"]", 0),
+      ("SCOPE[\"any\"]", 0),
+    ]:
+      let twoUsages = wkt[0 ..< first] & "USAGE[" & usage & "]," & wkt[first ..^ 1]
+      let t = ctx.newTransformer("EPSG:4326", twoUsages)
+      discard t.transform(texas)
+      check t.lastOutcome.outsideCrs == 0
+      discard t.transform(europe)
+      check t.lastOutcome.outsideCrs == count
+
+  test "the areas are made at the first point judged, once":
+    let before = crsAreasMade
+    let t = ctx.newTransformer("EPSG:32614", "EPSG:3857")
+    expect ProjTransformError:
+      discard t.transform(Coord(x: NaN, y: 0))
+    check crsAreasMade == before
+    var xs = [500_000.0, 500_000.0]
+    var ys = [3_000_000.0, 3_100_000.0]
+    check t.transform(xs, ys).isClean
+    check t.inverse(xs, ys).isClean
+    check crsAreasMade == before + 1
+
   test "a compound CRS uses the area of its horizontal part":
     let t = ctx.newTransformer("EPSG:4326", "EPSG:2277+5703")
     for p in [Coord(x: -99.5, y: 30.5), Coord(x: -104, y: 34)]:
@@ -117,6 +209,7 @@ suite "CRS area":
     let world = ctx.newTransformer("EPSG:4326", "+proj=longlat +datum=WGS84 +type=crs")
     discard world.transform(Coord(x: 10, y: 91))
     check world.lastOutcome.outsideCrs == 0
+    check world.lastOutcome.outsideArea == 0
 
   test "datum shift inside and outside both areas":
     let t = ctx.newTransformer("EPSG:4267", "EPSG:4269")
