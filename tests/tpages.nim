@@ -4,7 +4,7 @@
 ## no example, when docs/api.md is not what `nim apidoc` writes, and when an example does not
 ## compile and run.
 ##
-## Examples: the `nim` code blocks of a page are built as one program, each in a block of its
+## Examples: the `nim` code blocks of a page are built as one program, each in a module of its
 ## own, and run in an empty folder, in the environment of the caller (the runner's decoys). A
 ## block that is not a whole example has a second word after `nim`: "```nim fragment".
 ##
@@ -15,7 +15,9 @@
 ## Seen to fail with each of these, one at a time: a dead link, a link to a heading that is not
 ## there, a page not linked from docs/index.md, README.md over 150 lines, README.md without its
 ## link to docs/index.md or without an example, docs/api.md changed by hand, an example with a
-## failing doAssert, and no `NIM_VERSION` in ci.yml.
+## failing doAssert, and no `NIM_VERSION` in ci.yml. In a copy of the pages, a second example in
+## docs/guide/find-a-crs.md without its std/strutils import passed with pooled imports and failed
+## in its own module with "undeclared identifier: 'toUpperAscii'".
 
 when defined(linux):
   import std/[os, osproc, sets, strutils, tables]
@@ -89,21 +91,16 @@ when defined(linux):
         )
         seen.inc name
 
-  proc examples(page: string): string =
-    ## The page's examples as one program; "" without any.
-    var imports, body: string
+  proc examples(page: string): seq[string] =
+    ## The page's whole Nim examples in order, with their imports and indentation.
+    result = @[]
     var before = text
     for place, line in page.places:
       if place == example:
         if before != example:
-          body.add "\nblock:\n  discard\n"
-        if line.startsWith("import ") or line.startsWith("from "):
-          imports.add line & "\n"
-        else:
-          body.add "  " & line & "\n"
+          result.add ""
+        result[^1].add line & "\n"
       before = place
-    if body.len > 0:
-      result = imports & body
 
   proc ciNim(root: string): string =
     ## The Nim version CI uses: `NIM_VERSION` in the top-level `env:` of ci.yml.
@@ -170,9 +167,15 @@ when defined(linux):
     defer:
       removeDir(scratch)
     for i, page in pages:
-      let program = page.examples
-      if program.len > 0:
-        let file = scratch / "page" & $i & ".nim"
+      let snippets = page.examples
+      if snippets.len > 0:
+        let name = "page" & $i
+        let file = scratch / name & ".nim"
+        var program = ""
+        for j, snippet in snippets:
+          let moduleName = name & "_example" & $(j + 1)
+          writeFile(scratch / moduleName & ".nim", snippet)
+          program.add "import " & moduleName & "\n"
         writeFile(file, program)
         let (output, exitCode) = execCmdEx(
           quoteShellCommand(
