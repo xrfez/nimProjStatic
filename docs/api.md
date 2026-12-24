@@ -1,0 +1,1044 @@
+# nimProjStatic API
+
+PROJ coordinate transformations for Nim, with PROJ and its EPSG database
+compiled in: a program using this package needs no PROJ installation and
+never reads a `proj.db` from the disk.
+
+* `context`: `ProjContext`, one per thread; grid directories.
+* `crs`: `Crs` from "EPSG:nnnn", WKT or a PROJ string.
+* `catalog`: the CRS in the database (`crsCatalog`), for a name search.
+* `transform`: `Transformer`: points and arrays, forward and inverse, x
+  east and y north (a CRS for which that would be false is refused unless
+  asked for); per call, how the points were transformed (`Outcome`); and
+  the better operations a missing grid keeps out, where they would apply.
+* `errors`: `ProjError` and its subtypes.
+
+See the [README](../README.md) for examples. Regenerate this page with `nim apidoc`.
+
+## nimProjStatic/catalog
+
+The coordinate reference systems in PROJ's database, listed so a caller can
+build a name search (a picker, a filter box). `newCrs` then makes the one
+the user chose, from its `CrsInfo.id`.
+
+### `CrsKind`
+
+```nim fragment
+CrsKind = enum
+  ckGeographic2D,           ## longitude and latitude, such as EPSG:4326
+  ckGeographic3D,           ## with an ellipsoidal height
+  ckGeocentric,             ## Earth-centred X, Y, Z
+  ckProjected,              ## a map projection, such as a UTM zone
+  ckVertical,               ## heights or depths
+  ckCompound,               ## a horizontal CRS with a vertical one
+  ckOther ## any other kind: PROJ's list does not tell engineering and
+          ## derived projected systems apart
+```
+
+The kinds of CRS PROJ's database list tells apart.
+
+### `CrsInfo`
+
+```nim fragment
+CrsInfo = object
+  authority*: string         ## such as "EPSG"
+  code*: string              ## such as "4326"
+  name*: string              ## such as "WGS 84 / UTM zone 14N"
+  kind*: CrsKind
+  deprecated*: bool
+  areaName*: string          ## the area of use in words; "" when none
+  area*: Option[LonLatBox]   ## the area of use; none when the database has none
+  projectionMethod*: string  ## such as "Transverse Mercator"; "" for a CRS
+                             ## that is not projected, and for some that are
+```
+
+One database entry: plain data, valid after the context is gone.
+
+### `id`
+
+```nim fragment
+func id(i: CrsInfo): string
+```
+
+"AUTHORITY:CODE", such as "EPSG:4326": the text `newCrs` takes.
+
+Raises nothing.
+
+### `crsCatalog`
+
+```nim fragment
+proc crsCatalog(ctx: ProjContext; kinds = {ckProjected, ckGeographic2D};
+                authority = "EPSG"; deprecated = false; body = "Earth"): seq[
+    CrsInfo]
+```
+
+The CRS of `kinds` that the embedded database holds for `authority`
+("" for every authority) on the celestial `body` ("" for every body: the
+IAU_2015 authority lists the systems of other planets), sorted by
+authority, then code (as text). An empty `kinds` lists every kind.
+Deprecated entries are left out unless `deprecated` is true (they are
+then listed with the rest, marked in `CrsInfo.deprecated`).
+
+The list is plain data, safe to keep and to sort or filter by name; make
+the CRS itself with `ctx.newCrs(info.id)`. Kinds are filtered here, after
+PROJ's list is read, which takes about 40 ms (release build, EPSG v12)
+whatever `kinds` is; build the list once and keep it. Raises
+`ProjError` when PROJ cannot read its database, and `ProjThreadError` on
+another thread than the context's.
+
+Raises `ProjThreadError`, `ProjError`.
+
+## nimProjStatic/context
+
+PROJ contexts: where the database and grid files come from.
+
+A context reads the EPSG database compiled into this package, never a
+`proj.db` on the disk or a database named by `PROJ_AUX_DB`, and opens only
+the grid files below the directories given to it (and PROJ's own small
+files compiled into the library): never the working directory,
+`PROJ_DATA`, PROJ's user directory, a PROJ installation or a path a PROJ
+string names elsewhere. Network access is not compiled in, so a missing
+grid is never fetched: it is reported (see `transform.betterAnywhere`).
+
+### `ProjContext`
+
+```nim fragment
+ProjContext = object
+```
+
+A PROJ context: the database connection, the grid directories and the
+error state that every CRS and transformer made with it uses.
+
+One context per thread: a context, and every `Crs` and `Transformer`
+made with it, must only be used by the thread that made it (PROJ's
+objects belong to their context, which is not thread-safe, and the
+references between them are not atomic). Every call checks this and
+raises `ProjThreadError` on another thread. A thread makes its own
+context with `newProjContext`.
+
+A `ProjContext` cannot be copied (move it, or pass it as a parameter).
+The CRS and transformers made with it keep the underlying PROJ context
+alive, so they stay valid after the `ProjContext` itself is gone.
+
+### `newProjContext`
+
+```nim fragment
+proc newProjContext(gridDirs: openArray[string] = []): ProjContext
+```
+
+A new context, searching `gridDirs` for grid files, in that order.
+Make one per thread: using it, or what is made with it, on another
+raises `ProjThreadError`. Raises `ValueError` for a directory that does
+not exist, `ProjError` if PROJ cannot set up the context.
+
+With `-d:nimProjStaticExternalSqlite` (the program supplies SQLite), it
+first checks that this SQLite suits PROJ (thread-safe, 3.11 or newer) and
+raises `ProjError` with the reason before PROJ opens its database. The
+check is two calls into SQLite, made on every call; with the bundled
+SQLite it is compiled out.
+
+Raises `ProjError`, `ValueError`, `OSError`.
+
+### `addGridDirectory`
+
+```nim fragment
+proc addGridDirectory(ctx: var ProjContext; dir: string)
+```
+
+Adds `dir` to the directories searched for grid files, after those
+already there. Transformers made afterwards can use its grids; a
+`Transformer` made before keeps the operations it chose. Raises
+`ValueError` if `dir` does not exist.
+
+Raises `ValueError`, `ProjError`, `ProjThreadError`, `OSError`.
+
+### `gridDirectories`
+
+```nim fragment
+proc gridDirectories(ctx: ProjContext): seq[string]
+```
+
+The directories searched for grid files (absolute), in search order.
+
+Raises `ProjThreadError`.
+
+### `projVersion`
+
+```nim fragment
+proc projVersion(): string
+```
+
+The PROJ release compiled into this package, such as "9.9.0".
+
+Raises nothing.
+
+### `databaseMetadata`
+
+```nim fragment
+proc databaseMetadata(ctx: ProjContext; key: string): string
+```
+
+A value from the embedded database's metadata table, or "" when it has
+no `key`. Keys include "EPSG.VERSION" (the EPSG dataset's version, such as
+"v12.029"), "EPSG.DATE" and "PROJ.VERSION".
+
+Raises `ProjThreadError`.
+
+## nimProjStatic/crs
+
+Coordinate reference systems.
+
+A `Crs` is made from an authority code ("EPSG:4326"), WKT (1 or 2) or a
+PROJ string with `+type=crs`, read with the context's embedded database.
+
+### `Crs`
+
+```nim fragment
+Crs = object
+```
+
+A coordinate reference system. Copies share one immutable PROJ object.
+A default `Crs` holds none (`isNil`); use one made by `newCrs`.
+
+### `isNil`
+
+```nim fragment
+proc isNil(ctx: ProjContext): bool
+```
+
+True for a default or moved-from `ProjContext`, which holds no context.
+Using one raises `AssertionDefect`. Checks the thread otherwise.
+
+Raises `ProjThreadError`.
+
+### `isNil`
+
+```nim fragment
+proc isNil(c: Crs): bool
+```
+
+True for a default `Crs`, which holds no CRS. Using one raises
+`AssertionDefect`. Checks the thread otherwise.
+
+Raises `ProjThreadError`.
+
+### `WktVersion`
+
+```nim fragment
+WktVersion = enum
+  wkt2019,                  ## WKT2:2019 (ISO 19162:2019)
+  wkt2015,                  ## WKT2:2015 (ISO 19162:2015)
+  wkt1Gdal,                 ## WKT1 as GDAL writes it
+  wkt1Esri                   ## WKT1 as ESRI writes it
+```
+
+The WKT dialects `toWkt` writes.
+
+### `Axis`
+
+```nim fragment
+Axis = object
+  name*: string              ## such as "Easting" or "Geodetic latitude"
+  abbreviation*: string      ## such as "E" or "Lat"
+  direction*: string         ## PROJ's word: "east", "north", "up", "south",
+                             ## "west", "geocentricX", ...
+  unitName*: string          ## such as "metre", "US survey foot", "degree", "grad"
+  unitFactor*: float         ## the unit in metres (linear) or radians (angular)
+  angular*: bool             ## an angle: a geographic CRS's longitude or latitude
+```
+
+One axis of a CRS's coordinate system.
+
+### `newCrs`
+
+```nim fragment
+proc newCrs(ctx: ProjContext; definition: string): Crs
+```
+
+The CRS `definition` describes: "EPSG:nnnn" (or another authority's
+code), WKT, PROJ JSON, or a PROJ string with `+type=crs` such as
+"+proj=utm +zone=14 +datum=WGS84 +type=crs". Raises
+`ProjDefinitionError` when PROJ cannot read it or it is not a CRS (an
+operation, an ellipsoid, a datum).
+
+Raises `ProjThreadError`, `ProjDefinitionError`.
+
+### `axes`
+
+```nim fragment
+proc axes(c: Crs): seq[Axis]
+```
+
+The axes of `c` in the order the CRS defines them: a compound CRS's
+horizontal axes then its vertical one. EPSG:4326 gives north, east (in
+degrees); a `Transformer` uses its own order (`sourceAxes`).
+
+Raises `ProjThreadError`.
+
+### `name`
+
+```nim fragment
+proc name(c: Crs): string
+```
+
+The CRS's name, such as "WGS 84" or "NAD83 / Texas Central (ftUS)".
+
+Raises `ProjThreadError`.
+
+### `id`
+
+```nim fragment
+proc id(c: Crs): string
+```
+
+The CRS's first identifier as "AUTHORITY:CODE", such as "EPSG:4326", or
+"" when it has none (a CRS read from a PROJ string or from WKT without
+an ID).
+
+Raises `ProjThreadError`.
+
+### `toWkt`
+
+```nim fragment
+proc toWkt(c: Crs; version = wkt2019; multiline = true): string
+```
+
+The CRS as WKT of `version`, indented on several lines or on one. Raises
+`ProjError` when the CRS cannot be written in that dialect (WKT1 cannot
+hold every CRS that WKT2 can).
+
+Raises `ProjThreadError`, `ProjError`.
+
+### `==`
+
+```nim fragment
+proc `==`(a, b: Crs): bool
+```
+
+True when `a` and `b` are the same CRS in every property, names and
+identifiers included. Two empty `Crs` are equal.
+
+Raises `ProjThreadError`.
+
+### `isEquivalentTo`
+
+```nim fragment
+proc isEquivalentTo(a, b: Crs; ignoreAxisOrder = false): bool
+```
+
+True when `a` and `b` describe the same CRS for transforming coordinates,
+whatever their names, identifiers and units of the same size. With
+`ignoreAxisOrder`, a geographic CRS (or a projected CRS's base) in
+latitude, longitude order also equals one in longitude, latitude order.
+
+Raises `ProjThreadError`.
+
+### `$`
+
+```nim fragment
+proc `$`(c: Crs): string
+```
+
+The name and identifier, such as "WGS 84 (EPSG:4326)"; "(empty Crs)" for
+a default `Crs`.
+
+Raises `ProjThreadError`.
+
+## nimProjStatic/errors
+
+The exceptions this package raises for what PROJ reports.
+
+Every one is a `ProjError`, which carries PROJ's message and its error
+number. Catch `ProjError` to handle them all, or a subtype to handle one
+kind of failure. Arguments this package itself refuses (arrays of different
+lengths, objects of two contexts, a grid directory that does not exist)
+raise `ValueError`. Nothing here raises a `Defect` for bad input; using a
+default or moved-from `ProjContext`, `Crs` or `Transformer` (see `isNil`)
+is a programming error and raises `AssertionDefect`, with `-d:danger`
+too.
+`ProjThreadError` is raised by any call that uses an object on another
+thread than the one that made its context.
+
+### `ProjError`
+
+```nim fragment
+ProjError = object of CatchableError
+  code*: int ## PROJ's error number (`proj_context_errno`, `proj_errno`),
+             ## 0 when PROJ gave none. 1024-2047: a definition or operation
+             ## that cannot be set up; 2048-4095: a coordinate that cannot
+             ## be transformed; 4096 and above: other errors.
+```
+
+A failure PROJ reported. `msg` holds PROJ's own message, with what was
+asked for.
+
+### `ProjDefinitionError`
+
+```nim fragment
+ProjDefinitionError = object of ProjError
+```
+
+A CRS definition (an "EPSG:nnnn" code, WKT or a PROJ string) that PROJ
+cannot read, or that describes something other than a CRS.
+
+### `ProjOperationError`
+
+```nim fragment
+ProjOperationError = object of ProjError
+```
+
+No coordinate operation could be set up between two CRS (or none that
+meets the options asked for, such as `onlyBest`).
+
+### `ProjTransformError`
+
+```nim fragment
+ProjTransformError = object of ProjError
+```
+
+A coordinate that could not be transformed: outside the area of the
+projection or of a grid, not a number, or with no operation for it.
+
+### `ProjThreadError`
+
+```nim fragment
+ProjThreadError = object of ProjError
+```
+
+A context, CRS or transformer used on another thread than the one that
+made the context. Each thread needs its own (`newProjContext`).
+
+### `ProjAxisError`
+
+```nim fragment
+ProjAxisError = object of ProjError
+```
+
+A transformer refused because a CRS's coordinates, put in this
+package's order, would not be east, north (and up) in degrees or the
+CRS's own linear unit: a south- or west-oriented projected CRS, or a
+geographic CRS in grads. See `newTransformer`'s `allowOtherAxes`.
+
+## nimProjStatic/transform
+
+Transforming coordinates between two CRS, and saying how well.
+
+**Axis order and units.** Every coordinate here is x, y, z in the order
+PROJ's "normalized for visualization" form of the CRS gives: longitude or
+easting first, latitude or northing second, whatever order the CRS itself
+defines (EPSG:4326 is latitude first; here it is longitude first). A
+geographic CRS is in degrees, a projected one in its own linear unit
+(metre, US survey foot, ...), z in the CRS's vertical unit (metres when it
+has none) and a geocentric CRS is X, Y, Z in metres. A CRS whose
+normalized axes are not east, north (and up), or whose angles are not in
+degrees (south-oriented Krovak EPSG:2065, grads EPSG:4807), is refused
+with `ProjAxisError` unless `newTransformer` is given `allowOtherAxes`;
+`sourceAxes` and `targetAxes` then say what the coordinates are.
+
+**Accuracy is never silent.** PROJ picks, for each point, an operation it
+can run, and falls back without a word when the best one needs a grid
+file that is missing (NAD27 to NAD83 in Texas without `us_noaa_conus.tif`
+moves points by about 2 m against the grid's result), when the point lies
+outside the area of use of every operation (it then uses a ballpark
+operation, or the first operation that needs no grid, anywhere), or when
+the operation depends on time and no epoch is given (it then runs at the
+operation's reference epoch). Here:
+
+* every transform returns (arrays) or records (`lastOutcome`, points) an
+  `Outcome`: how many points failed, how many went through a ballpark
+  operation, through an operation outside its area of use, through a
+  time-dependent one without an epoch, kept their height untransformed,
+  or used an operation of unknown accuracy, and the worst stated accuracy
+  used; the array forms can also give the operation used for each point;
+* `candidates` lists the operations PROJ chooses from, and `betterIn`,
+  `betterAt` and `betterAnywhere` the ones it cannot run for a missing grid
+  that would be strictly more accurate at a place.
+
+### `NoEpoch`
+
+```nim fragment
+NoEpoch = Inf
+```
+
+The `t` of a `Coord`, or the `epoch` of an array transform, when no
+epoch is given (PROJ's convention).
+
+### `Coord`
+
+```nim fragment
+Coord = object
+  x*, y*, z*: float
+  t*: float = Inf
+```
+
+A position: x is longitude or easting, y latitude or northing, z the
+height (0 when not used), t the epoch as a decimal year (such as
+2024.5) for an operation that depends on time; `NoEpoch` (the
+default) when not given.
+
+### `LonLatBox`
+
+```nim fragment
+LonLatBox = object
+  west*, south*, east*, north*: float
+```
+
+An area in degrees of longitude and latitude. `west > east` crosses the
+antimeridian.
+
+### `GridUse`
+
+```nim fragment
+GridUse = object
+  name*: string              ## the file name PROJ looks for, such as "us_noaa_conus.tif"
+  path*: string              ## where it was found; "" when it is missing
+  packageName*: string       ## the PROJ-data package that holds it, when PROJ knows
+  url*: string               ## where PROJ's CDN offers it, when PROJ knows
+  available*: bool           ## found in the context's grid directories
+  openLicense*: bool         ## PROJ's database records an open licence for it
+  directDownload*: bool      ## `url` is a direct download of this file
+```
+
+A grid file an operation needs.
+
+### `Operation`
+
+```nim fragment
+Operation = object
+  name*: string              ## its name
+  definition*: string        ## PROJ pipeline string; "" when PROJ cannot write one
+  accuracy*: Option[float]   ## stated accuracy in metres; none when unknown
+  ballpark*: bool            ## a ballpark operation: datum differences ignored,
+                             ## errors of metres to hundreds of metres
+  available*: bool           ## PROJ can run it (every grid it needs is found)
+  timeDependent*: bool       ## its result depends on the epoch (`Coord.t`)
+  grids*: seq[GridUse]       ## the grid files it needs
+  areaName*: string          ## the name of its area of use
+  area*: Option[LonLatBox]   ## its area of use; none when unknown
+```
+
+A coordinate operation from the source CRS to the target CRS (both
+normalized, so PROJ names it with its axis order steps, such as "axis
+order change (2D) + NAD27 to NAD83 (1) + axis order change (2D)").
+
+### `Outcome`
+
+```nim fragment
+Outcome = object
+  points*: int               ## points in the call
+  failed*: int               ## not transformed: +Inf (or NaN) out, or an error raised
+  ballpark*: int             ## transformed by a ballpark operation
+  outsideArea*: int          ## outside the stated area of use of the operation
+                             ## used (its bounding box in the CRS of the point,
+                             ## computed as PROJ does): transformed so, or refused
+                             ## (`allowBallpark = false` where PROJ chose that
+                             ## operation as its last resort, `refuseOutsideArea`)
+  noEpoch*: int ## by a time-dependent operation, without an epoch: at the
+                ## operation's reference epoch
+  heightUntransformed*: int  ## a height out that is the height in, not a
+                             ## height of the CRS out (`heightUntransformed`)
+  unknownAccuracy*: int      ## by an operation of unknown stated accuracy
+  worstAccuracy*: Option[float] ## the worst stated accuracy (metres) of the
+                                ## operations used; none when none is known
+  operation*: int ## the index in `candidates` of the operation every
+                  ## transformed point used; -1 when none was transformed
+                  ## or `mixed`; -2 when PROJ used an operation that is not
+                  ## among the candidates (not seen: PROJ chooses from the
+                  ## same search), counted in `unknownAccuracy`
+  mixed*: bool               ## the points used more than one operation
+```
+
+What happened to the points of one transform call. The counts are of
+points and overlap (a point can be both `ballpark` and
+`heightUntransformed`); a failed point counts in nothing but `failed`,
+and in `outsideArea` when it was refused for being there. `isClean`
+says whether anything is to be told.
+
+A point outside the area of use of every other operation PROJ can run
+gets a ballpark operation, whose area is the world, when there is one
+(`ballpark`), else PROJ's last resort, the first operation that needs
+no grid, wherever that is meant for (`outsideArea`).
+
+### `Transformer`
+
+```nim fragment
+Transformer = object
+```
+
+Transforms coordinates from one CRS to another, through the operation
+PROJ chooses for each point. Cannot be copied (move it). Belongs to the
+thread of the context its CRS were made with.
+
+### `=copy`
+
+```nim fragment
+proc `=copy`(dst: var Transformer; src: Transformer) {.error.}
+```
+
+A `Transformer` cannot be copied: move it.
+
+### `=dup`
+
+```nim fragment
+proc `=dup`(src: Transformer): Transformer {.error.}
+```
+
+A `Transformer` cannot be copied: move it.
+
+### `newTransformer`
+
+```nim fragment
+proc newTransformer(source, target: Crs; area = none(LonLatBox);
+                    allowBallpark = true; onlyBest = false;
+                    allowOtherAxes = false; refuseOutsideArea = false): Transformer
+```
+
+A transformer from `source` to `target`, which must come from the same
+context.
+
+* `area` narrows the operations to those whose area of use meets it,
+  and is the place `betterAnywhere` judges. Points outside it are still
+  transformed, by what remains (see `Outcome`).
+* `allowBallpark = false` refuses ballpark operations, and refuses a
+  point for which PROJ would take its last resort, an operation used
+  outside its area of use (the transform raises, the array form gives
+  +Inf and counts it failed): no better than a ballpark. PROJ judges
+  areas only when it found more than one operation; a sole operation
+  is used everywhere and is not refused for that.
+* `refuseOutsideArea = true` refuses every point outside the stated
+  area of use of the operation used, a sole operation's too.
+* `onlyBest = true` refuses to fall back: a point for which the
+  best-ranked operation cannot run fails, and creating fails when there
+  is only one operation and it cannot run.
+* `allowOtherAxes = true` accepts a CRS whose normalized axes are not
+  east, north (and up), or whose angles are not in degrees; refused with
+  `ProjAxisError` otherwise (see the module documentation).
+
+Raises `ProjOperationError` when there is no operation, `ValueError` for
+an empty `Crs` or CRS of two contexts. The grids are looked up now: a
+grid directory added to the context later needs a new transformer.
+
+Making one costs PROJ's search of the operations it can run, twice
+(once for the list, once inside PROJ): 0.03 s for WGS 84 to UTM, 0.25 s
+for NAD27 to NAD83, 0.12 s for WGS 84 to WGS 84 + EGM2008 height. The
+full search the report needs (`candidates`) runs the first time a report
+is asked for: 0.13 s more for NAD27 to NAD83, 3.6 s for the EGM2008
+height; with `onlyBest` it runs at once, PROJ choosing from it.
+
+Raises `ProjThreadError`, `ValueError`, `ProjOperationError`, `ProjAxisError`.
+
+### `newTransformer`
+
+```nim fragment
+proc newTransformer(ctx: ProjContext; source, target: string;
+                    area = none(LonLatBox); allowBallpark = true;
+                    onlyBest = false; allowOtherAxes = false;
+                    refuseOutsideArea = false): Transformer
+```
+
+A transformer between the CRS that `source` and `target` describe (see
+`newCrs`). Raises `ProjDefinitionError` for a definition PROJ cannot
+read, else as the other `newTransformer`.
+
+Raises `ProjThreadError`, `ValueError`, `ProjOperationError`, `ProjAxisError`, `ProjDefinitionError`.
+
+### `isNil`
+
+```nim fragment
+proc isNil(t: Transformer): bool
+```
+
+True for a default or moved-from `Transformer`. Using one raises
+`AssertionDefect`. Checks the thread otherwise.
+
+Raises `ProjThreadError`.
+
+### `source`
+
+```nim fragment
+proc source(t: Transformer): Crs
+```
+
+The CRS coordinates are transformed from, as given.
+
+Raises `ProjThreadError`.
+
+### `target`
+
+```nim fragment
+proc target(t: Transformer): Crs
+```
+
+The CRS coordinates are transformed to, as given.
+
+Raises `ProjThreadError`.
+
+### `sourceAxes`
+
+```nim fragment
+proc sourceAxes(t: Transformer): lent seq[Axis]
+```
+
+The axes of the source coordinates, in the order used here (x, y, z).
+
+Raises `ProjThreadError`.
+
+### `targetAxes`
+
+```nim fragment
+proc targetAxes(t: Transformer): lent seq[Axis]
+```
+
+The axes of the target coordinates, in the order used here (x, y, z).
+
+Raises `ProjThreadError`.
+
+### `area`
+
+```nim fragment
+proc area(t: Transformer): Option[LonLatBox]
+```
+
+The area of interest it was made with.
+
+Raises `ProjThreadError`.
+
+### `heightUntransformed`
+
+```nim fragment
+proc heightUntransformed(t: Transformer): bool
+```
+
+True when the target CRS has a height axis and the source CRS has no
+third coordinate (WGS 84 to WGS 84 + EGM2008 height): the z out of
+`transform` is the z given, not a height in the target CRS. `inverse`
+the other way round. A geocentric CRS has no height axis (its Z is
+computed, with z taken as the ellipsoidal height) and counts as having
+a third coordinate. Counted per point in `Outcome.heightUntransformed`.
+
+Raises `ProjThreadError`.
+
+### `candidates`
+
+```nim fragment
+proc candidates(t: Transformer): lent seq[Operation]
+```
+
+Every operation PROJ considered from `source` to `target` (within the
+area of interest, if one was given), including those it cannot run
+(`available == false`):
+
+1. first the operations PROJ chooses from when it transforms, as its
+   search without the operations needing a missing grid gives them;
+   found when the transformer is made;
+2. then those of its search with every grid it knows of counted as
+   present, in its ranking, less those already listed: the full search,
+   run the first time a report needs it (this call, `betterAt`,
+   `betterIn`, `betterAnywhere`, `isBestAnywhere`,
+   `missingGridsAnywhere`), or when the transformer is made with
+   `onlyBest` (PROJ then chooses from it). For WGS 84 to WGS 84 +
+   EGM2008 height it takes 3.4 s.
+
+The full search only appends: an index in this list (`used`,
+`Outcome.operation`) means the same operation before and after it, and
+every operation a transform uses is in the first part. Raises
+`ProjOperationError` when the full search fails; the next call that
+needs it tries again.
+
+For each point PROJ takes, among the operations it runs whose area of
+use (a bounding box, in the source CRS) holds the point, the one with
+the best stated accuracy, and between equals the one with the smallest
+area; if that one fails for the point it retries with the next (twice).
+A ballpark operation's area is the world: it is taken where nothing
+better holds the point. When no area holds it (no ballpark), PROJ uses
+the first operation that needs no grid, wherever that is meant for.
+`Outcome` reports which, per call or per point.
+
+Raises `ProjThreadError`, `ProjOperationError`.
+
+### `betterAnywhere`
+
+```nim fragment
+proc betterAnywhere(t: Transformer): lent seq[Operation]
+```
+
+The operations PROJ cannot run, because a grid file is missing (see
+their `grids`), that would be strictly more accurate somewhere in the
+transformer's `area` than every operation it can run there (or that
+would replace no operation at all there, a ballpark or one outside its
+area). Without an `area`, "somewhere" is anywhere in the world: a
+missing Alaska grid is listed for a transformer used in Texas. Use
+`betterIn` or `betterAt` for the place of the work. Ballpark operations
+are never listed; equal stated accuracy is not better. Runs the full
+search if it has not run (see `candidates`).
+
+Raises `ProjThreadError`, `ProjOperationError`.
+
+### `isBestAnywhere`
+
+```nim fragment
+proc isBestAnywhere(t: Transformer): bool
+```
+
+True when `betterAnywhere` is empty: no operation skipped for a missing
+grid would be more accurate anywhere in the transformer's `area` (the
+world when none was given).
+
+Raises `ProjThreadError`, `ProjOperationError`.
+
+### `missingGrids`
+
+```nim fragment
+proc missingGrids(ops: openArray[Operation]): seq[GridUse]
+```
+
+The missing grid files of `ops`, each once, in that order. Put one in a
+grid directory of the context (`addGridDirectory`) and make a new
+transformer to use it.
+
+Raises nothing.
+
+### `missingGridsAnywhere`
+
+```nim fragment
+proc missingGridsAnywhere(t: Transformer): seq[GridUse]
+```
+
+`missingGrids` of `betterAnywhere`.
+
+Raises `ProjThreadError`, `ProjOperationError`.
+
+### `betterIn`
+
+```nim fragment
+proc betterIn(t: Transformer; place: LonLatBox): seq[Operation]
+```
+
+The operations PROJ cannot run for a missing grid that would be
+strictly more accurate somewhere in `place` than every operation it can
+run there: `betterAnywhere` judged for `place`.
+
+Raises `ProjThreadError`, `ProjOperationError`.
+
+### `betterAt`
+
+```nim fragment
+proc betterAt(t: Transformer; p: Coord): seq[Operation]
+```
+
+`betterIn` for the point `p`, given in the source CRS. Raises
+`ProjTransformError` when `p` has no longitude and latitude.
+
+Raises `ProjThreadError`, `ProjTransformError`, `ProjOperationError`.
+
+### `betterIn`
+
+```nim fragment
+proc betterIn(t: Transformer; x, y: openArray[float]): seq[Operation]
+```
+
+`betterIn` for the bounding box, in longitude and latitude, of the
+points (`x[i]`, `y[i]`) given in the source CRS (not across the
+antimeridian; points without a longitude and latitude are left out).
+Raises `ValueError` when `x` and `y` differ in length.
+
+Raises `ValueError`, `ProjThreadError`, `ProjOperationError`.
+
+### `transform`
+
+```nim fragment
+proc transform(t: Transformer; p: Coord): Coord
+```
+
+`p` in the target CRS. Raises `ProjTransformError` when PROJ cannot
+transform it (outside the projection's or every operation's domain, a
+NaN or infinite coordinate in), or when an operation is refused by
+`allowBallpark`, `refuseOutsideArea`, or `onlyBest`.
+`lastOutcome` tells how it was transformed.
+
+Raises `ProjThreadError`, `ProjTransformError`.
+
+### `inverse`
+
+```nim fragment
+proc inverse(t: Transformer; p: Coord): Coord
+```
+
+`p`, given in the target CRS, back in the source CRS. Raises
+`ProjTransformError` as `transform` does.
+
+Raises `ProjThreadError`, `ProjTransformError`.
+
+### `lastOutcome`
+
+```nim fragment
+proc lastOutcome(t: Transformer): Outcome
+```
+
+The `Outcome` of the last call to `transform` or `inverse` (point or
+arrays); all zero, with `operation == -1`, before the first.
+
+Raises `ProjThreadError`.
+
+### `lastUsedOperation`
+
+```nim fragment
+proc lastUsedOperation(t: Transformer): Option[Operation]
+```
+
+The operation used for the last point transformed (the last of an
+array), with its accuracy; none before the first transform and when that
+point failed or was refused. Points far apart may use different
+operations: see `Outcome`, or the array forms with `used`.
+
+Raises `ProjThreadError`.
+
+### `transform`
+
+```nim fragment
+proc transform(t: Transformer; x, y: var openArray[float]; epoch = NoEpoch): Outcome
+```
+
+Transforms the points (`x[i]`, `y[i]`) in place, with z = 0 and the
+epoch `epoch` for all. A point that fails comes out as +Inf (PROJ's
+HUGE_VAL) in x and y, or NaN for a NaN in. Allocates nothing. Raises
+`ValueError` when the arrays differ in length.
+
+Raises `ValueError`, `ProjThreadError`.
+
+### `transform`
+
+```nim fragment
+proc transform(t: Transformer; x, y, z: var openArray[float]; epoch = NoEpoch): Outcome
+```
+
+As the two-array `transform`, with heights `z` transformed too (a point
+that fails comes out as +Inf in z as well).
+
+Raises `ValueError`, `ProjThreadError`.
+
+### `transform`
+
+```nim fragment
+proc transform(t: Transformer; x, y, z: var openArray[float];
+               epochs: openArray[float]): Outcome
+```
+
+As the three-array `transform`, with an epoch per point (`NoEpoch` for
+none).
+
+Raises `ValueError`, `ProjThreadError`.
+
+### `transform`
+
+```nim fragment
+proc transform(t: Transformer; x, y: var openArray[float];
+               used: var openArray[int16]; epoch = NoEpoch): Outcome
+```
+
+As the two-array `transform`, and sets `used[i]` to the index in
+`candidates` of the operation used for point i, -1 when it failed or
+was refused, or -2 when PROJ used an operation that is not among the
+candidates (not seen; counted in `unknownAccuracy`).
+
+Raises `ValueError`, `ProjThreadError`.
+
+### `transform`
+
+```nim fragment
+proc transform(t: Transformer; x, y, z: var openArray[float];
+               used: var openArray[int16]; epoch = NoEpoch): Outcome
+```
+
+As the three-array `transform`, with `used` as in the two-array one.
+
+Raises `ValueError`, `ProjThreadError`.
+
+### `transform`
+
+```nim fragment
+proc transform(t: Transformer; x, y, z: var openArray[float];
+               epochs: openArray[float]; used: var openArray[int16]): Outcome
+```
+
+As the three-array `transform` with an epoch per point, with `used` as
+in the two-array one.
+
+Raises `ValueError`, `ProjThreadError`.
+
+### `inverse`
+
+```nim fragment
+proc inverse(t: Transformer; x, y: var openArray[float]; epoch = NoEpoch): Outcome
+```
+
+As the two-array `transform`, from the target CRS back to the source.
+
+Raises `ValueError`, `ProjThreadError`.
+
+### `inverse`
+
+```nim fragment
+proc inverse(t: Transformer; x, y, z: var openArray[float]; epoch = NoEpoch): Outcome
+```
+
+As the three-array `transform`, from the target CRS back to the source.
+
+Raises `ValueError`, `ProjThreadError`.
+
+### `inverse`
+
+```nim fragment
+proc inverse(t: Transformer; x, y, z: var openArray[float];
+             epochs: openArray[float]): Outcome
+```
+
+As `transform` with an epoch per point, from the target CRS back.
+
+Raises `ValueError`, `ProjThreadError`.
+
+### `inverse`
+
+```nim fragment
+proc inverse(t: Transformer; x, y: var openArray[float];
+             used: var openArray[int16]; epoch = NoEpoch): Outcome
+```
+
+As `transform` with `used`, from the target CRS back to the source.
+
+Raises `ValueError`, `ProjThreadError`.
+
+### `inverse`
+
+```nim fragment
+proc inverse(t: Transformer; x, y, z: var openArray[float];
+             used: var openArray[int16]; epoch = NoEpoch): Outcome
+```
+
+As `transform` with heights and `used`, from the target CRS back.
+
+Raises `ValueError`, `ProjThreadError`.
+
+### `inverse`
+
+```nim fragment
+proc inverse(t: Transformer; x, y, z: var openArray[float];
+             epochs: openArray[float]; used: var openArray[int16]): Outcome
+```
+
+As `transform` with an epoch per point and `used`, from the target CRS
+back to the source.
+
+Raises `ValueError`, `ProjThreadError`.
+
+### `isClean`
+
+```nim fragment
+func isClean(o: Outcome): bool
+```
+
+No point failed, and none went through a ballpark operation, an
+operation outside its area of use, a time-dependent one without an
+epoch, or one of unknown accuracy, nor kept an untransformed height.
+
+Raises nothing.

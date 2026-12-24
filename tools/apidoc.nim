@@ -1,0 +1,151 @@
+## Generates docs/api.md from the public declarations and doc comments.
+##
+## Run `nim apidoc` or `nim r tools/apidoc.nim` from the repository root.
+
+import std/[algorithm, json, os, osproc, sequtils, strutils, tables, tempfiles]
+
+const Main = "nimProjStatic"
+
+proc statements(source, keyword: string): seq[string] =
+  ## Top-level statements, with continuations joined and the keyword removed.
+  var open = false
+  for raw in source.splitLines:
+    let line = raw.split('#', maxsplit = 1)[0]
+    if line == keyword or line.startsWith(keyword & " "):
+      result.add line.substr(keyword.len).strip
+      open = true
+    elif open and line.startsWith(" ") and not line.isEmptyOrWhitespace:
+      result[^1].add " " & line.strip
+    elif not line.isEmptyOrWhitespace:
+      open = false
+
+proc imported(source: string): Table[string, string] =
+  ## Map local module names to import paths, including bracketed imports.
+  for text in source.statements("import"):
+    var folder = ""
+    for part in text.replace("[", "[,").split(','):
+      let item = part.strip
+      if item.endsWith("["):
+        folder = item[0 .. ^2]
+      else:
+        let words = item.strip(chars = {']', ' '}).split(" as ")
+        let path = (folder & words[0].strip).replace(" ", "")
+        result[words[^1].strip.split('/')[^1]] = path
+        if item.endsWith("]"):
+          folder = ""
+
+proc docCommand(args: openArray[string]; root: string): string =
+  let command = quoteShellCommand(args)
+  let (output, code) = execCmdEx(command, workingDir = root)
+  if code != 0:
+    raise newException(OSError, command & " exited with " & $code & "\n" & output)
+  result = output
+
+proc nativeDocDir(root, scratch: string): string =
+  # jsondoc checks the native build at compile time even with examples skipped.
+  # Its scratch directory supplies the stamp and paths checked by the binding.
+  # The documentation compiler never passes these files to a linker.
+  result = scratch / "native"
+  createDir(result / "lib")
+  createDir(result / "include")
+  let stamp = docCommand(["env", "NIMPROJSTATIC_BUILD_ROOT=" & scratch, "sh",
+    root / "src/nimProjStatic/native/build.sh", "--stamp", "linux-x86_64", result], scratch)
+  writeFile(result / "BUILD-INFO", stamp)
+  for file in ["lib/libproj.a", "lib/libtiff.a", "lib/libz.a", "lib/libsqlite3.a",
+      "include/proj.h"]:
+    writeFile(result / file, "")
+
+proc signature(entry: JsonNode): (string, string) =
+  ## Keep the declaration and put the compiler's raises list in prose.
+  var code = entry["code"].getStr.strip
+  let pragma = code.rfind("{.")
+  if entry["type"].getStr == "skProc" and pragma >= 0:
+    let effects = code[pragma .. ^1].splitWhitespace.join(" ")
+    let at = effects.find("raises: [")
+    if at >= 0:
+      let what = effects.substr(at + "raises: [".len).split(']', maxsplit = 1)[0].strip
+      if what.len == 0:
+        result[1] = "Raises nothing."
+      else:
+        let names = what.split(", ").deduplicate
+        result[1] = "Raises " & names.mapIt("`" & it & "`").join(", ") & "."
+      code = code[0 ..< pragma].strip
+  result[0] = code.replace("0x7FF0000000000000'f64", "Inf")
+
+proc description(entry: JsonNode; source: string): string =
+  result = entry{"description"}.getStr
+  if result.len == 0:
+    # jsondoc can omit a proc comment when the body starts with an expanded
+    # template. Recover an attached comment immediately after the declaration.
+    let lines = source.splitLines
+    for i in entry["line"].getInt ..< lines.len:
+      let line = lines[i].strip
+      if not line.startsWith("##"):
+        break
+      result.add line.substr(if line.startsWith("## "): 3 else: 2) & "\n"
+    result = result.strip
+
+proc render(entry: JsonNode; source: string): string =
+  let (code, raises) = entry.signature
+  result = "\n### `" & entry["name"].getStr.strip(chars = {'`'}) &
+    "`\n\n```nim fragment\n" & code & "\n```\n"
+  let comment = entry.description(source)
+  if comment.len > 0:
+    result.add "\n" & comment & "\n"
+  if raises.len > 0:
+    result.add "\n" & raises & "\n"
+
+proc moduleDoc(doc: JsonNode): string =
+  ## jsondoc leaves HTML character references in module prose under --raw.
+  doc["moduleDescription"].getStr.multiReplace(("&quot;", "\""), ("&#39;", "'"),
+    ("&lt;", "<"), ("&gt;", ">"), ("&amp;", "&"))
+
+proc apiText*(root: string): string =
+  ## Return the Markdown API reference for the repository at `root`.
+  let root = root.absolutePath
+  let main = readFile(root / "src" / Main.addFileExt("nim"))
+  let imports = main.imported
+  let scratchRoot = root / ".scratch"
+  createDir(scratchRoot)
+  let scratch = createTempDir("apidoc-", "", scratchRoot)
+  defer:
+    removeDir(scratch)
+  let native = nativeDocDir(root, scratch)
+  let jsonDir = scratch / "json"
+  discard docCommand([getCurrentCompilerExe(), "jsondoc", "--skipParentCfg", "--skipUserCfg",
+    "--path:src", "--os:linux", "--cpu:amd64", "--project", "--raw", "--docCmd:skip", "--hints:off",
+    "--nimcache:" & scratch / "cache", "--outdir:" & jsonDir,
+    "-d:nimProjStaticNoAutoBuild", "-d:nimProjStaticDir=" & native,
+    "src/" & Main.addFileExt("nim")], root)
+
+  let mainDoc = parseFile(jsonDir / Main.addFileExt("json"))
+  result = "# " & Main & " API\n\n" & mainDoc.moduleDoc &
+    "\n\nSee the [README](../README.md) for examples. Regenerate this page with `nim apidoc`.\n"
+  for entry in mainDoc["entries"]:
+    result.add entry.render(main)
+  var titles: seq[string] = @[]
+  for exp in main.statements("export"):
+    for name in exp.split(','):
+      titles.add imports[name.strip]
+  titles.sort
+  for title in titles:
+    let doc = parseFile(jsonDir / title.addFileExt("json"))
+    let source = readFile(root / "src" / title.addFileExt("nim"))
+    result.add "\n## " & title & "\n\n" & doc.moduleDoc & "\n"
+    let moduleImports = source.imported
+    for exp in source.statements("export"):
+      for item in exp.split(','):
+        let qualified = item.strip.split('.', maxsplit = 1)
+        let origin = title.parentDir / moduleImports[qualified[0]]
+        let originDoc = parseFile(jsonDir / origin.addFileExt("json"))
+        let originSource = readFile(root / "src" / origin.addFileExt("nim"))
+        for entry in originDoc["entries"]:
+          if entry["name"].getStr == qualified[1]:
+            result.add entry.render(originSource)
+    for entry in doc["entries"]:
+      result.add entry.render(source)
+
+when isMainModule:
+  let root = currentSourcePath().parentDir.parentDir
+  writeFile(root / "docs" / "api.md", apiText(root))
+  echo "docs/api.md written"

@@ -44,3 +44,6 @@ task docs, "Generate the HTML documentation into htmldocs/":
       "src/nimProjStatic/errors.nim"]:
     selfExec "doc --skipParentCfg --path:src --index:on --outdir:htmldocs " & m
   selfExec "buildIndex -o:htmldocs/theindex.html htmldocs"
+
+task apidoc, "Write docs/api.md from the doc comments":
+  selfExec "r --skipParentCfg --path:src tools/apidoc.nim"
