@@ -11,6 +11,7 @@
 # Without ballparks, where the list holds more than one operation, an accepted
 # point must not get -1: a point outside every area must be refused. Longitudes
 # near -184 (176 E, Aleutians) must be wrapped to lie in an area.
+# Count both checks for each grid setting and direction.
 #
 # Seen failing with the inverse input judged against the source side's area in
 # `onePoint`, with `normalLon` dropped from `inArea`, with every 17th point
@@ -18,6 +19,8 @@
 # with grids, and an empty or nil factory list. Also tested a nil fresh
 # transformation, Texas refusals disabled without grids, and Texas refusals
 # injected with grids.
+# Also seen failing with grid-enabled strict inverse longitudes near -184
+# shifted by 360, and with the suggestion cutoff raised to 10_000 or removed.
 
 import std/[math, random, unittest]
 import nimProjStatic
@@ -118,8 +121,9 @@ suite "operations against PROJ's own answer":
     var checked, failedBoth, nonFinite, replayCount = 0
     var refused: array[2, array[cases.len, array[2, int]]]
       # grid setting, case, direction
+    var acceptedSuggestions: typeof(refused)
     var mismatches: seq[string]
-    var wrapped: array[2, int] # compared near -184 without ballparks, per direction
+    var wrapped: array[2, array[2, int]] # grid setting, direction
     for gridIndex, grids in [newSeq[string](), @[gridDir]]:
       for caseIndex, c in cases:
         for allowBallpark in [true, false]:
@@ -190,13 +194,14 @@ suite "operations against PROJ's own answer":
                 inc checked
                 if not allowBallpark:
                   if proj_list_get_count(operations) > 1:
+                    inc acceptedSuggestions[gridIndex][caseIndex][side]
                     if proj_get_suggested_operation(
                       ctx.state.handle, operations, dir, pc
                     ) == -1:
                       mismatches.add c.source & " " & $dir & " accepted " & $x0[k] & ", " &
                         $y0[k] & " but PROJ suggests nothing"
                   if c.geographic and abs(x0[k] + 184) <= 0.25:
-                    inc wrapped[side]
+                    inc wrapped[gridIndex][side]
                 if t.candidates[used[k]].name != name or p.v[0] != xs[k] or
                     p.v[1] != ys[k]:
                   mismatches.add c.source & " " & $dir & " at " & $x0[k] & ", " & $y0[k] &
@@ -215,17 +220,20 @@ suite "operations against PROJ's own answer":
     echo "  ",
       checked, " operations compared, ", failedBoth, " failed in both, ", nonFinite,
       " not finite in; refused [forward, inverse] per case [without grids, with grids]: ",
-      refused, ", ", replayCount, " replayed, wrapped ", wrapped
+      refused, ", ", replayCount, " replayed, wrapped per setting ", wrapped,
+      ", accepted suggestions per case ", acceptedSuggestions
     check checked > 10_000
     check failedBoth > 500
     check nonFinite > 1_000
-    for n in wrapped:
-      check n >= 20
     # EPSG:9518 has only a ballpark operation: without ballparks there is no
     # transformer, so no refusal.
     for side in 0 .. 1:
-      for setting in refused:
+      check wrapped[0][side] + wrapped[1][side] >= 20
+      for gridIndex, setting in refused:
+        check wrapped[gridIndex][side] > 0
+        check acceptedSuggestions[gridIndex][0][side] > 100 # NAD27/NAD83
         check setting[0][side] > 20 # NAD27/NAD83 with and without grids
       check refused[0][1][side] > 20 # Texas without grids
       # With grids, Texas has one operation and PROJ uses it everywhere.
       check refused[1][1][side] == 0
+      check acceptedSuggestions[1][1][side] == 0
