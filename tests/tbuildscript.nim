@@ -1,6 +1,7 @@
 # native/build.sh, without building: where it looks, its lock, and its
 # downloads (from a local copy of the sources, never the network). Linux
 # only: the script runs on Linux hosts.
+# The stamp regression fails with the old recipe/PROJ/complete substring check.
 
 import std/[os, osproc, strtabs, strutils, tempfiles, unittest]
 import fixtures
@@ -151,34 +152,124 @@ suite "the native build script":
       finally:
         removeDir(tools)
 
-    test "-d:nimProjStaticDir with a finished build runs no shell":
-      # A uname that leaves a mark: the script calls it first thing.
-      let tmp = createTempDir("nimProjStatic-", "-noshell")
+    test "the compile-time stamp matches --stamp for each target":
+      let tmp = createTempDir("nimProjStatic-", "-stamp")
       try:
-        let b = tmp / "native"
+        let b = tmp / target
+        let info = b / "BUILD-INFO"
+        let calls = tmp / "calls"
+        let finished = tmp / "finished"
         createDir(b / "lib")
         createDir(b / "include")
-        writeFile(b / "BUILD-INFO", run("--stamp " & target)[0])
-        for f in ["lib/libproj.a", "lib/libtiff.a", "lib/libz.a",
-            "lib/libsqlite3.a", "include/proj.h"]:
+        for f in [
+          "lib/libproj.a", "lib/libtiff.a", "lib/libz.a", "lib/libsqlite3.a",
+          "include/proj.h",
+        ]:
           writeFile(b / f, "")
         createDir(tmp / "bin")
-        writeFile(tmp / "bin" / "uname", "#!/bin/sh\ntouch " &
-          quoteShell(tmp / "ran") & "\nexec /usr/bin/env -i uname \"$@\"\n")
-        setFilePermissions(tmp / "bin" / "uname", {fpUserRead, fpUserWrite, fpUserExec})
-        writeFile(tmp / "p.nim", "import nimProjStatic\n")
-        proc compile(dir: string): int =
-          execCmdEx("PATH=" & quoteShell(tmp / "bin") & ":\"$PATH\" " &
-            quoteShell(getCurrentCompilerExe()) & " c --compileOnly --skipParentCfg --hints:off " &
-            "--nimcache:" & quoteShell(tmp / "cache") & " --path:" &
-            quoteShell(testsDir.parentDir / "src") & " -d:nimProjStaticDir=" &
-            quoteShell(dir) & " -d:nimProjStaticNoAutoBuild " &
-            quoteShell(tmp / "p.nim"))[1]
-        check compile(b) == 0
-        check not fileExists(tmp / "ran")
-        # An unfinished one goes through the script (and stops: no building).
+        let sh = tmp / "bin" / "sh"
+        writeFile(
+          sh,
+          """
+#!/bin/sh
+printf '%s\n' "$2" >> "$STAMP_CALLS"
+case "$2" in
+  --where) exec /bin/sh "$@" ;;
+  --quiet) cp "$STAMP_FINISHED" "$4/BUILD-INFO" && exec /bin/sh "$1" --where "$3" "$4" ;;
+  *) exit 2 ;;
+esac
+""",
+        )
+        setFilePermissions(sh, {fpUserRead, fpUserWrite, fpUserExec})
+        let program = tmp / "p.nim"
+        writeFile(program, "import nimProjStatic\n")
+        proc compile(flags: string, action = "c --compileOnly"): (string, int) =
+          execCmdEx(
+            "PATH=" & quoteShell(tmp / "bin") & ":\"$PATH\" STAMP_CALLS=" &
+              quoteShell(calls) & " STAMP_FINISHED=" & quoteShell(finished) &
+              " NIMPROJSTATIC_BUILD_ROOT=" & quoteShell(tmp) & " " &
+              quoteShell(getCurrentCompilerExe()) & " " & action &
+              " --skipParentCfg --hints:off --nimcache:" & quoteShell(tmp / "cache") &
+              " --path:" & quoteShell(testsDir.parentDir / "src") & " " & flags & " " &
+              quoteShell(program)
+          )
+
+        let overrideDir = "-d:nimProjStaticDir=" & quoteShell(b)
+        let noBuild = " -d:nimProjStaticNoAutoBuild"
+        for (stampTarget, flags) in [
+          (target, ""), ("windows-x86_64", " --os:windows --cpu:amd64 --cc:clang")
+        ]:
+          let (stamp, stampCode) = run("--stamp " & stampTarget & " " & quoteShell(b))
+          require stampCode == 0
+          writeFile(info, stamp)
+          let (output, code) = compile(overrideDir & noBuild & flags)
+          checkpoint stampTarget & " --stamp: " & output
+          check code == 0
+          check not fileExists(calls)
+          removeFile(calls)
+
+        let (stamp, stampCode) = run("--stamp " & target & " " & quoteShell(b))
+        require stampCode == 0
+        let missingLf = stamp.substr(0, stamp.len - 2)
+        # With no override, --where decides. Shell substitution drops the last LF.
+        writeFile(info, missingLf)
+        let (output, code) = compile(noBuild)
+        checkpoint output
+        check code == 0
+        check fileExists(calls) and readFile(calls) == "--where\n"
+
+        for (name, stale) in [
+          ("target", stamp.replace("target=" & target, "target=windows-x86_64")),
+          ("sqlite", stamp.replace("sqlite=" & stamp.value("sqlite="), "sqlite=3.50.0")),
+          (
+            "sqlite-sha256",
+            stamp.replace(stamp.value("sqlite-sha256="), repeat('0', 64)),
+          ),
+          ("completion", stamp.replace("complete=yes", "complete=yesterday")),
+          ("final LF", missingLf),
+          ("CRLF", stamp.replace("\n", "\r\n")),
+        ]:
+          removeFile(calls)
+          writeFile(info, stale)
+          let (output, code) = compile(overrideDir & noBuild)
+          checkpoint "stale " & name & ": " & output
+          check code != 0
+          check "run `sh " & quoteShell(script) & " " & target & " " & quoteShell(b) &
+            "`" in output
+          check fileExists(calls) and readFile(calls) == "--where\n"
+
+        removeFile(calls)
+        writeFile(finished, stamp)
+        let (rebuilt, buildCode) = compile(overrideDir)
+        checkpoint rebuilt
+        check buildCode == 0
+        check fileExists(calls) and readFile(calls) == "--where\n--quiet\n"
+
+        removeFile(calls)
         removeFile(b / "lib" / "libz.a")
-        check compile(b) != 0
-        check fileExists(tmp / "ran")
+        checkpoint "missing libz.a"
+        check compile(overrideDir & noBuild)[1] != 0
+        check fileExists(calls) and readFile(calls) == "--where\n"
+
+        removeFile(calls)
+        removeFile(info)
+        let (missing, missingCode) = compile(overrideDir & noBuild)
+        checkpoint missing
+        check missingCode != 0
+        check "no native PROJ build" in missing
+        check fileExists(calls) and readFile(calls) == "--where\n"
+
+        removeFile(calls)
+        writeFile(info, stamp)
+        writeFile(
+          program,
+          "import nimProjStatic/private/nativebuild\n" &
+            "const native = resolveNative(\"missing-build.sh\", \"" & target &
+            "\", \"\")\n" & "static: doAssert native.dir == " & b.escape & "\n",
+        )
+        let (checked, checkCode) = compile(overrideDir & noBuild, "check")
+        checkpoint checked
+        check checkCode == 0
+        check not fileExists(calls)
       finally:
         removeDir(tmp)

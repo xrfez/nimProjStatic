@@ -40,29 +40,50 @@ proc tailOf(output: string; lines = 40): string =
   let all = output.strip.splitLines
   all[max(0, all.len - lines) .. ^1].join("\n")
 
-proc completeIn(dir, script, version: string): bool =
-  # dir holds a finished build of this script's recipe: what the script's
-  # `complete_in` checks, read here without running a shell (a Windows host
-  # with -d:nimProjStaticDir needs none).
-  var recipe = ""
+proc stampText(script, target: string): string =
+  ## Reproduce build.sh's stamp_text from its literal pin assignments.
+  var pins = @["target", target]
   for line in staticRead(script).splitLines:
-    if line.startsWith("RECIPE="):
-      recipe = line["RECIPE=".len .. ^1].strip
-  if recipe.len == 0 or not fileExists(dir & "/BUILD-INFO"):
-    return false
-  let info = staticRead(dir & "/BUILD-INFO")
-  result = ("\nrecipe=" & recipe & "\n") in "\n" & info and
-    ("\nproj=" & version & "\n") in "\n" & info and "\ncomplete=yes" in info
-  for f in ["/lib/libproj.a", "/lib/libtiff.a", "/lib/libz.a",
-      "/lib/libsqlite3.a", "/include/proj.h"]:
-    result = result and fileExists(dir & f)
+    for name in [
+      "RECIPE", "PROJ_VERSION", "PROJ_SHA256", "SQLITE_VERSION", "SQLITE_SHA256",
+      "ZLIB_VERSION", "ZLIB_SHA256", "TIFF_VERSION", "TIFF_SHA256",
+    ]:
+      if line.startsWith(name & "="):
+        pins.add [name, line.substr(name.len + 1)]
+  result =
+    """
+target=$target
+recipe=$RECIPE
+proj=$PROJ_VERSION
+proj-sha256=$PROJ_SHA256
+sqlite=$SQLITE_VERSION
+sqlite-sha256=$SQLITE_SHA256
+zlib=$ZLIB_VERSION
+zlib-sha256=$ZLIB_SHA256
+libtiff=$TIFF_VERSION
+libtiff-sha256=$TIFF_SHA256
+complete=yes
+""" %
+    pins
+
+proc completeIn(dir, script, target: string): bool =
+  ## Check the whole stamp and required files without a shell.
+  let info = dir & "/BUILD-INFO"
+  result = false
+  if fileExists(info):
+    result = staticRead(info) == stampText(script, target)
+    for f in [
+      "/lib/libproj.a", "/lib/libtiff.a", "/lib/libz.a", "/lib/libsqlite3.a",
+      "/include/proj.h",
+    ]:
+      result = result and fileExists(dir & f)
 
 proc resolveNative*(script, target, version: string): tuple[dir, error: string] =
   ## The directory with the native build of PROJ `version` for `target`, built
   ## now when it is missing (and building is allowed); otherwise `error` says why not.
-  ## With -d:nimProjStaticDir and a finished build there, no shell is run.
-  when nimProjStaticDir.len > 0:
-    if completeIn(nimProjStaticDir, script, version):
+  ## With -d:nimProjStaticDir, check the whole stamp without a shell first.
+  when nimProjStaticDir.len > 0 and not checkOnly:
+    if completeIn(nimProjStaticDir, script, target):
       return (nimProjStaticDir, "")
   let build = scriptCommand(script, " --quiet", target, nimProjStaticDir)
   let hint = "run `" & scriptCommand(script, "", target, nimProjStaticDir) &
@@ -93,3 +114,11 @@ proc resolveNative*(script, target, version: string): tuple[dir, error: string] 
   if result.dir.len == 0:
     return ("", "nimProjStatic: the native build script reported no directory:\n" &
       tailOf(output))
+  when nimProjStaticDir.len > 0:
+    # The shell's command substitution discards trailing newlines.
+    if not completeIn(result.dir, script, target):
+      result = (
+        "",
+        "nimProjStatic: invalid BUILD-INFO for " & target & " in " & result.dir &
+          ". Remove BUILD-INFO and " & hint,
+      )

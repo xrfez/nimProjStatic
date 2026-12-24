@@ -45,14 +45,14 @@ the log and what is missing.
   downloads and sources go in the same parent folder. `NIMPROJSTATIC_BUILD_ROOT=DIR`
   chooses that parent folder, and `-d:nimProjStaticDir=DIR` the output folder itself (built
   into when incomplete). With `-d:nimProjStaticDir` and a finished build there, the Nim code
-  checks it by itself (the recipe and versions from the script, `BUILD-INFO`, the libraries)
-  and runs no shell: a Windows machine compiling against a build made elsewhere needs no
-  `sh`.
+  compares `BUILD-INFO` with the entire stamp for the compile target using the pins in the
+  script, and checks the required files. A match needs no shell, including on Windows.
 - **Finished or not.** `BUILD-INFO` is written last (to a temporary name, then renamed) and
-  holds the target, the recipe number and the version and SHA-256 of every source. The build
-  counts as finished only when the file equals what the script would write now and the
-  libraries exist; changing a pinned version or checksum, or the recipe number, rebuilds.
-  Both the script and the Nim code look at it, never at a file's existence alone.
+  holds the target, the recipe number and the version and SHA-256 of every source. Those
+  fields must match the current recipe and target, and the required files must be present.
+  Changing a pinned version or checksum or the recipe number triggers a rebuild.
+  With an explicit output directory, the compile requires the exact stamp, including its
+  final LF. A stamp converted to CRLF is treated as unfinished.
 - **Two compiles at once.** The script takes a lock, the directory `build.lock` in the
   parent folder (created atomically, removed on exit, also on a signal), with the pid and
   start time of its owner inside. A lock whose owner is gone (or reused its pid) is removed,

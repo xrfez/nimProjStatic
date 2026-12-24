@@ -3,6 +3,7 @@
 ## Unreleased
 
 - An installed package has `LICENSE` and `THIRD-PARTY.md` in its `nimProjStatic/` folder.
+- Compiles with `-d:nimProjStaticDir` check the entire native build stamp for the target.
 - `nim check` and nimsuggest (editors) work on a module that imports the package, with or
   without the native build: they run no build script, so the library takes the conventional
   `build/<target>` folder and checks nothing there. Compiling is unchanged.
