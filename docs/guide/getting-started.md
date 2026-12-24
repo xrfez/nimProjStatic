@@ -86,43 +86,8 @@ to tell: no failure, no ballpark operation, no point outside the area of use, an
 [The accuracy report](../accuracy.md) explains every field, what the report costs, and how to
 ask whether a better operation exists.
 
-## Threads
-
-A `ProjContext` and everything made with it belong to the thread that made the context
-(PROJ's objects belong to their context, which is not thread-safe, and the references between
-them are not atomic): every call checks it, the cheap accessors and `isNil` too, and raises
-`ProjThreadError` on another thread (the test suite calls each one from another thread). Make
-a context per thread, and do not send a `Crs` or `Transformer` to another thread at all:
-destroying it there is not checked. A `ProjContext` and a `Transformer` cannot be copied
-(move them); a `Crs` can, and copies share one immutable object. CRS and transformers keep
-their context's PROJ state alive, so they stay valid after the `ProjContext` is gone.
-
-## Errors
-
-Everything PROJ reports raises a `ProjError` subtype carrying PROJ's message and error number.
-An unreadable CRS raises `ProjDefinitionError`. Arguments this package refuses itself (arrays
-of different lengths, CRS from two contexts, a grid directory that does not exist) raise
-`ValueError`. Using a default or moved-from `ProjContext`, `Crs` or `Transformer` is a
-programming error: it raises `AssertionDefect`, with `-d:danger` too (`isNil` tells such an
-object).
-
-## What a program gets
-
-- About 17 MB added to the executable (16.8 MB stripped on Linux, 16.9 MB on Windows),
-  mostly the embedded database.
-- Run-time dependencies on Linux: libstdc++, libm, libgcc_s and libc only.
-- PROJ opens no file but the grid files below the directories you give (a link there only to
-  a place that is below one of them too) and its own small files compiled into the library
-  (`proj.ini`, init files such as `nad27`): not the working directory, `PROJ_DATA`,
-  `PROJ_LIB`, `PROJ_AUX_DB`, PROJ's user directory, a PROJ installation, a path a PROJ string
-  names elsewhere, or a `proj.db` or `proj.ini` anywhere. The test suite runs with all of
-  these set to decoys, a link out of a grid directory among them, and checks it.
-- Not checked by the test suite, but by tracing the program's file calls on Linux: the SQLite
-  inside is built to keep its temporary data in memory and to read no `/dev/urandom`, and
-  PROJ is given its user directory, so nothing looks at `/var/tmp` or `$HOME` either.
-- PROJ's messages are not printed to stderr: they are in the exceptions.
-
 ## Next
 
 - [A more accurate result with a grid file](grids.md)
 - [Find a CRS and read what it says](find-a-crs.md), with axis order and units
+- [Limits, errors and common mistakes](../limits.md), with threads and what a program gets

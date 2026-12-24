@@ -92,3 +92,5 @@ refuses the point, and the message names `us_noaa_nadcon5_nad27_nad83_1986_conus
 - A link in a grid folder points outside every grid folder: PROJ does not see the file.
 - `betterAnywhere` still lists grids: without an `area` it judges the whole world. Ask
   `betterAt` or `betterIn` for the place of the work.
+
+The messages are in [the error table](../limits.md#errors).

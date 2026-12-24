@@ -1,0 +1,145 @@
+# Limits, errors and common mistakes
+
+## What it cannot do
+
+- **Platforms.** Linux (x86-64, aarch64) and Windows (x86-64,
+  [cross-built with zig](guide/windows.md)). No other system. Nim 2.2.0 or newer.
+- **Threads.** A `ProjContext` and everything made with it belong to the thread that made the
+  context. PROJ's objects are not thread-safe, and the references between them are not atomic.
+  Make one context per thread. Do not send a `Crs` or `Transformer` to another thread:
+  calls on it raise `ProjThreadError`, and destroying it there is not checked. A `ProjContext`
+  and a `Transformer` cannot be copied (move them). A `Crs` can, and copies share one object.
+  A CRS and a transformer stay valid after their `ProjContext` is gone.
+- **No download.** Network code is not compiled in. A missing grid is
+  [reported](guide/grids.md), never fetched.
+- **Heights.** A height is transformed only when the source CRS has a third coordinate. From a
+  CRS without heights into one with them, z comes out as it went in, and
+  `Outcome.heightUntransformed` counts the point. The arrays without `zs` use z = 0 and give
+  no height. A geoid model needs its grid file, like any grid. A vertical CRS on its own is
+  refused (`ProjAxisError`).
+- **Epochs.** An epoch is a decimal year: `Coord.t`, or `epoch =` for a whole array, or
+  `epochs` (one per point, with `zs`). A time-dependent operation without one runs at its
+  reference epoch, and `Outcome.noEpoch` counts the point. A CRS cannot carry a coordinate
+  epoch: a definition such as "ITRF2014@2010.0" is refused.
+- **A CRS's own area.** `outsideArea` and `refuseOutsideArea` judge the area of the operation
+  used, not of the CRS. A map projection alone, such as WGS 84 to UTM, has the world as its
+  area, so a point far outside the zone is not flagged. The zone's area is in
+  [`CrsInfo.area`](guide/find-a-crs.md#searching-the-list).
+- **Codes.** A CRS without an identifier is not matched to one.
+- **Database.** PROJ 9.9.0 with EPSG dataset v13.102, fixed when you compile. A newer code
+  needs a newer version of this package. `ctx.databaseMetadata("EPSG.VERSION")` tells which
+  you have.
+
+## What a program gets
+
+- About 17 MB added to the executable (16.8 MB stripped on Linux, 16.9 MB on Windows),
+  mostly the embedded database.
+- Run-time dependencies on Linux: libstdc++, libm, libgcc_s and libc only.
+- PROJ opens no file but the grid files below the directories you give (a link there only to
+  a place that is below one of them too) and its own small files compiled into the library
+  (`proj.ini`, init files such as `nad27`): not the working directory, `PROJ_DATA`,
+  `PROJ_LIB`, `PROJ_AUX_DB`, PROJ's user directory, a PROJ installation, a path a PROJ string
+  names elsewhere, or a `proj.db` or `proj.ini` anywhere. The test suite runs with decoys set
+  and checks it.
+- Not checked by the test suite, but by tracing the program's file calls on Linux: the SQLite
+  inside is built to keep its temporary data in memory and to read no `/dev/urandom`, and
+  PROJ is given its user directory, so nothing looks at `/var/tmp` or `$HOME` either.
+- PROJ's messages are not printed to stderr: they are in the exceptions.
+
+## Errors
+
+What PROJ reports raises a `ProjError` subtype. `msg` says what was asked for and PROJ's
+reason, and `code` is PROJ's error number (0 when it gave none). Catch `ProjError` for all of
+them. An `AssertionDefect` is a programming error and is not caught by `CatchableError`.
+`…` stands for the part that varies.
+
+| Type | Message starts with | What it means | What to do |
+|---|---|---|---|
+| `ProjDefinitionError` | `cannot read CRS '…'` | PROJ cannot read the text, or it is not a CRS | check the code or WKT; a PROJ string needs `+type=crs` |
+| `ProjOperationError` | `no operation from … to …` | no operation between the two, or none the options allow (`onlyBest`, `allowBallpark`); or more than 32767 | check the pair and the options; [add the grid](guide/grids.md) |
+| `ProjOperationError` | `cannot list the operations` | PROJ's search for operations failed | read PROJ's reason; a later report tries again |
+| `ProjOperationError` | `more than 32767 operations from …` | the full search found too many to index | give `newTransformer` an `area` |
+| `ProjAxisError` | `…: its axes are not east, north`, `…: its third axis is not up`, `…: its angles are in …` | x east, y north would be false for this CRS | use another CRS, or `allowOtherAxes = true` and read the [axes](guide/find-a-crs.md#axis-order-and-units) |
+| `ProjTransformError` | `cannot transform (…)`, then `not a finite number` | NaN or infinity went in | check the input |
+| `ProjTransformError` | `cannot transform (…)`, then `outside the area of use` | refused by `allowBallpark = false` or `refuseOutsideArea` | check the point and its x, y order, or relax the option |
+| `ProjTransformError` | `cannot transform (…)`, then PROJ's reason | outside the projection or a grid, or (`onlyBest`) a grid is missing | check the point; add the grid PROJ names |
+| `ProjTransformError` | `no longitude and latitude for (…)` | `betterAt` got a point it cannot place | give a point in the source CRS |
+| `ProjThreadError` | `a PROJ object made on thread …` | an object used on another thread | one context per thread |
+| `ProjError` | `cannot write '…' as …` | this WKT dialect cannot hold the CRS | use `wkt2019` |
+| `ProjError` | `cannot list the CRS of '…'` | `crsCatalog` could not read the database | read PROJ's reason |
+| `ProjError` | `PROJ could not create a context`, `PROJ refused the file access callbacks`, `cannot open the embedded PROJ database`, `PROJ could not allocate the CRS list parameters` | PROJ failed to set itself up | check free memory; with your own SQLite, check [that SQLite](native-build.md#the-programs-own-sqlite) |
+| `ProjError` | `the SQLite linked into this program …` | with `-d:nimProjStaticExternalSqlite`, your SQLite does not suit PROJ | build it thread-safe, 3.11 or newer |
+| `ValueError` | `grid directory does not exist: …` | the folder named is not there | name an existing folder |
+| `ValueError` | `newTransformer: an empty Crs` | a default `Crs` was passed | make it with `newCrs` |
+| `ValueError` | `newTransformer: the two CRS come from different contexts` | the two CRS were made by two contexts | make both with one context |
+| `ValueError` | `coordinate arrays of different lengths: …` | `x`, `y`, `z`, `epochs` or `used` differ in length | give arrays of one length |
+| `OSError` | (from the system) | the current directory cannot be read, when a grid folder is added | run from a readable directory |
+| `AssertionDefect` | `use of a default or moved-from …`, `use of an empty Crs` | an object that holds nothing was used | fix the code; `isNil` tells such an object |
+
+The array forms do not raise for a point that fails: they give +Inf (NaN stays NaN) and count
+it in `Outcome.failed`.
+
+A compile can also stop:
+
+| Message starts with `nimProjStatic:` then | What to do |
+|---|---|
+| `only Linux and Windows are supported` | compile for one of them |
+| `the Windows build links C++ code compiled by zig` | [use zig](guide/windows.md) |
+| `no native PROJ build for …` | run the command it names, or drop `-d:nimProjStaticNoAutoBuild` |
+| `building the native PROJ failed` | read the log it shows; see [the first compile](guide/getting-started.md#the-first-compile) |
+| `the native build script cannot be used`, `the native build script reported no directory` | read the output it shows; `sh` is needed |
+| `the native build in … is not a finished build` | build it again: [the native build](native-build.md) |
+
+## Common mistakes
+
+Each pair shows the mistake in a comment and the right form as code.
+
+```nim
+import std/options
+import nimProjStatic
+
+let ctx = newProjContext()
+let t = ctx.newTransformer("EPSG:4326", "EPSG:32614")
+
+# Axis order. Wrong: Coord(x: 30.5, y: -99.5), latitude first.
+discard t.transform(Coord(x: -99.5, y: 30.5)) # longitude first
+
+# A point outside the area of use. Wrong: taking any result as good.
+discard t.transform(Coord(x: 10.0, y: 50.0)) # Europe, in a Texas zone
+doAssert t.lastOutcome.isClean # not flagged: check the CRS's area yourself
+let shift =
+  ctx.newTransformer("EPSG:4267", "EPSG:4269", refuseOutsideArea = true,
+    allowBallpark = false)
+doAssertRaises(ProjTransformError):
+  discard shift.transform(Coord(x: 10.0, y: 50.0)) # a datum shift is bounded
+
+# Ignoring the Outcome. Wrong: discard t.transform(xs, ys)
+var xs = [-99.5, 0.0]
+var ys = [30.5, 200.0] # latitude 200
+let o = t.transform(xs, ys)
+doAssert o.failed == 1 and not o.isClean
+doAssert xs[1] == Inf
+
+# A missing grid taken for an exact result. Wrong: a transform, and nothing asked.
+let nad = ctx.newTransformer("EPSG:4267", "EPSG:4269")
+let p = Coord(x: -99.0, y: 30.0)
+discard nad.transform(p)
+doAssert nad.lastOutcome.isClean # clean does not mean best
+doAssert nad.betterAt(p).missingGrids.len > 0 # ask this
+
+# A transformer used on another thread. Wrong: passing t to the thread.
+proc work() {.thread.} =
+  let own = newProjContext()
+  let mine = own.newTransformer("EPSG:4326", "EPSG:32614")
+  discard mine.transform(Coord(x: -99.5, y: 30.5))
+
+var thread: Thread[void]
+createThread(thread, work)
+joinThread(thread)
+
+# Arrays of different lengths. Wrong: two x and one y.
+var two = [-99.0, -98.0]
+var one = [30.0]
+doAssertRaises(ValueError):
+  discard t.transform(two, one)
+```

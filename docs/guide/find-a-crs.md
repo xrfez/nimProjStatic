@@ -97,3 +97,5 @@ coordinates are what `sourceAxes` and `targetAxes` say. Geocentric CRS are X, Y,
 - A CRS from a PROJ string, or from WKT without an identifier, has `id` "". No code is
   guessed for it.
 - A retired code is not in the list unless `deprecated = true`.
+
+The messages are in [the error table](../limits.md#errors).
