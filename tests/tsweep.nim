@@ -2,6 +2,16 @@
 # (proj_trans_get_last_used_operation on an identical transformation), over
 # random points mixed with points that fail, in both directions, with and
 # without ballparks.
+#
+# Every refusal with a finite PROJ result must get -1 from PROJ's operation
+# suggestion. A fresh transformation costs a search, so replay up to `replays`
+# refusals per grid setting, case and direction, evenly spaced, to check that
+# PROJ still gives a finite result without state from earlier points.
+#
+# Seen failing with every 17th point inside an area refused (forward and inverse
+# separately), refusals disabled only with grids, and an empty or nil factory
+# list. Also tested a nil fresh transformation, Texas refusals disabled without
+# grids, and Texas refusals injected with grids.
 
 import std/[math, random, unittest]
 import nimProjStatic
@@ -17,6 +27,14 @@ const
     ("EPSG:4979", "EPSG:9518", -180.0, 180.0, -80.0, 80.0, true),
   ]
   perRun = 1000
+  replays = 20
+
+proc proj_get_suggested_operation(
+  ctx: ptr PJ_CONTEXT,
+  operations: ptr PJ_OBJ_LIST,
+  direction: PJ_DIRECTION,
+  coord: PJ_COORD,
+): cint {.importc, cdecl, header: "proj.h".}
 
 proc truthOp(ctx: ProjContext, c: Case, allowBallpark: bool): ptr PJ =
   # The same transformation as newTransformer makes, made directly.
@@ -30,6 +48,38 @@ proc truthOp(ctx: ProjContext, c: Case, allowBallpark: bool): ptr PJ =
   deallocCStringArray(opts)
   proj_destroy(s)
   proj_destroy(d)
+  doAssert result != nil, "PROJ could not create a transformation for " & c.source
+
+func finite(v: float): bool =
+  v.classify notin {fcNan, fcInf, fcNegInf}
+
+proc runnable(ctx: ProjContext, c: Case, allowBallpark: bool): ptr PJ_OBJ_LIST =
+  # The search proj_create_crs_to_crs makes with network off and ONLY_BEST=NO.
+  let h = ctx.state.handle
+  let s = proj_normalize_for_visualization(h, ctx.newCrs(c.source).pj)
+  let d = proj_normalize_for_visualization(h, ctx.newCrs(c.target).pj)
+  let f = proj_create_operation_factory_context(h, nil)
+  proj_operation_factory_context_set_allow_ballpark_transformations(
+    h, f, cint(allowBallpark)
+  )
+  proj_operation_factory_context_set_spatial_criterion(
+    h, f, PROJ_SPATIAL_CRITERION_PARTIAL_INTERSECTION
+  )
+  proj_operation_factory_context_set_grid_availability_use(
+    h, f, PROJ_GRID_AVAILABILITY_DISCARD_OPERATION_IF_MISSING_GRID
+  )
+  result = proj_create_operations(h, s, d, f)
+  proj_destroy(d)
+  proj_destroy(s)
+  proj_operation_factory_context_destroy(f)
+
+proc replayFinite(
+    ctx: ProjContext, c: Case, allowBallpark: bool, dir: PJ_DIRECTION, point: PJ_COORD
+): bool =
+  let fresh = truthOp(ctx, c, allowBallpark)
+  let p = proj_trans(fresh, dir, point)
+  proj_destroy(fresh)
+  result = finite(p.v[0]) and finite(p.v[1])
 
 proc point(r: var Rand, c: Case): (float, float, float) =
   # A point in the case's box, or (one in four) one that fails or sits at a
@@ -55,10 +105,12 @@ proc point(r: var Rand, c: Case): (float, float, float) =
 suite "operations against PROJ's own answer":
   test "random points, failures among them":
     var r = initRand(20261129)
-    var checked, refused, failedBoth = 0
+    var checked, failedBoth, nonFinite, replayCount = 0
+    var refused: array[2, array[cases.len, array[2, int]]]
+      # grid setting, case, direction
     var mismatches: seq[string]
-    for grids in [newSeq[string](), @[gridDir]]:
-      for c in cases:
+    for gridIndex, grids in [newSeq[string](), @[gridDir]]:
+      for caseIndex, c in cases:
         for allowBallpark in [true, false]:
           let ctx = newProjContext(grids)
           var t: Transformer
@@ -68,7 +120,13 @@ suite "operations against PROJ's own answer":
             check c.target == "EPSG:9518" and not allowBallpark # only a ballpark
             continue
           let truth = truthOp(ctx, c, allowBallpark)
-          check truth != nil
+          defer:
+            proj_destroy(truth)
+          let operations = ctx.runnable(c, allowBallpark)
+          require operations != nil
+          defer:
+            proj_list_destroy(operations)
+          require proj_list_get_count(operations) > 0
           for dir in [PJ_FWD, PJ_INV]:
             var xs, ys, zs: seq[float]
             for i in 0 ..< perRun:
@@ -85,22 +143,35 @@ suite "operations against PROJ's own answer":
                 t.transform(xs, ys, zs, used)
               else:
                 t.inverse(xs, ys, zs, used)
+            let side = if dir == PJ_FWD: 0 else: 1
+            var refusals: seq[PJ_COORD]
             for k in 0 ..< xs.len:
               var pc: PJ_COORD
               pc.v = [x0[k], y0[k], z0[k], NoEpoch]
               let p = proj_trans(truth, dir, pc)
-              let ok =
-                p.v[0].classify notin {fcNan, fcInf, fcNegInf} and
-                p.v[1].classify notin {fcNan, fcInf, fcNegInf}
-              if not ok:
+              let ok = finite(p.v[0]) and finite(p.v[1])
+              if not (finite(x0[k]) and finite(y0[k])):
+                inc nonFinite
+                if used[k] != -1:
+                  mismatches.add c.source & " " & $dir & " a result for " & $x0[k] & ", " &
+                    $y0[k]
+              elif not ok:
                 inc failedBoth
                 if used[k] != -1:
                   mismatches.add c.source & " " & $dir & " PROJ failed, not here"
               elif used[k] == -1:
                 # Refused here: only without ballparks, outside every area.
-                inc refused
+                inc refused[gridIndex][caseIndex][side]
+                refusals.add pc
+                let at = c.source & " " & $dir & " refused " & $x0[k] & ", " & $y0[k]
                 if allowBallpark:
-                  mismatches.add c.source & " " & $dir & " refused with ballparks"
+                  mismatches.add at & " with ballparks"
+                let suggested =
+                  proj_get_suggested_operation(ctx.state.handle, operations, dir, pc)
+                if suggested != -1:
+                  let op = proj_list_get(ctx.state.handle, operations, suggested)
+                  mismatches.add at & " but PROJ suggests " & $proj_get_name(op)
+                  proj_destroy(op)
               else:
                 let op = proj_trans_get_last_used_operation(truth)
                 let name = cstr(proj_get_name(op))
@@ -110,14 +181,29 @@ suite "operations against PROJ's own answer":
                     p.v[1] != ys[k]:
                   mismatches.add c.source & " " & $dir & " at " & $x0[k] & ", " & $y0[k] &
                     ": " & t.candidates[used[k]].name & " / " & name
-          proj_destroy(truth)
+            let n = min(replays, refusals.len)
+            for j in 0 ..< n:
+              let pc = refusals[j * refusals.len div n]
+              inc replayCount
+              if not ctx.replayFinite(c, allowBallpark, dir, pc):
+                mismatches.add c.source & " " & $dir & " refused " & $pc.v[0] & ", " &
+                  $pc.v[1] & ": PROJ alone fails"
           ctx.state.clearLog()
     checkpoint $mismatches.len & " mismatches, first: " &
       (if mismatches.len > 0: mismatches[0] else: "")
     check mismatches.len == 0
     echo "  ",
-      checked, " operations compared, ", refused, " refused, ", failedBoth,
-      " failed in both"
+      checked, " operations compared, ", failedBoth, " failed in both, ", nonFinite,
+      " not finite in; refused [forward, inverse] per case [without grids, with grids]: ",
+      refused, ", ", replayCount, " replayed"
     check checked > 10_000
-    check failedBoth > 1_000
-    check refused > 0
+    check failedBoth > 500
+    check nonFinite > 1_000
+    # EPSG:9518 has only a ballpark operation: without ballparks there is no
+    # transformer, so no refusal.
+    for side in 0 .. 1:
+      for setting in refused:
+        check setting[0][side] > 20 # NAD27/NAD83 with and without grids
+      check refused[0][1][side] > 20 # Texas without grids
+      # With grids, Texas has one operation and PROJ uses it everywhere.
+      check refused[1][1][side] == 0
