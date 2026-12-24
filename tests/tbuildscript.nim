@@ -178,6 +178,13 @@ suite "the native build script":
       finally:
         removeDir(tools)
 
+    # Seen to fail with the whole-stamp comparison replaced by true in completeIn:
+    # a stale target compiled (code != 0 failed).
+    # Seen to fail with a second completeIn check after --where in resolveNative:
+    # the override with a missing final LF failed to compile.
+    # Seen to fail with the checkOnly branch disabled: nim check refused a stale stamp.
+    # Seen to fail after removing each required file from completeIn in turn:
+    # the compile succeeded with just that file missing.
     test "the compile-time stamp matches --stamp for each target":
       let tmp = createTempDir("nimProjStatic-", "-stamp")
       try:
@@ -187,10 +194,11 @@ suite "the native build script":
         let finished = tmp / "finished"
         createDir(b / "lib")
         createDir(b / "include")
-        for f in [
+        let requiredFiles = [
           "lib/libproj.a", "lib/libtiff.a", "lib/libz.a", "lib/libsqlite3.a",
           "include/proj.h",
-        ]:
+        ]
+        for f in requiredFiles:
           writeFile(b / f, "")
         createDir(tmp / "bin")
         let sh = tmp / "bin" / "sh"
@@ -237,11 +245,17 @@ esac
         let (stamp, stampCode) = run("--stamp " & target & " " & quoteShell(b))
         require stampCode == 0
         let missingLf = stamp.substr(0, stamp.len - 2)
-        # With no override, --where decides. Shell substitution drops the last LF.
+        # With or without an override, --where accepts a missing final LF.
         writeFile(info, missingLf)
         let (output, code) = compile(noBuild)
         checkpoint output
         check code == 0
+        check fileExists(calls) and readFile(calls) == "--where\n"
+
+        removeFile(calls)
+        let (overrideOutput, overrideCode) = compile(overrideDir & noBuild)
+        checkpoint "override stamp without final LF: " & overrideOutput
+        check overrideCode == 0
         check fileExists(calls) and readFile(calls) == "--where\n"
 
         for (name, stale) in [
@@ -264,17 +278,25 @@ esac
           check fileExists(calls) and readFile(calls) == "--where\n"
 
         removeFile(calls)
+        let (checkOutput, checkCode) = compile(overrideDir & noBuild, "check")
+        checkpoint "nim check with stale stamp: " & checkOutput
+        check checkCode == 0
+        check not fileExists(calls)
+
         writeFile(finished, stamp)
         let (rebuilt, buildCode) = compile(overrideDir)
         checkpoint rebuilt
         check buildCode == 0
         check fileExists(calls) and readFile(calls) == "--where\n--quiet\n"
 
-        removeFile(calls)
-        removeFile(b / "lib" / "libz.a")
-        checkpoint "missing libz.a"
-        check compile(overrideDir & noBuild)[1] != 0
-        check fileExists(calls) and readFile(calls) == "--where\n"
+        for f in requiredFiles:
+          removeFile(calls)
+          removeFile(b / f)
+          let (incomplete, incompleteCode) = compile(overrideDir & noBuild)
+          checkpoint "missing " & f & ": " & incomplete
+          check incompleteCode != 0
+          check fileExists(calls) and readFile(calls) == "--where\n"
+          writeFile(b / f, "")
 
         removeFile(calls)
         removeFile(info)
@@ -286,8 +308,9 @@ esac
       finally:
         removeDir(tmp)
 
-    # Seen fail with the unfinished-build sentence absent from the no-sh error
+    # Seen to fail with the unfinished-build sentence absent from the no-sh error
     # (nativebuild.nim, the code != 0 branch when DIR is set).
+    # Seen to fail with that sentence unconditional: it appeared without an override.
     test "no sh on PATH names the unfinished build":
       let tmp = createTempDir("nimProjStatic-", "-nosh")
       try:
@@ -305,16 +328,26 @@ esac
                 createSymlink(f.path, tools / name)
         let program = tmp / "p.nim"
         writeFile(program, "import nimProjStatic\n")
+        let compile =
+          "PATH=" & quoteShell(tools) & " NIMPROJSTATIC_BUILD_ROOT=" & quoteShell(tmp) &
+          " " & quoteShell(getCurrentCompilerExe()) &
+          " c --compileOnly --skipParentCfg --hints:off --nimcache:" &
+          quoteShell(tmp / "cache") & " --path:" & quoteShell(
+            testsDir.parentDir / "src"
+          )
         let (output, code) = execCmdEx(
-          "PATH=" & quoteShell(tools) & " " & quoteShell(getCurrentCompilerExe()) &
-            " c --compileOnly --skipParentCfg --hints:off --nimcache:" &
-            quoteShell(tmp / "cache") & " --path:" &
-            quoteShell(testsDir.parentDir / "src") & " -d:nimProjStaticDir=" &
-            quoteShell(b) & " " & quoteShell(program)
+          compile & " -d:nimProjStaticDir=" & quoteShell(b) & " " & quoteShell(program)
         )
         checkpoint output
         check code != 0
         check "the native build script cannot be used" in output
         check b & " holds no finished build of this recipe for " & target in output
+
+        let (defaultOutput, defaultCode) =
+          execCmdEx(compile & " " & quoteShell(program))
+        checkpoint defaultOutput
+        check defaultCode != 0
+        check "the native build script cannot be used" in defaultOutput
+        check "holds no finished build" notin defaultOutput
       finally:
         removeDir(tmp)
