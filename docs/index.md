@@ -8,6 +8,7 @@ For people and for coding agents. Start here, read the one page your task needs.
 | get a more accurate result; a grid is reported missing | [guide/grids.md](guide/grids.md) |
 | find which CRS to use; read a code, WKT or a PROJ string; axis order and units | [guide/find-a-crs.md](guide/find-a-crs.md) |
 | know what an error means, what it cannot do, the common mistakes, what a program gets | [limits.md](limits.md) |
+| change the code; know how it is built inside; run the tests | [architecture.md](architecture.md) |
 | build a Windows program from Linux | [guide/windows.md](guide/windows.md) |
 | look up a function, a type or what it raises | [api.md](api.md) |
 | understand the accuracy report, its cost, or whether an operation is the best | [accuracy.md](accuracy.md) |

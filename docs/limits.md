@@ -40,7 +40,7 @@
   (`proj.ini`, init files such as `nad27`): not the working directory, `PROJ_DATA`,
   `PROJ_LIB`, `PROJ_AUX_DB`, PROJ's user directory, a PROJ installation, a path a PROJ string
   names elsewhere, or a `proj.db` or `proj.ini` anywhere. The test suite runs with decoys set
-  and checks it.
+  and checks it: see [what the decoys prove](architecture.md#what-the-runners-decoys-prove).
 - Not checked by the test suite, but by tracing the program's file calls on Linux: the SQLite
   inside is built to keep its temporary data in memory and to read no `/dev/urandom`, and
   PROJ is given its user directory, so nothing looks at `/var/tmp` or `$HOME` either.
