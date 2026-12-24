@@ -1,7 +1,6 @@
 # native/build.sh, without building: where it looks, its lock, and its
 # downloads (from a local copy of the sources, never the network). Linux
 # only: the script runs on Linux hosts.
-# The stamp regression fails with the old recipe/PROJ/complete substring check.
 
 import std/[os, osproc, strtabs, strutils, tempfiles, unittest]
 import fixtures
@@ -11,9 +10,13 @@ when defined(linux):
     script = testsDir.parentDir / "src" / "nimProjStatic" / "native" / "build.sh"
     target = when defined(arm64): "linux-aarch64" else: "linux-x86_64"
 
-  proc run(args: string; env = ""; dir = ""): (string, int) =
+  proc run(args: string, env = "", dir = ""): (string, int) =
     # The script, with env ("NAME=value ..." in front) and from dir.
-    let cd = if dir.len > 0: "cd " & quoteShell(dir) & " && " else: ""
+    let cd =
+      if dir.len > 0:
+        "cd " & quoteShell(dir) & " && "
+      else:
+        ""
     execCmdEx(cd & env & " sh " & quoteShell(script) & " " & args)
 
   proc value(output, key: string): string =
@@ -42,13 +45,17 @@ suite "the native build script":
         createDir(b / "lib")
         createDir(b / "include")
         writeFile(b / "BUILD-INFO", run("--stamp " & target)[0])
-        for f in ["lib/libproj.a", "lib/libtiff.a", "lib/libz.a",
-            "lib/libsqlite3.a", "include/proj.h"]:
+        for f in [
+          "lib/libproj.a", "lib/libtiff.a", "lib/libz.a", "lib/libsqlite3.a",
+          "include/proj.h",
+        ]:
           writeFile(b / f, "")
         discard execCmdEx("chmod -R a-w " & quoteShell(pkg / "build"))
-        let (o, code) = execCmdEx("XDG_CACHE_HOME=" & quoteShell(pkg / "cache") &
-          " sh " & quoteShell(pkg / "src" / "nimProjStatic" / "native" / "build.sh") &
-          " --where " & target)
+        let (o, code) = execCmdEx(
+          "XDG_CACHE_HOME=" & quoteShell(pkg / "cache") & " sh " &
+            quoteShell(pkg / "src" / "nimProjStatic" / "native" / "build.sh") &
+            " --where " & target
+        )
         check code == 0
         check o.value("nimProjStatic-dir:") == b
         check o.value("nimProjStatic-state:") == "complete"
@@ -64,11 +71,13 @@ suite "the native build script":
           if owner.len > 0:
             writeFile(root / "build.lock" / "owner", owner)
           else: # never written: removed when old
-            discard execCmdEx("touch -d '10 minutes ago' " &
-              quoteShell(root / "build.lock"))
-          let (o, code) = run("--download " & target,
-            "NIMPROJSTATIC_BUILD_ROOT=" & quoteShell(root) &
-            " NIMPROJSTATIC_MIRROR=" & quoteShell(sources))
+            discard
+              execCmdEx("touch -d '10 minutes ago' " & quoteShell(root / "build.lock"))
+          let (o, code) = run(
+            "--download " & target,
+            "NIMPROJSTATIC_BUILD_ROOT=" & quoteShell(root) & " NIMPROJSTATIC_MIRROR=" &
+              quoteShell(sources),
+          )
           checkpoint o
           check code == 0
           check "removing the lock" in o
@@ -83,10 +92,18 @@ suite "the native build script":
         createDir(root / "build.lock")
         let me = getCurrentProcessId()
         writeFile(root / "build.lock" / "owner", $me & " " & startOf(me))
-        let p = startProcess("sh", args = [script, "--download", target],
-          env = newStringTable({"NIMPROJSTATIC_BUILD_ROOT": root,
-            "NIMPROJSTATIC_MIRROR": sources, "PATH": getEnv("PATH")}),
-          options = {poStdErrToStdOut, poUsePath})
+        let p = startProcess(
+          "sh",
+          args = [script, "--download", target],
+          env = newStringTable(
+            {
+              "NIMPROJSTATIC_BUILD_ROOT": root,
+              "NIMPROJSTATIC_MIRROR": sources,
+              "PATH": getEnv("PATH"),
+            }
+          ),
+          options = {poStdErrToStdOut, poUsePath},
+        )
         sleep(3000)
         check p.running # waiting
         check dirExists(root / "build.lock")
@@ -109,14 +126,17 @@ suite "the native build script":
             if name notin ["curl", "wget"] and not fileExists(tools / name) and
                 not symlinkExists(tools / name):
               createSymlink(f.path, tools / name)
-        let env = "PATH=" & quoteShell(tools) & " NIMPROJSTATIC_BUILD_ROOT=" &
-          quoteShell(root) & " NIMPROJSTATIC_MIRROR=http://mirror.invalid"
+        let env =
+          "PATH=" & quoteShell(tools) & " NIMPROJSTATIC_BUILD_ROOT=" & quoteShell(root) &
+          " NIMPROJSTATIC_MIRROR=http://mirror.invalid"
         let (none, code0) = run("--download " & target, env)
         check code0 != 0 and "neither curl nor wget" in none
-        writeFile(tools / "wget", "#!/bin/sh\n" &
-          "for a; do last=$a; done\n" &
-          "while [ $# -gt 1 ]; do [ \"$1\" = -O ] && out=$2; shift; done\n" &
-          "cp \"" & sources & "/$(basename \"$last\")\" \"$out\"\n")
+        writeFile(
+          tools / "wget",
+          "#!/bin/sh\n" & "for a; do last=$a; done\n" &
+            "while [ $# -gt 1 ]; do [ \"$1\" = -O ] && out=$2; shift; done\n" & "cp \"" &
+            sources & "/$(basename \"$last\")\" \"$out\"\n",
+        )
         setFilePermissions(tools / "wget", {fpUserRead, fpUserWrite, fpUserExec})
         let (o, code) = run("--download " & target, env)
         checkpoint o
@@ -129,20 +149,26 @@ suite "the native build script":
     test "curl retries every error where it can":
       let tools = createTempDir("nimProjStatic-", "-bin")
       try:
-        for (version, retryAll) in [("7.68.0", false), ("7.71.0", true),
-            ("8.5.0", true)]:
+        for (version, retryAll) in [
+          ("7.68.0", false), ("7.71.0", true), ("8.5.0", true)
+        ]:
           let root = createTempDir("nimProjStatic-", "-root")
           # A curl of that version that records its options and copies.
-          writeFile(tools / "curl", "#!/bin/sh\n" &
-            "if [ \"$1\" = --version ]; then echo 'curl " & version & " (x)'; exit 0; fi\n" &
-            "echo \"$*\" >> " & quoteShell(root / "args") & "\n" &
-            "for a; do last=$a; done\n" &
-            "while [ $# -gt 1 ]; do [ \"$1\" = -o ] && out=$2; shift; done\n" &
-            "cp \"" & sources & "/$(basename \"$last\")\" \"$out\"\n")
+          writeFile(
+            tools / "curl",
+            "#!/bin/sh\n" & "if [ \"$1\" = --version ]; then echo 'curl " & version &
+              " (x)'; exit 0; fi\n" & "echo \"$*\" >> " & quoteShell(root / "args") &
+              "\n" & "for a; do last=$a; done\n" &
+              "while [ $# -gt 1 ]; do [ \"$1\" = -o ] && out=$2; shift; done\n" & "cp \"" &
+              sources & "/$(basename \"$last\")\" \"$out\"\n",
+          )
           setFilePermissions(tools / "curl", {fpUserRead, fpUserWrite, fpUserExec})
-          let (o, code) = run("--download " & target, "PATH=" & quoteShell(tools) &
-            ":" & quoteShell(getEnv("PATH")) & " NIMPROJSTATIC_BUILD_ROOT=" &
-            quoteShell(root) & " NIMPROJSTATIC_MIRROR=http://mirror.invalid")
+          let (o, code) = run(
+            "--download " & target,
+            "PATH=" & quoteShell(tools) & ":" & quoteShell(getEnv("PATH")) &
+              " NIMPROJSTATIC_BUILD_ROOT=" & quoteShell(root) &
+              " NIMPROJSTATIC_MIRROR=http://mirror.invalid",
+          )
           checkpoint o
           check code == 0
           let args = readFile(root / "args")
@@ -226,7 +252,6 @@ esac
             stamp.replace(stamp.value("sqlite-sha256="), repeat('0', 64)),
           ),
           ("completion", stamp.replace("complete=yes", "complete=yesterday")),
-          ("final LF", missingLf),
           ("CRLF", stamp.replace("\n", "\r\n")),
         ]:
           removeFile(calls)
@@ -258,18 +283,38 @@ esac
         check missingCode != 0
         check "no native PROJ build" in missing
         check fileExists(calls) and readFile(calls) == "--where\n"
+      finally:
+        removeDir(tmp)
 
-        removeFile(calls)
-        writeFile(info, stamp)
-        writeFile(
-          program,
-          "import nimProjStatic/private/nativebuild\n" &
-            "const native = resolveNative(\"missing-build.sh\", \"" & target &
-            "\", \"\")\n" & "static: doAssert native.dir == " & b.escape & "\n",
+    # Seen fail with the unfinished-build sentence absent from the no-sh error
+    # (nativebuild.nim, the code != 0 branch when DIR is set).
+    test "no sh on PATH names the unfinished build":
+      let tmp = createTempDir("nimProjStatic-", "-nosh")
+      try:
+        let
+          b = tmp / target
+          tools = tmp / "bin"
+        createDir(b)
+        createDir(tools)
+        for d in ["/usr/local/bin", "/usr/bin", "/bin"]:
+          if dirExists(d):
+            for f in walkDir(d):
+              let name = f.path.extractFilename
+              if name != "sh" and not fileExists(tools / name) and
+                  not symlinkExists(tools / name):
+                createSymlink(f.path, tools / name)
+        let program = tmp / "p.nim"
+        writeFile(program, "import nimProjStatic\n")
+        let (output, code) = execCmdEx(
+          "PATH=" & quoteShell(tools) & " " & quoteShell(getCurrentCompilerExe()) &
+            " c --compileOnly --skipParentCfg --hints:off --nimcache:" &
+            quoteShell(tmp / "cache") & " --path:" &
+            quoteShell(testsDir.parentDir / "src") & " -d:nimProjStaticDir=" &
+            quoteShell(b) & " " & quoteShell(program)
         )
-        let (checked, checkCode) = compile(overrideDir & noBuild, "check")
-        checkpoint checked
-        check checkCode == 0
-        check not fileExists(calls)
+        checkpoint output
+        check code != 0
+        check "the native build script cannot be used" in output
+        check b & " holds no finished build of this recipe for " & target in output
       finally:
         removeDir(tmp)

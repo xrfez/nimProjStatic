@@ -51,8 +51,7 @@ the log and what is missing.
   holds the target, the recipe number and the version and SHA-256 of every source. Those
   fields must match the current recipe and target, and the required files must be present.
   Changing a pinned version or checksum or the recipe number triggers a rebuild.
-  With an explicit output directory, the compile requires the exact stamp, including its
-  final LF. A stamp converted to CRLF is treated as unfinished.
+  A stamp converted to CRLF is treated as unfinished.
 - **Two compiles at once.** The script takes a lock, the directory `build.lock` in the
   parent folder (created atomically, removed on exit, also on a signal), with the pid and
   start time of its owner inside. A lock whose owner is gone (or reused its pid) is removed,

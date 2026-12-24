@@ -36,7 +36,7 @@ proc lastValue(output, key: string): string =
     if line.startsWith(key):
       result = line[key.len .. ^1].strip
 
-proc tailOf(output: string; lines = 40): string =
+proc tailOf(output: string, lines = 40): string =
   let all = output.strip.splitLines
   all[max(0, all.len - lines) .. ^1].join("\n")
 
@@ -82,43 +82,52 @@ proc resolveNative*(script, target, version: string): tuple[dir, error: string] 
   ## The directory with the native build of PROJ `version` for `target`, built
   ## now when it is missing (and building is allowed); otherwise `error` says why not.
   ## With -d:nimProjStaticDir, check the whole stamp without a shell first.
-  when nimProjStaticDir.len > 0 and not checkOnly:
+  ## If it does not match, the script decides (a check does not run it). If the
+  ## script cannot run, `error` also says that directory holds no finished build
+  ## of this recipe for `target`.
+  when nimProjStaticDir.len > 0:
     if completeIn(nimProjStaticDir, script, target):
       return (nimProjStaticDir, "")
   let build = scriptCommand(script, " --quiet", target, nimProjStaticDir)
-  let hint = "run `" & scriptCommand(script, "", target, nimProjStaticDir) &
+  let hint =
+    "run `" & scriptCommand(script, "", target, nimProjStaticDir) &
     "` once (see the README), or compile without -d:nimProjStaticNoAutoBuild"
-  var (output, code) = gorgeEx(scriptCommand(script, " --where", target, nimProjStaticDir))
+  var (output, code) =
+    gorgeEx(scriptCommand(script, " --where", target, nimProjStaticDir))
   when checkOnly:
     # The script did not run (see checkOnly): assume the conventional folder,
     # with no stamp check and no build, so that a check passes without one.
     if code == 0 and output.len == 0:
       return (conventionalDir(script, target), "")
   if code != 0:
-    return ("", "nimProjStatic: the native build script cannot be used:\n" & tailOf(output))
+    var msg = "nimProjStatic: the native build script cannot be used:\n"
+    when nimProjStaticDir.len > 0:
+      msg.add nimProjStaticDir & " holds no finished build of this recipe for " & target &
+        "\n"
+    return ("", msg & tailOf(output))
   result.dir = lastValue(output, "nimProjStatic-dir:")
   if lastValue(output, "nimProjStatic-state:") != "complete":
     if not autoBuild:
-      return ("", "nimProjStatic: no native PROJ build for " & target & " in " &
-        result.dir & " (-d:nimProjStaticNoAutoBuild is set): " & hint)
+      return (
+        "",
+        "nimProjStatic: no native PROJ build for " & target & " in " & result.dir &
+          " (-d:nimProjStaticNoAutoBuild is set): " & hint,
+      )
     echo "nimProjStatic: building PROJ " & version & " (static, database embedded) for " &
       target & " into " & result.dir & ": a few minutes the first time; downloads " &
       "pinned sources (see docs/native-build.md); log: " & result.dir & "/../build-" &
       target & ".log"
     (output, code) = gorgeEx(build)
     if code != 0:
-      return ("", "nimProjStatic: building the native PROJ failed. Needs: cmake (3.16+), " &
-        "a C and a C++17 compiler, curl, and zig for Windows. The end of the build log:\n" &
-        tailOf(output))
+      return (
+        "",
+        "nimProjStatic: building the native PROJ failed. Needs: cmake (3.16+), " &
+          "a C and a C++17 compiler, curl, and zig for Windows. The end of the build log:\n" &
+          tailOf(output),
+      )
     result.dir = lastValue(output, "nimProjStatic-dir:")
   if result.dir.len == 0:
-    return ("", "nimProjStatic: the native build script reported no directory:\n" &
-      tailOf(output))
-  when nimProjStaticDir.len > 0:
-    # The shell's command substitution discards trailing newlines.
-    if not completeIn(result.dir, script, target):
-      result = (
-        "",
-        "nimProjStatic: invalid BUILD-INFO for " & target & " in " & result.dir &
-          ". Remove BUILD-INFO and " & hint,
-      )
+    return (
+      "",
+      "nimProjStatic: the native build script reported no directory:\n" & tailOf(output),
+    )
