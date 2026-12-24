@@ -212,6 +212,9 @@ nim test            # or: nim testRelease
 nim windowsTests    # cross-builds the test programs for Windows (tests/bin/windows)
 ```
 
+Run `nim fmt` from the checkout to format the Nim sources with nph 0.7.0. The Linux x86-64
+test suite checks the formatting.
+
 [contrib/devcontainer](contrib/devcontainer/README.md) is a container that builds and tests this
 package without installing Nim, CMake or a compiler.
 

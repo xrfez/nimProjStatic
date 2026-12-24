@@ -1,5 +1,5 @@
 # A minimal build-and-test environment for nimProjStatic: what its CI uses, nothing more.
-# Ubuntu 24.04, gcc, CMake and Ninja, Nim, and zig for the Windows cross-build.
+# Ubuntu 24.04, gcc, CMake and Ninja, Nim, nph, and zig for the Windows cross-build.
 # See README.md in this folder. tests/tcontainer.nim keeps it in step with .github/workflows/ci.yml.
 FROM ubuntu:24.04
 
@@ -33,8 +33,20 @@ RUN case "$(dpkg --print-architecture)" in \
  && mkdir -p /opt/zig && tar -xJf /tmp/zig.tar.xz -C /opt/zig --strip-components=1 && rm /tmp/zig.tar.xz
 ENV PATH=/opt/nim/bin:/opt/zig:$PATH
 
+# nph formats Nim sources. The 0.7.0 arm64 archive contains an x86-64 executable.
+ARG NPH_VERSION=0.7.0
+ARG NPH_SHA256=1a01337e704e18471cf5d584547ff82ce92cb54df1e44b25c5027c73cc67479f
+RUN if [ "$(dpkg --print-architecture)" = amd64 ]; then \
+      curl -fsSL -o /tmp/nph.tar.gz "https://github.com/arnetheduck/nph/releases/download/v${NPH_VERSION}/nph-linux_x64.tar.gz" \
+      && echo "${NPH_SHA256}  /tmp/nph.tar.gz" | sha256sum --check --strict - \
+      && tar -xzf /tmp/nph.tar.gz -C /usr/local/bin --no-same-owner nph && rm /tmp/nph.tar.gz \
+      && nph --version; \
+    fi
+
 # A user of its own (Ubuntu 24.04's image has `ubuntu` at 1000: replaced).
 RUN (userdel -r ubuntu 2>/dev/null || true) \
  && groupadd -o --gid "${USER_GID}" "${USERNAME}" \
  && useradd -o --uid "${USER_UID}" --gid "${USER_GID}" -m -s /bin/bash "${USERNAME}"
+# Git needs to trust a checkout on a Windows drive, which can appear owned by root here.
+RUN git config --system --add safe.directory '*'
 USER ${USERNAME}

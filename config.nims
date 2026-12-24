@@ -52,3 +52,6 @@ task docs, "Generate the HTML documentation into htmldocs/":
 
 task apidoc, "Write docs/api.md from the doc comments":
   selfExec "r --skipParentCfg --path:src tools/apidoc.nim"
+
+task fmt, "Format the Nim sources with nph 0.7.0":
+  exec "nph config.nims nimProjStatic.nimble src tests tools"

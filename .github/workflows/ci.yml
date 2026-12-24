@@ -14,6 +14,8 @@ concurrency:
 env:
   NIM_VERSION: '2.4.2'
   ZIG_VERSION: '0.17.1'
+  NPH_VERSION: '0.7.0'
+  NPH_SHA256: '1a01337e704e18471cf5d584547ff82ce92cb54df1e44b25c5027c73cc67479f'
 
 jobs:
   linux:
@@ -40,6 +42,14 @@ jobs:
       # runner's first compile it would be silent for minutes).
       - name: Build PROJ (when not cached)
         run: sh src/nimProjStatic/native/build.sh
+
+      - name: Install nph for the format guard
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/nph.tar.gz" "https://github.com/arnetheduck/nph/releases/download/v${NPH_VERSION}/nph-linux_x64.tar.gz"
+          echo "${NPH_SHA256}  $RUNNER_TEMP/nph.tar.gz" | sha256sum --check --strict -
+          mkdir -p "$HOME/.local/bin"
+          tar -xzf "$RUNNER_TEMP/nph.tar.gz" -C "$HOME/.local/bin" nph
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: Run the test suite
         run: nim test
@@ -75,6 +85,14 @@ jobs:
 
       - name: Build PROJ with gcc 14 (when not cached)
         run: sh src/nimProjStatic/native/build.sh
+
+      - name: Install nph for the format guard
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/nph.tar.gz" "https://github.com/arnetheduck/nph/releases/download/v${NPH_VERSION}/nph-linux_x64.tar.gz"
+          echo "${NPH_SHA256}  $RUNNER_TEMP/nph.tar.gz" | sha256sum --check --strict -
+          mkdir -p "$HOME/.local/bin"
+          tar -xzf "$RUNNER_TEMP/nph.tar.gz" -C "$HOME/.local/bin" nph
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: Run the test suite with gcc 14
         run: nim c --skipParentCfg -r --hints:off -o:tests/bin/tester tests/tester.nim --gcc.exe:gcc-14 --gcc.linkerexe:gcc-14

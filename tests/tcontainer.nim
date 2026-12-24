@@ -1,5 +1,5 @@
 # contrib/devcontainer, the container for people who use this repository, keeps
-# up with CI: the same Nim and zig as ci.yml's top-level `env:`, every system
+# up with CI: the same Nim, zig and nph as ci.yml's top-level `env:`, every system
 # package CI installs (a line of ci.yml that ends in `# container: not needed`
 # is left out), the READMEs name what is there, and CI builds it. CI's job
 # `container` proves that the image builds and that the suite passes in it.
@@ -12,7 +12,9 @@
 # under a different top-level one, a commented-out `apt-get install` split on
 # `&&`, and a link to contrib/devcontainer/README.md.old. Broke one guard at a
 # time: envValue's top-level `env:` gate, installed's comment strip before the
-# command split, and linksTo's destination boundary.
+# command split, and linksTo's destination boundary. Also seen to fail with
+# a different nph version in the Dockerfile and with docker build appearing
+# only after an inline comment marker in ci.yml.
 
 import std/unittest
 
@@ -67,8 +69,8 @@ suite "the container":
       ci = readFile(root / ".github" / "workflows" / "ci.yml")
       nim = dockerfile.value("ARG NIM_VERSION=")
 
-    test "Nim and zig are CI's":
-      for name in ["NIM_VERSION", "ZIG_VERSION"]:
+    test "Nim, zig and nph are CI's":
+      for name in ["NIM_VERSION", "ZIG_VERSION", "NPH_VERSION"]:
         let
           theirs = ci.envValue(name & ":")
           ours = dockerfile.value("ARG " & name & "=")
@@ -128,7 +130,7 @@ suite "the container":
     test "CI builds it":
       var built = false
       for line in ci.splitLines:
-        let l = line.strip
-        if not l.startsWith("#") and "docker build" in l and "contrib/devcontainer" in l:
-          built = true
+        let command = line.split('#', 1)[0]
+        built =
+          built or ("docker build" in command and "contrib/devcontainer" in command)
       doAssert built, "add `docker build ... contrib/devcontainer` to a job of ci.yml"
