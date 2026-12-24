@@ -452,7 +452,7 @@ operation's reference epoch). Here:
 
 * every transform returns (arrays) or records (`lastOutcome`, points) an
   `Outcome`: how many points failed, how many went through a ballpark
-  operation, through an operation outside its area of use, through a
+  operation, outside the operation's or either CRS's area of use, through a
   time-dependent one without an epoch, kept their height untransformed,
   or used an operation of unknown accuracy, and the worst stated accuracy
   used; the array forms can also give the operation used for each point;
@@ -539,6 +539,10 @@ Outcome = object
                              ## computed as PROJ does): transformed so, or refused
                              ## (`allowBallpark = false` where PROJ chose that
                              ## operation as its last resort, `refuseOutsideArea`)
+  outsideCrs*: int ## transformed outside the stated area of use of the source or target
+                   ## CRS, once per point. Uses the horizontal part of a compound CRS and
+                   ## the base of a bound CRS. Areas that are unstated or cover the world
+                   ## are unbounded.
   noEpoch*: int ## by a time-dependent operation, without an epoch: at the
                 ## operation's reference epoch
   heightUntransformed*: int  ## a height out that is the height in, not a
@@ -1047,6 +1051,7 @@ func isClean(o: Outcome): bool
 
 No point failed, and none went through a ballpark operation, an
 operation outside its area of use, a time-dependent one without an
-epoch, or one of unknown accuracy, nor kept an untransformed height.
+epoch, or one of unknown accuracy. Every transformed point is within the
+areas of both CRS where they can be judged and has no untransformed height.
 
 Raises nothing.

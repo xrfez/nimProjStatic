@@ -11,9 +11,8 @@ are fixed when you compile: PROJ 9.9.0, EPSG dataset v13.102.
   needs a grid file that is not there. NAD27 to NAD83 in Texas without `us_noaa_conus.tif`
   differs by 2.18 m at the test point
   ([tests/tgrids.nim](tests/tgrids.nim)). Every transform tells which operation it used and
-  its stated accuracy, and flags ballpark results, points outside the operation's (not the
-  CRS's) area of use, missing epochs
-  and untransformed heights. It also names the better operations a missing grid keeps out, and
+  its stated accuracy, and flags ballpark results, points outside the area of use of the
+  operation or either CRS, missing epochs and untransformed heights. It also names the better operations a missing grid keeps out, and
   where. The operation reported is checked point by point against PROJ's own record
   ([tests/tsweep.nim](tests/tsweep.nim)).
 - **It reads only what you name.** Grids come from directories you give at run time. Network

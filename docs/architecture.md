@@ -12,8 +12,9 @@ All paths are below `src/`. `nimProjStatic.nim` imports and re-exports the publi
 | public | `nimProjStatic/errors` | the exception types |
 | public | `nimProjStatic/context` | `newProjContext`, grid directories, versions |
 | public | `nimProjStatic/crs` | `newCrs`, axes, WKT, comparison |
-| public | `nimProjStatic/transform` | `Transformer`, `Outcome`, the reports |
+| public | `nimProjStatic/transform` | `Transformer`, `Outcome`, the reports, re-exports `LonLatBox` |
 | public | `nimProjStatic/catalog` | `crsCatalog` |
+| private | `private/box` | `LonLatBox` and geographic box operations |
 | private | `private/core` | the handle types and their hooks, PROJ errors to exceptions, file access |
 | private | `private/abi` | the raw binding of `proj.h` and the link flags |
 | private | `private/nativebuild` | finds or builds the native libraries, at compile time |

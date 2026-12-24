@@ -21,10 +21,10 @@
   `epochs` (one per point, with `zs`). A time-dependent operation without one runs at its
   reference epoch, and `Outcome.noEpoch` counts the point. A CRS cannot carry a coordinate
   epoch: a definition such as "ITRF2014@2010.0" is refused.
-- **A CRS's own area.** `outsideArea` and `refuseOutsideArea` judge the area of the operation
-  used, not of the CRS. A map projection alone, such as WGS 84 to UTM, has the world as its
-  area, so a point far outside the zone is not flagged. The zone's area is in
-  [`CrsInfo.area`](guide/find-a-crs.md#searching-the-list).
+- **A CRS's own area.** `outsideCrs` flags a successful transform outside the stated area of
+  either CRS. This catches points far outside a UTM zone even when PROJ's projection operation
+  has a worldwide area. `outsideArea` and `refuseOutsideArea` apply to the operation used.
+  See [how CRS areas are checked](accuracy.md#per-call-the-outcome).
 - **Codes.** A CRS without an identifier is not matched to one.
 - **Database.** PROJ 9.9.0 with EPSG dataset v13.102, fixed when you compile. A newer code
   needs a newer version of this package. `ctx.databaseMetadata("EPSG.VERSION")` tells which
@@ -109,7 +109,7 @@ discard t.transform(Coord(x: -99.5, y: 30.5)) # longitude first
 
 # A point outside the area of use. Wrong: taking any result as good.
 discard t.transform(Coord(x: 10.0, y: 50.0)) # Europe, outside WGS 84 / UTM zone 14N
-doAssert t.lastOutcome.isClean # not flagged: check the CRS's area yourself
+doAssert t.lastOutcome.outsideCrs == 1 and not t.lastOutcome.isClean
 let shift =
   ctx.newTransformer("EPSG:4267", "EPSG:4269", refuseOutsideArea = true,
     allowBallpark = false)

@@ -28,13 +28,14 @@ Every array transform returns an `Outcome`; a point transform records one (`last
 | `points`, `failed` | in the call; not transformed (+Inf or NaN out, or an exception) |
 | `ballpark` | transformed by a ballpark operation |
 | `outsideArea` | outside the stated area of use of the operation used; refused, and failed too, with `allowBallpark = false` where that was PROJ's last resort, or with `refuseOutsideArea` |
+| `outsideCrs` | transformed outside the stated area of use of the source or target CRS, once per point |
 | `noEpoch` | through a time-dependent operation, with no epoch given (`Coord.t`, `epoch`, `epochs`) |
 | `heightUntransformed` | with a height out that is the height in (`Transformer.heightUntransformed`) |
 | `unknownAccuracy` | through an operation whose accuracy is not stated |
 | `worstAccuracy` | the worst stated accuracy, in metres, of the operations used |
 | `operation`, `mixed` | the index in `candidates` of the operation every point used, or `mixed` |
 
-`isClean` is true when there is nothing to tell. The array forms with a `used` array give the
+`isClean` requires both area counts and the other warning and failure counts to be zero. The array forms with a `used` array give the
 operation of each point (an index in `candidates`, -1 for a point that failed or was refused,
 -2 for an operation not among the candidates, which is not seen: PROJ chooses from the same
 search); `lastUsedOperation` is the last point's (none when it failed).
@@ -52,6 +53,14 @@ unbounded, as in PROJ). When PROJ found more than one operation, it chooses by t
 so an operation used outside its box is PROJ's last resort; `allowBallpark = false` refuses
 those points. When PROJ found one operation, it uses it everywhere and looks at no area: such
 points count in `outsideArea` but are refused only with `refuseOutsideArea = true`.
+
+`outsideCrs` uses the two CRS areas from PROJ, with the horizontal part of a compound CRS and
+the base of a bound CRS. Unstated and worldwide areas are unbounded. If only one side is in
+longitude and latitude in degrees from Greenwich, both areas are checked there. If both sides
+are in those coordinates, each area is checked on its own side. Otherwise, for projected CRS
+with east and north axes, the check uses the bounding box in the CRS's own coordinates and
+confirms any miss in degrees. Points inside these projected boxes may lie outside the actual
+area. Uncheckable sides are skipped. `refuseOutsideArea` applies to the operation's area.
 
 ## Per place: better operations a missing grid keeps out
 

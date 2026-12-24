@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- `Outcome.outsideCrs` counts successfully transformed points outside the area of either CRS.
+  A nonzero count makes `isClean` false.
+
 ## 0.2.0
 
 - The first compile prints the native build log's path in the build root, including with `-d:nimProjStaticDir`.

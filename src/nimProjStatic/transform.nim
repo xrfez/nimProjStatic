@@ -23,7 +23,7 @@
 ##
 ## * every transform returns (arrays) or records (`lastOutcome`, points) an
 ##   `Outcome`: how many points failed, how many went through a ballpark
-##   operation, through an operation outside its area of use, through a
+##   operation, outside the operation's or either CRS's area of use, through a
 ##   time-dependent one without an epoch, kept their height untransformed,
 ##   or used an operation of unknown accuracy, and the worst stated accuracy
 ##   used; the array forms can also give the operation used for each point;
@@ -95,6 +95,11 @@ type
       ## computed as PROJ does): transformed so, or refused
       ## (`allowBallpark = false` where PROJ chose that
       ## operation as its last resort, `refuseOutsideArea`)
+    outsideCrs*: int
+      ## transformed outside the stated area of use of the source or target
+      ## CRS, once per point. Uses the horizontal part of a compound CRS and
+      ## the base of a bound CRS. Areas that are unstated or cover the world
+      ## are unbounded.
     noEpoch*: int
       ## by a time-dependent operation, without an epoch: at the
       ## operation's reference epoch
@@ -126,18 +131,29 @@ type
     lonLat: array[2, OpHandle] # source, target -> longitude, latitude
     lonLatMade: array[2, bool]
     boxes: array[2, seq[CrsBox]] # per candidate: its area in source, target
+    crsAreas: array[2, CrsArea] # the source's and target's own areas
     ops: seq[Operation] # the candidates: what PROJ holds, then the full search
     better: seq[Operation] # betterAnywhere, once complete
     complete: bool # the full search has run
     knownFound: int # how many operations PROJ's full search found
 
   CrsBox = object
-    # An operation's area of use in a CRS's own coordinates, as PROJ
+    # An area of use in a CRS's own coordinates, as PROJ
     # computes it to choose operations (src/crs_to_crs.cpp, reproject_bbox):
     # one box, or two when the area crosses the antimeridian.
     made: bool
     n: int
     box: array[2, array[4, float]] # minx, miny, maxx, maxy
+
+  CrsAreaKind {.pure.} = enum
+    unchecked
+    sourceDegrees
+    targetDegrees
+    projectedArea
+
+  CrsArea = object
+    kind: CrsAreaKind
+    geographic, projected: CrsBox
 
   Transformer* = object
     ## Transforms coordinates from one CRS to another, through the operation
@@ -213,13 +229,18 @@ proc gridsOf(c: CtxRef, op: ptr PJ): seq[GridUse] =
         directDownload: direct != 0,
       )
 
+proc statedArea(c: CtxRef, pj: ptr PJ, name: ptr ptr ConstChar): Option[LonLatBox] =
+  var w, s, e, n: cdouble
+  let hasArea =
+    proj_get_area_of_use(c.handle, pj, addr w, addr s, addr e, addr n, name) != 0
+  # PROJ gives -1000 for a bound it does not know.
+  if hasArea and w > -1000 and s > -1000 and e > -1000 and n > -1000:
+    result = some(LonLatBox(west: w, south: s, east: e, north: n))
+
 proc operationOf(c: CtxRef, op: ptr PJ): Operation =
   let acc = proj_coordoperation_get_accuracy(c.handle, op)
-  var w, s, e, n: cdouble
   var areaName: ptr ConstChar
-  let hasArea =
-    proj_get_area_of_use(c.handle, op, addr w, addr s, addr e, addr n, addr areaName) !=
-    0
+  let area = statedArea(c, op, addr areaName)
   result = Operation(
     name: cstr(proj_get_name(op)),
     definition:
@@ -235,10 +256,8 @@ proc operationOf(c: CtxRef, op: ptr PJ): Operation =
       proj_coordoperation_requires_per_coordinate_input_time(c.handle, op) != 0,
     grids: gridsOf(c, op),
     areaName: cstr(areaName),
+    area: area,
   )
-  # PROJ gives -1000 for a bound it does not know.
-  if hasArea and w > -1000 and s > -1000 and e > -1000 and n > -1000:
-    result.area = some(LonLatBox(west: w, south: s, east: e, north: n))
   c.clearLog() # a pipeline PROJ cannot write is logged, and is not a failure
 
 func hasName(ops: seq[Operation], name: string): bool =
@@ -463,6 +482,21 @@ proc completeSearch(
 
 # ------------------------------------------------------------ creating --
 
+proc horizontal(c: CtxRef, crs: Crs): Crs =
+  let kind = proj_get_type(crs.pj)
+  if kind == PJ_TYPE_COMPOUND_CRS:
+    let sub = proj_crs_get_sub_crs(c.handle, crs.pj, 0)
+    if sub != nil:
+      result = horizontal(c, toCrs(c, sub))
+  elif kind == PJ_TYPE_BOUND_CRS:
+    let base = proj_get_source_crs(c.handle, crs.pj)
+    if base != nil:
+      result = horizontal(c, toCrs(c, base))
+  else:
+    result = crs
+
+proc prepareCrsAreas(t: Transformer) {.gcsafe, raises: [ProjThreadError].}
+
 proc newTransformer*(
     source, target: Crs,
     area = none(LonLatBox),
@@ -591,6 +625,7 @@ proc newTransformer*(
     fixed: fixed,
     st: st,
   )
+  result.prepareCrsAreas()
 
 proc newTransformer*(
     ctx: ProjContext,
@@ -818,7 +853,9 @@ func normalLon(lon: float): float =
 proc lonLatOpOf(t: Transformer, side: int): ptr PJ =
   let st = t.st
   if not st.lonLatMade[side]:
-    st.lonLat[side] = lonLatOp(t.h.ctx, t.normal[side])
+    let crs = horizontal(t.h.ctx, t.normal[side])
+    if not crs.isNil:
+      st.lonLat[side] = lonLatOp(t.h.ctx, crs)
     st.lonLatMade[side] = true
   st.lonLat[side].pj
 
@@ -863,37 +900,111 @@ proc reproject(t: Transformer, side: int, w, s, e, n: float): array[4, float] =
               max(result[3], r.v[1]),
             ]
 
+proc boxOf(t: Transformer, a: LonLatBox, side: int, geographic: bool): CrsBox =
+  result = CrsBox(made: true)
+  let (a1, a2) = parts(a)
+  result.n = 1
+  result.box[0] = [a1.west, a1.south, a1.east, a1.north]
+  if a2.isSome:
+    let p = a2.get
+    result.box[1] = [p.west, p.south, p.east, p.north]
+    result.n = 2
+  if not geographic:
+    for k in 0 ..< result.n:
+      let r = result.box[k]
+      result.box[k] = t.reproject(side, r[0], r[1], r[2], r[3])
+
 proc boxOf(t: Transformer, i, side: int): lent CrsBox =
   let st = t.st
   if st.boxes[side].len < st.ops.len:
     st.boxes[side].setLen st.ops.len
   if not st.boxes[side][i].made:
-    let a = st.ops[i].areaOf
-    var b = CrsBox(made: true)
-    if a == world:
-      # PROJ does not bound the world (reproject_bbox, and trans.cpp for a
-      # geocentric CRS): a latitude of 91 is in it.
-      b.box[0] = [-Inf, -Inf, Inf, Inf]
-      b.n = 1
-    elif t.geocentric[side] or t.degrees[side]:
-      # PROJ compares a geocentric point's longitude, latitude; for a CRS in
-      # longitude, latitude degrees its reprojection changes nothing.
-      let (a1, a2) = parts(a)
-      b.box[0] = [a1.west, a1.south, a1.east, a1.north]
-      b.n = 1
-      if a2.isSome:
-        b.box[1] = [a2.get.west, a2.get.south, a2.get.east, a2.get.north]
-        b.n = 2
-    elif a.west <= a.east:
-      b.box[0] = t.reproject(side, a.west, a.south, a.east, a.north)
-      b.n = 1
-    else:
-      b.box[0] = t.reproject(side, a.west, a.south, 180, a.north)
-      b.box[1] = t.reproject(side, -180, a.south, a.east, a.north)
-      b.n = 2
-    st.boxes[side][i] = b
+    st.boxes[side][i] =
+      t.boxOf(st.ops[i].areaOf, side, t.geocentric[side] or t.degrees[side])
     t.h.ctx.clearLog()
   st.boxes[side][i]
+
+const areaTolerance = 1e-9 # degrees, for round-trip error at an edge
+
+proc prepareCrsAreas(t: Transformer) =
+  let c = t.h.ctx
+  let own = [horizontal(c, t.source), horizontal(c, t.target)]
+  let normal = [horizontal(c, t.normal[0]), horizontal(c, t.normal[1])]
+  var degrees = t.degrees
+  for side in 0 .. 1:
+    if not normal[side].isNil:
+      if normal[side].pj != t.normal[side].pj:
+        degrees[side] = isLonLatDegrees(c, normal[side], t.axes[side])
+  for side in 0 .. 1:
+    if not own[side].isNil:
+      let a = statedArea(c, own[side].pj, nil).get(world)
+      if a != world:
+        let axes = t.axes[side]
+        var kind = unchecked
+        if degrees[0] or degrees[1]:
+          # Use a degree side for both areas when only one is available.
+          # With two, use each CRS's own longitude and latitude.
+          kind =
+            if degrees[0] and (side == 0 or not degrees[1]):
+              sourceDegrees
+            else:
+              targetDegrees
+        elif not normal[side].isNil:
+          # With neither side in degrees, compare each projected side in
+          # its own coordinates. Other axes can lack a usable 2D box.
+          if proj_get_type(normal[side].pj) == PJ_TYPE_PROJECTED_CRS and axes.len >= 2 and
+              axes[0].direction == "east" and axes[1].direction == "north":
+            kind = projectedArea
+        if kind != unchecked:
+          var b = t.boxOf(a, side, true)
+          for k in 0 ..< b.n:
+            b.box[k][0] -= areaTolerance
+            b.box[k][1] -= areaTolerance
+            b.box[k][2] += areaTolerance
+            b.box[k][3] += areaTolerance
+          t.st.crsAreas[side] = CrsArea(kind: kind, geographic: b)
+          if kind == projectedArea:
+            t.st.crsAreas[side].projected = t.boxOf(a, side, false)
+  c.clearLog()
+
+func contains(r: array[4, float], x, y: float): bool {.inline.} =
+  x >= r[0] and x <= r[2] and y >= r[1] and y <= r[3]
+
+func contains(b: CrsBox, x, y: float): bool {.inline.} =
+  b.box[0].contains(x, y) or (b.n == 2 and b.box[1].contains(x, y))
+
+func coversWrapped(b: CrsBox, x, y: float): bool {.noinline.} =
+  let lon = normalLon(x)
+  (lon != x and b.contains(lon, y)) or
+    (180 - abs(lon) <= areaTolerance and b.contains(-lon, y))
+
+func coversDegrees(b: CrsBox, x, y: float): bool {.inline.} =
+  b.contains(x, y) or b.coversWrapped(x, y)
+
+proc outsideProjected(t: Transformer, side: int, point: PJ_COORD): bool {.noinline.} =
+  template a(): untyped =
+    t.st.crsAreas[side]
+
+  if not a.projected.contains(point.v[0], point.v[1]):
+    # A sampled projected box can miss an extremum. Confirm a miss in
+    # degrees before reporting it. An unavailable inverse cannot prove it.
+    var lon, lat: float
+    if t.lonLat(side, point, lon, lat):
+      result = not a.geographic.coversDegrees(lon, lat)
+
+template outsideCrs(
+    t: Transformer, side, inputSide: static int, input, output: PJ_COORD
+): bool =
+  case t.st.crsAreas[side].kind
+  of unchecked:
+    false
+  of sourceDegrees, targetDegrees:
+    if (t.st.crsAreas[side].kind == sourceDegrees) == (inputSide == 0):
+      not t.st.crsAreas[side].geographic.coversDegrees(input.v[0], input.v[1])
+    else:
+      not t.st.crsAreas[side].geographic.coversDegrees(output.v[0], output.v[1])
+  of projectedArea:
+    t.outsideProjected(side, if side == inputSide: input else: output)
 
 proc inArea(t: Transformer, i, side: int, c: PJ_COORD): bool =
   # The point c, in the CRS of side, is within candidate i's area of use as
@@ -978,10 +1089,15 @@ proc identify(t: Transformer): int =
     result = st.current
 
 proc onePoint(
-    t: Transformer, dir: PJ_DIRECTION, c: var PJ_COORD, hasZ: bool, o: var Outcome
+    t: Transformer,
+    dir: static PJ_DIRECTION,
+    c: var PJ_COORD,
+    hasZ: bool,
+    o: var Outcome,
 ): int =
   # Transforms c in place and records it in o; returns the candidate used,
   # -1 when it failed or was refused, -2 for one not among the candidates.
+  # Direction is fixed for the call, including which input and output to judge.
   let input = c
   inc o.points
   track(t.h.ctx):
@@ -992,10 +1108,17 @@ proc onePoint(
   if not (finite(c.v[0]) and finite(c.v[1]) and finite(c.v[2])):
     inc o.failed
     return -1
+  const inputSide = ord(dir == PJ_INV)
   result = used
   if result >= 0:
     let op = addr t.st.ops[result]
-    if not t.inArea(result, (if dir == PJ_FWD: 0 else: 1), input):
+    let inOperation =
+      if op[].areaOf == world:
+        # PROJ treats worldwide and unstated areas as unbounded.
+        t.geocentric[inputSide] or not (input.v[0].isNaN or input.v[1].isNaN)
+      else:
+        t.inArea(result, inputSide, input)
+    if not inOperation:
       inc o.outsideArea
       if t.refuseOutside or (not t.allowBallpark and t.areaJudged):
         c.v = [Inf, Inf, Inf, input.v[3]]
@@ -1011,8 +1134,9 @@ proc onePoint(
       o.worstAccuracy = op.accuracy
   else:
     inc o.unknownAccuracy
-  if hasZ and t.up[if dir == PJ_FWD: 1 else: 0] and
-      not t.third[if dir == PJ_FWD: 0 else: 1]:
+  if t.outsideCrs(0, inputSide, input, c) or t.outsideCrs(1, inputSide, input, c):
+    inc o.outsideCrs
+  if hasZ and t.up[1 - inputSide] and not t.third[inputSide]:
     inc o.heightUntransformed
   if o.operation == -1 and not o.mixed and o.points - o.failed == 1:
     o.operation = result
@@ -1020,7 +1144,7 @@ proc onePoint(
     o.mixed = true
     o.operation = -1
 
-proc transformPoint(t: Transformer, p: Coord, dir: PJ_DIRECTION): Coord =
+proc transformPoint(t: Transformer, p: Coord, dir: static PJ_DIRECTION): Coord =
   let ctx = t.ctxChecked
   ctx.clearLog()
   proj_errno_reset(t.h.pj)
@@ -1095,7 +1219,7 @@ proc lastUsedOperation*(t: Transformer): Option[Operation] =
 
 proc transformArrays(
     t: Transformer,
-    dir: PJ_DIRECTION,
+    dir: static PJ_DIRECTION,
     x, y: var openArray[float],
     z: ptr UncheckedArray[float],
     nz: int,
@@ -1271,6 +1395,7 @@ proc inverse*(
 func isClean*(o: Outcome): bool =
   ## No point failed, and none went through a ballpark operation, an
   ## operation outside its area of use, a time-dependent one without an
-  ## epoch, or one of unknown accuracy, nor kept an untransformed height.
-  o.failed == 0 and o.ballpark == 0 and o.outsideArea == 0 and o.noEpoch == 0 and
-    o.heightUntransformed == 0 and o.unknownAccuracy == 0
+  ## epoch, or one of unknown accuracy. Every transformed point is within the
+  ## areas of both CRS where they can be judged and has no untransformed height.
+  o.failed == 0 and o.ballpark == 0 and o.outsideArea == 0 and o.outsideCrs == 0 and
+    o.noEpoch == 0 and o.heightUntransformed == 0 and o.unknownAccuracy == 0
