@@ -1,0 +1,18 @@
+# nimProjStatic: where to read what
+
+For people and for coding agents. Start here, read the one page your task needs.
+
+| You want to | Read |
+|---|---|
+| use it for the first time; know about axes, threads, errors and what a program gets | [guide/getting-started.md](guide/getting-started.md) |
+| build a Windows program from Linux | [guide/windows.md](guide/windows.md) |
+| look up a function, a type or what it raises | [api.md](api.md) |
+| understand the accuracy report, its cost, or whether an operation is the best | [accuracy.md](accuracy.md) |
+| build PROJ yourself, share a build, use your own SQLite | [native-build.md](native-build.md) |
+| know the licences and the EPSG terms of use | [THIRD-PARTY.md](../THIRD-PARTY.md) |
+| work on the package without installing its tools | [the container](../contrib/devcontainer/README.md) |
+
+`nim docs`, in a checkout, writes the API reference as HTML into `htmldocs/`.
+
+The `nim` examples in these pages are whole programs: copy one and it runs. The test suite
+runs them. A block that is only a piece of a program is marked `nim fragment` in the source.

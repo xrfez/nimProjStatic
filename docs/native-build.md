@@ -34,7 +34,7 @@ Compiling a program that imports `nimProjStatic` runs the script by itself when 
 libraries for the target are missing, at compile time (`private/nativebuild.nim`, from
 `private/abi.nim`). The target comes from the compile flags, not the machine: Linux
 (x86-64 or aarch64, as `--cpu` says, on a machine of that kind), or Windows x86-64 with
-`--os:windows` and zig (see the README). The compiler prints one line saying what it builds
+`--os:windows` and zig (see [building for Windows](guide/windows.md)). The compiler prints one line saying what it builds
 and where the log is (`build-<target>.log`); a failed build stops the compile with the end of
 the log and what is missing.
 
@@ -62,9 +62,9 @@ the log and what is missing.
   naming the command, as before. `nim buildNative` and `nim buildNativeWindows` run the
   same script in the foreground.
 
-What the first compile needs: `sh`, `curl` or `wget`, `sha256sum` (or `shasum`), CMake
-3.16 or newer, a C compiler and a C++17 compiler (`cc`, `c++`, or `$CC`, `$CXX`), and for the
-Windows target zig. It downloads about 15 MB of pinned source archives from `github.com`
+The tools it needs are listed under
+[the first compile](guide/getting-started.md#the-first-compile); Ninja is used when present.
+Nothing is built by `nimble install`, only by the first compile that needs it. It downloads about 15 MB of pinned source archives from `github.com`
 (PROJ, zlib), `www.sqlite.org` (SQLite) and `download.osgeo.org` (libtiff; PROJ's
 `download.osgeo.org`, zlib's `zlib.net/fossils` and SQLite's mirrors `www2.sqlite.org` and
 `www3.sqlite.org` are the further addresses tried; libtiff has one official site), each
@@ -74,12 +74,48 @@ minute) and retries on every error where it can (curl 7.71 and newer).
 `--download` fetches and checks the archives only, to build later without the network.
 Measured on a 32-core machine, with the archives already downloaded: 1 min 32 s to
 1 min 41 s for Linux x86-64 (7 CPU-minutes, so about 8 minutes on 4 cores), 55 to 92 s for
-Windows. Every later compile only reads the finished `BUILD-INFO`.
+Windows. It takes about 0.5 GB of disk while building and leaves 25 MB (Linux) or 75 MB
+(Windows) of libraries. Every later compile only reads the finished `BUILD-INFO`.
 
 Paths of the build machine are kept out of the libraries: the script passes
 `-ffile-prefix-map` and `-fdebug-prefix-map` for its build folder and `-g0`. The Windows
 archives still name their object files with the full build path in the archive's member
 table; that table is not linked into programs.
+
+## Running it yourself
+
+In this repository:
+
+```sh
+nim buildNative          # this machine: build/linux-x86_64 (on x86-64)
+nim buildNativeWindows   # build/windows-x86_64, with zig
+```
+
+In a project that uses this package, run the script:
+
+```sh
+# Nimble (installed packages keep only src/, so the script is under nimProjStatic/):
+sh "$(nimble path nimProjStatic)/nimProjStatic/native/build.sh"
+sh "$(nimble path nimProjStatic)/nimProjStatic/native/build.sh" windows-x86_64
+# Atlas or a checkout in deps/:
+sh deps/nimProjStatic/src/nimProjStatic/native/build.sh
+```
+
+## One build for several projects
+
+Give the script an output directory and compile with `-d:nimProjStaticDir=<that directory>`:
+
+```sh
+sh .../native/build.sh linux-x86_64 ~/opt/nimProjStatic/linux-x86_64
+nim c -d:nimProjStaticDir=$HOME/opt/nimProjStatic/linux-x86_64 app.nim
+```
+
+When several checkouts of this package share an output directory:
+
+- **Let one of them write it at a time.** The build lock is beside each checkout's own
+  downloads, not in the output directory, so it does not keep two checkouts apart.
+- **Use package versions with the same pinned sources** (and the same recipe number). Otherwise
+  the stamp never matches both, and each rebuilds the directory in its turn.
 
 ## The program's own SQLite
 
