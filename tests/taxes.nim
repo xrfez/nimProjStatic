@@ -33,8 +33,9 @@ suite "axes":
     check abs(q.x - 4_321_000.0) < 1e-6 and abs(q.y - 3_210_000.0) < 1e-6
 
   test "south- and west-oriented, or grads: refused unless asked for":
-    for (source, target, what) in [("EPSG:4326", "EPSG:2065", "east, north"),
-        ("EPSG:4807", "EPSG:4326", "grad")]:
+    for (source, target, what) in [
+      ("EPSG:4326", "EPSG:2065", "east, north"), ("EPSG:4807", "EPSG:4326", "grad")
+    ]:
       try:
         discard ctx.newTransformer(source, target)
         checkpoint source & " -> " & target & " accepted"

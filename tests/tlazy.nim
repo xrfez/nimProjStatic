@@ -6,16 +6,22 @@ import nimProjStatic
 import nimProjStatic/private/core # the count of full searches
 import fixtures
 
-const pairs = [("EPSG:4267", "EPSG:4269", -170.0, 20.0, 10.0, 75.0),
+const pairs = [
+  ("EPSG:4267", "EPSG:4269", -170.0, 20.0, 10.0, 75.0),
   ("EPSG:32039", "EPSG:2277", -3e6, 8e6, -2e6, 6e6),
-  ("EPSG:4979", "EPSG:9518", -180.0, 180.0, -80.0, 80.0)]
+  ("EPSG:4979", "EPSG:9518", -180.0, 180.0, -80.0, 80.0),
+]
 
 proc points(x0, x1, y0, y1: float): (seq[float], seq[float], seq[float]) =
   # Back and forth over a box, so that the operations change often.
   const n = 30
   for i in 0 ..< n:
     for j in 0 ..< n:
-      let jj = if i mod 2 == 0: j else: n - 1 - j
+      let jj =
+        if i mod 2 == 0:
+          j
+        else:
+          n - 1 - j
       result[0].add x0 + (x1 - x0) * float(jj) / float(n - 1)
       result[1].add y0 + (y1 - y0) * float(i) / float(n - 1)
       result[2].add 10.0
@@ -44,17 +50,21 @@ suite "the full search on demand":
       let u = ctx.newTransformer("EPSG:4267", "EPSG:4269")
       let n = fullSearches
       case report
-      of 0: discard u.betterAnywhere
-      of 1: discard u.isBestAnywhere
-      of 2: discard u.missingGridsAnywhere
-      of 3: discard u.betterAt(Coord(x: -99.0, y: 30.0))
-      else: discard u.betterIn([-99.0], [30.0])
+      of 0:
+        discard u.betterAnywhere
+      of 1:
+        discard u.isBestAnywhere
+      of 2:
+        discard u.missingGridsAnywhere
+      of 3:
+        discard u.betterAt(Coord(x: -99.0, y: 30.0))
+      else:
+        discard u.betterIn([-99.0], [30.0])
       check fullSearches == n + 1
 
   test "onlyBest runs it when the transformer is made":
     let before = fullSearches
-    let t = newProjContext().newTransformer("EPSG:32039", "EPSG:2277",
-      onlyBest = true)
+    let t = newProjContext().newTransformer("EPSG:32039", "EPSG:2277", onlyBest = true)
     check fullSearches == before + 1
     discard t.candidates
     check fullSearches == before + 1
@@ -76,7 +86,10 @@ suite "the full search on demand":
         check used1 == used2
         check x1s == x2s and y1s == y2s and z1s == z2s
         # The indices handed out before the full search mean the same after.
-        let lastName = lazy.lastUsedOperation.map(proc (o: Operation): string = o.name)
+        let lastName = lazy.lastUsedOperation.map(
+          proc(o: Operation): string =
+            o.name
+        )
         let lazyNames = lazy.candidates.names
         check lazyNames == eagerNames
         for u in used1:

@@ -42,7 +42,7 @@ proc newProjContext*(gridDirs: openArray[string] = []): ProjContext =
     c.addGridDir absolutePath(dir)
   result = toContext(c)
 
-proc addGridDirectory*(ctx: var ProjContext; dir: string) =
+proc addGridDirectory*(ctx: var ProjContext, dir: string) =
   ## Adds `dir` to the directories searched for grid files, after those
   ## already there. Transformers made afterwards can use its grids; a
   ## `Transformer` made before keeps the operations it chose. Raises
@@ -63,7 +63,7 @@ proc projVersion*(): string =
   let i = proj_info()
   $i.major & "." & $i.minor & "." & $i.patch
 
-proc databaseMetadata*(ctx: ProjContext; key: string): string =
+proc databaseMetadata*(ctx: ProjContext, key: string): string =
   ## A value from the embedded database's metadata table, or "" when it has
   ## no `key`. Keys include "EPSG.VERSION" (the EPSG dataset's version, such as
   ## "v12.029"), "EPSG.DATE" and "PROJ.VERSION".
@@ -73,4 +73,8 @@ proc databaseMetadata*(ctx: ProjContext; key: string): string =
   let c = ctx.state
   let v = proj_context_get_database_metadata(c.handle, key.cstring)
   c.clearLog()
-  result = if v == nil: "" else: $v
+  result =
+    if v == nil:
+      ""
+    else:
+      $v

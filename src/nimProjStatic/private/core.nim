@@ -7,19 +7,22 @@ import abi
 import ../errors
 
 when compileOption("threads"):
-  template currentThread(): int = getThreadId() # cached in a threadvar
+  template currentThread(): int =
+    getThreadId() # cached in a threadvar
+
 else:
-  template currentThread(): int = 0
+  template currentThread(): int =
+    0
 
 type
   CtxObj = object
     h: ptr PJ_CONTEXT
-    log: string            # PROJ's error messages since the last clearLog
-    gridDirs: seq[string]  # absolute, in search order
-    realDirs: seq[string]  # the same with every link resolved
-    owner: int             # the thread that made it: the only one to use it
-    opName: string         # the operation PROJ last said it switched to
-    opChanged: bool        # it did, since `track` began
+    log: string # PROJ's error messages since the last clearLog
+    gridDirs: seq[string] # absolute, in search order
+    realDirs: seq[string] # the same with every link resolved
+    owner: int # the thread that made it: the only one to use it
+    opName: string # the operation PROJ last said it switched to
+    opChanged: bool # it did, since `track` began
 
   CtxRef* = ref CtxObj
     ## One PROJ context. Held by the `ProjContext` and by every object made
@@ -58,11 +61,12 @@ proc `=destroy`(c: CtxObj) =
   `=destroy`(c.realDirs)
   `=destroy`(c.opName)
 
-proc `=copy`(dst: var CtxObj; src: CtxObj) {.error.}
+proc `=copy`(dst: var CtxObj, src: CtxObj) {.error.}
 proc `=dup`(src: CtxObj): CtxObj {.error.}
 
-proc `=copy`*(dst: var ProjContext; src: ProjContext) {.error.}
+proc `=copy`*(dst: var ProjContext, src: ProjContext) {.error.}
   ## A `ProjContext` cannot be copied: move it, or pass it as a parameter.
+
 proc `=dup`*(src: ProjContext): ProjContext {.error.}
   ## A `ProjContext` cannot be copied: move it, or pass it as a parameter.
 
@@ -71,7 +75,7 @@ proc `=destroy`(c: CrsObj) =
     proj_destroy(c.pj) # before the context it was made with
   `=destroy`(c.ctx)
 
-proc `=copy`(dst: var CrsObj; src: CrsObj) {.error.}
+proc `=copy`(dst: var CrsObj, src: CrsObj) {.error.}
 proc `=dup`(src: CrsObj): CrsObj {.error.}
 
 # ------------------------------------------------------------- context --
@@ -83,8 +87,7 @@ const
   usingPrefix = "Using coordinate operation "
   fallbackSuffix = " as a fallback due to lack of more appropriate operations"
 
-proc onLog(appData: pointer; level: cint; msg: ptr ConstChar) {.cdecl,
-    raises: [].} =
+proc onLog(appData: pointer, level: cint, msg: ptr ConstChar) {.cdecl, raises: [].} =
   # PROJ's messages go here instead of stderr; the error raised for a failed
   # call carries them. Debug messages come only while `track`ing.
   if msg != nil:
@@ -119,24 +122,33 @@ proc onLog(appData: pointer; level: cint; msg: ptr ConstChar) {.cdecl,
 # directory or an installation. Nothing is ever written. SQLite does not use
 # these: the embedded proj.db is read from memory by SQLite itself.
 
-type
-  OpenFile = object
-    f: File                            # nil for a file in the library
-    data: ptr UncheckedArray[uint8]    # the library's copy, else nil
-    size, pos: uint64
+type OpenFile = object
+  f: File # nil for a file in the library
+  data: ptr UncheckedArray[uint8] # the library's copy, else nil
+  size, pos: uint64
 
-const dirSeparators = when defined(windows): {'/', '\\'} else: {'/'}
+const dirSeparators =
+  when defined(windows):
+    {'/', '\\'}
+  else:
+    {'/'}
 
 when defined(windows):
-  proc c_fseek(f: File; offset: int64; whence: cint): cint {.
-    importc: "_fseeki64", header: "<stdio.h>".}
+  proc c_fseek(
+    f: File, offset: int64, whence: cint
+  ): cint {.importc: "_fseeki64", header: "<stdio.h>".}
+
   proc c_ftell(f: File): int64 {.importc: "_ftelli64", header: "<stdio.h>".}
 else:
-  proc c_fseek(f: File; offset: int64; whence: cint): cint {.
-    importc: "fseeko", header: "<stdio.h>".}
+  proc c_fseek(
+    f: File, offset: int64, whence: cint
+  ): cint {.importc: "fseeko", header: "<stdio.h>".}
+
   proc c_ftell(f: File): int64 {.importc: "ftello", header: "<stdio.h>".}
-proc c_fread(buf: pointer; size, n: csize_t; f: File): csize_t {.
-  importc: "fread", header: "<stdio.h>".}
+proc c_fread(
+  buf: pointer, size, n: csize_t, f: File
+): csize_t {.importc: "fread", header: "<stdio.h>".}
+
 proc c_fclose(f: File): cint {.importc: "fclose", header: "<stdio.h>".}
 
 func safeRest(rest: openArray[char]): bool =
@@ -151,18 +163,21 @@ func safeRest(rest: openArray[char]): bool =
         return false
       start = i + 1
 
-func belowGridDir(c: CtxObj; name: string): bool =
+func belowGridDir(c: CtxObj, name: string): bool =
   # name is a file below one of the grid directories, and not a proj.ini
   # (PROJ's settings come from the library only).
   for dir in c.gridDirs:
     var n = dir.len
     if n > 0 and dir[n - 1] notin dirSeparators:
-      if name.len > n and name[n] in dirSeparators: inc n
-      else: n = -1
+      if name.len > n and name[n] in dirSeparators:
+        inc n
+      else:
+        n = -1
     if n > 0 and name.len > n and name.startsWith(dir) and
         name.toOpenArray(n, name.high).safeRest:
       var base = name.len
-      while base > 0 and name[base - 1] notin dirSeparators: dec base
+      while base > 0 and name[base - 1] notin dirSeparators:
+        dec base
       return not (name.len - base == "proj.ini".len and name.endsWith("proj.ini"))
   false
 
@@ -186,7 +201,7 @@ func below(path, dir: string): bool =
   else:
     result = result and path.startsWith(dir)
 
-func belowRealDir(c: CtxObj; real: string): bool =
+func belowRealDir(c: CtxObj, real: string): bool =
   for dir in c.realDirs:
     if real.below(dir):
       return true
@@ -199,16 +214,23 @@ when defined(windows):
     fileFlagBackupSemantics = 0x02000000'u32
     openExisting = 3'u32
     shareAll = 7'u32 # read, write, delete
-  proc getFinalPathNameByHandleW(h: WinHandle; buf: WideCString; size: uint32;
-      flags: uint32): uint32 {.importc: "GetFinalPathNameByHandleW", stdcall,
-      header: "<windows.h>".}
-  proc createFileW(name: WideCString; access, share: uint32; security: pointer;
-      disposition, flags: uint32; templ: pointer): WinHandle {.
-      importc: "CreateFileW", stdcall, header: "<windows.h>".}
-  proc closeHandle(h: WinHandle): int32 {.importc: "CloseHandle", stdcall,
-    header: "<windows.h>".}
-  proc c_get_osfhandle(fd: cint): int {.importc: "_get_osfhandle",
-    header: "<io.h>".}
+  proc getFinalPathNameByHandleW(
+    h: WinHandle, buf: WideCString, size: uint32, flags: uint32
+  ): uint32 {.importc: "GetFinalPathNameByHandleW", stdcall, header: "<windows.h>".}
+
+  proc createFileW(
+    name: WideCString,
+    access, share: uint32,
+    security: pointer,
+    disposition, flags: uint32,
+    templ: pointer,
+  ): WinHandle {.importc: "CreateFileW", stdcall, header: "<windows.h>".}
+
+  proc closeHandle(
+    h: WinHandle
+  ): int32 {.importc: "CloseHandle", stdcall, header: "<windows.h>".}
+
+  proc c_get_osfhandle(fd: cint): int {.importc: "_get_osfhandle", header: "<io.h>".}
   proc c_fileno(f: File): cint {.importc: "_fileno", header: "<stdio.h>".}
 
   proc finalPath(h: WinHandle): string =
@@ -226,14 +248,16 @@ when defined(windows):
           result = result.substr(4)
 
   proc realDir(dir: string): string =
-    let h = createFileW(newWideCString(dir), 0, shareAll, nil, openExisting,
-      fileFlagBackupSemantics, nil)
+    let h = createFileW(
+      newWideCString(dir), 0, shareAll, nil, openExisting, fileFlagBackupSemantics, nil
+    )
     result = finalPath(h)
     if h != invalidHandle:
       discard closeHandle(h)
 
   proc realOfOpen(f: File): string =
     finalPath(cast[WinHandle](c_get_osfhandle(c_fileno(f))))
+
 else:
   proc realPath(path: string): string =
     # path with every link resolved; "" when it does not exist.
@@ -242,19 +266,25 @@ else:
     except CatchableError:
       result = ""
 
-  proc realDir(dir: string): string = realPath(dir)
+  proc realDir(dir: string): string =
+    realPath(dir)
 
 func isBare(name: openArray[char]): bool =
   result = name.len > 0
   for ch in name:
-    if ch in dirSeparators: return false
+    if ch in dirSeparators:
+      return false
 
-proc embedded(name: ptr ConstChar; size: var cuint): ptr UncheckedArray[uint8] =
+proc embedded(name: ptr ConstChar, size: var cuint): ptr UncheckedArray[uint8] =
   size = 0
   result = pj_get_embedded_resource(name, addr size)
 
-proc onOpen(ctx: ptr PJ_CONTEXT; filename: ptr ConstChar; access: PROJ_OPEN_ACCESS;
-    userData: pointer): ptr PROJ_FILE_HANDLE {.cdecl, raises: [], gcsafe.} =
+proc onOpen(
+    ctx: ptr PJ_CONTEXT,
+    filename: ptr ConstChar,
+    access: PROJ_OPEN_ACCESS,
+    userData: pointer,
+): ptr PROJ_FILE_HANDLE {.cdecl, raises: [], gcsafe.} =
   result = nil
   if filename != nil and access == PROJ_OPEN_ACCESS_READ_ONLY:
     let name = $cast[cstring](filename)
@@ -283,8 +313,13 @@ proc onOpen(ctx: ptr PJ_CONTEXT; filename: ptr ConstChar; access: PROJ_OPEN_ACCE
           h[] = OpenFile(f: f)
           result = cast[ptr PROJ_FILE_HANDLE](h)
 
-proc onRead(ctx: ptr PJ_CONTEXT; fh: ptr PROJ_FILE_HANDLE; buffer: pointer;
-    sizeBytes: csize_t; userData: pointer): csize_t {.cdecl, raises: [], gcsafe.} =
+proc onRead(
+    ctx: ptr PJ_CONTEXT,
+    fh: ptr PROJ_FILE_HANDLE,
+    buffer: pointer,
+    sizeBytes: csize_t,
+    userData: pointer,
+): csize_t {.cdecl, raises: [], gcsafe.} =
   let h = cast[ptr OpenFile](fh)
   if h.f != nil:
     result = c_fread(buffer, 1, sizeBytes, h.f)
@@ -296,40 +331,61 @@ proc onRead(ctx: ptr PJ_CONTEXT; fh: ptr PROJ_FILE_HANDLE; buffer: pointer;
     h.pos += n
     result = csize_t(n)
 
-proc onWrite(ctx: ptr PJ_CONTEXT; fh: ptr PROJ_FILE_HANDLE; buffer: ptr ConstVoid;
-    sizeBytes: csize_t; userData: pointer): csize_t {.cdecl, raises: [], gcsafe.} =
+proc onWrite(
+    ctx: ptr PJ_CONTEXT,
+    fh: ptr PROJ_FILE_HANDLE,
+    buffer: ptr ConstVoid,
+    sizeBytes: csize_t,
+    userData: pointer,
+): csize_t {.cdecl, raises: [], gcsafe.} =
   0 # opened read-only
 
-proc onSeek(ctx: ptr PJ_CONTEXT; fh: ptr PROJ_FILE_HANDLE; offset: clonglong;
-    whence: cint; userData: pointer): cint {.cdecl, raises: [], gcsafe.} =
+proc onSeek(
+    ctx: ptr PJ_CONTEXT,
+    fh: ptr PROJ_FILE_HANDLE,
+    offset: clonglong,
+    whence: cint,
+    userData: pointer,
+): cint {.cdecl, raises: [], gcsafe.} =
   let h = cast[ptr OpenFile](fh)
   if h.f != nil:
     result = cint(c_fseek(h.f, offset, whence) == 0)
   else:
     let base =
       case whence
-      of 0: 0'i64                # SEEK_SET
-      of 1: int64(h.pos)         # SEEK_CUR
-      else: int64(h.size)        # SEEK_END
+      of 0:
+        0'i64
+      # SEEK_SET
+      of 1:
+        int64(h.pos)
+      # SEEK_CUR
+      else:
+        int64(h.size) # SEEK_END
     let p = base + offset
     result = cint(p >= 0)
     if p >= 0:
       h.pos = uint64(p)
 
-proc onTell(ctx: ptr PJ_CONTEXT; fh: ptr PROJ_FILE_HANDLE;
-    userData: pointer): culonglong {.cdecl, raises: [], gcsafe.} =
+proc onTell(
+    ctx: ptr PJ_CONTEXT, fh: ptr PROJ_FILE_HANDLE, userData: pointer
+): culonglong {.cdecl, raises: [], gcsafe.} =
   let h = cast[ptr OpenFile](fh)
-  if h.f != nil: culonglong(max(c_ftell(h.f), 0)) else: culonglong(h.pos)
+  if h.f != nil:
+    culonglong(max(c_ftell(h.f), 0))
+  else:
+    culonglong(h.pos)
 
-proc onClose(ctx: ptr PJ_CONTEXT; fh: ptr PROJ_FILE_HANDLE;
-    userData: pointer) {.cdecl, raises: [], gcsafe.} =
+proc onClose(
+    ctx: ptr PJ_CONTEXT, fh: ptr PROJ_FILE_HANDLE, userData: pointer
+) {.cdecl, raises: [], gcsafe.} =
   let h = cast[ptr OpenFile](fh)
   if h.f != nil:
     discard c_fclose(h.f)
   freeShared(h)
 
-proc onExists(ctx: ptr PJ_CONTEXT; filename: ptr ConstChar;
-    userData: pointer): cint {.cdecl, raises: [], gcsafe.} =
+proc onExists(
+    ctx: ptr PJ_CONTEXT, filename: ptr ConstChar, userData: pointer
+): cint {.cdecl, raises: [], gcsafe.} =
   result = 0
   if filename != nil:
     let name = $cast[cstring](filename)
@@ -347,17 +403,22 @@ proc onExists(ctx: ptr PJ_CONTEXT; filename: ptr ConstChar;
         let real = realPath(name)
         result = cint(c[].belowRealDir(real) and fileExists(real))
 
-proc onRefuse(ctx: ptr PJ_CONTEXT; filename: ptr ConstChar;
-    userData: pointer): cint {.cdecl, raises: [], gcsafe.} =
+proc onRefuse(
+    ctx: ptr PJ_CONTEXT, filename: ptr ConstChar, userData: pointer
+): cint {.cdecl, raises: [], gcsafe.} =
   0 # mkdir, unlink: nothing is ever created or removed
 
-proc onRename(ctx: ptr PJ_CONTEXT; oldPath, newPath: ptr ConstChar;
-    userData: pointer): cint {.cdecl, raises: [], gcsafe.} =
+proc onRename(
+    ctx: ptr PJ_CONTEXT, oldPath, newPath: ptr ConstChar, userData: pointer
+): cint {.cdecl, raises: [], gcsafe.} =
   0
 
 proc foreignThread(c: CtxRef) {.noinline, noreturn.} =
-  raise (ref ProjThreadError)(msg: "a PROJ object made on thread " & $c.owner &
-    " used on thread " & $currentThread() & ": make a context per thread")
+  raise (ref ProjThreadError)(
+    msg:
+      "a PROJ object made on thread " & $c.owner & " used on thread " & $currentThread() &
+      ": make a context per thread"
+  )
 
 var fullSearches* {.threadvar.}: int
   ## How many full operation searches this thread ran (for the tests).
@@ -368,12 +429,12 @@ when defined(nimProjStaticRunner):
 
 proc emptyTransformer*() {.noinline, noreturn.} =
   ## Raises `AssertionDefect`: a default or moved-from `Transformer` used.
-  raise newException(AssertionDefect,
-    "use of a default or moved-from Transformer")
+  raise newException(AssertionDefect, "use of a default or moved-from Transformer")
 
 template checkThread*(c: CtxRef) =
   ## Raises `ProjThreadError` unless this is the thread that made `c`.
-  if c.owner != currentThread(): foreignThread(c)
+  if c.owner != currentThread():
+    foreignThread(c)
 
 proc handle*(c: CtxRef): ptr PJ_CONTEXT {.inline.} =
   ## The PROJ context.
@@ -383,7 +444,7 @@ proc clearLog*(c: CtxRef) {.inline.} =
   ## Forgets PROJ's logged messages (after a call that succeeded).
   c.log.setLen 0
 
-template track*(c: CtxRef; body: untyped) =
+template track*(c: CtxRef, body: untyped) =
   ## Runs `body` (a call of proj_trans) with PROJ telling which of its
   ## operations it switches to: `opChanged`, `opName`.
   c.opChanged = false
@@ -399,8 +460,9 @@ proc opName*(c: CtxRef): lent string {.inline.} =
   ## The name of the operation PROJ last switched to.
   c.opName
 
-proc failure*[T: ProjError](kind: typedesc[T]; what: string; c: CtxRef;
-    code: cint): ref T =
+proc failure*[T: ProjError](
+    kind: typedesc[T], what: string, c: CtxRef, code: cint
+): ref T =
   ## A `kind` error: `what` failed, with PROJ's logged messages, else the text
   ## of its error number `code`.
   var why = c.log
@@ -429,10 +491,12 @@ proc openDatabase(c: CtxRef) =
   # variable, and the empty database adds nothing (PROJ accepts databases
   # without its tables).
   var aux = [cstring":memory:", nil]
-  if proj_context_set_database_path(c.h, EmbeddedProjDb,
-      cast[ConstCStringArray](addr aux), nil.ConstCStringArray) == 0:
-    raise failure(ProjError, "cannot open the embedded PROJ database", c,
-      proj_context_errno(c.h))
+  if proj_context_set_database_path(
+    c.h, EmbeddedProjDb, cast[ConstCStringArray](addr aux), nil.ConstCStringArray
+  ) == 0:
+    raise failure(
+      ProjError, "cannot open the embedded PROJ database", c, proj_context_errno(c.h)
+    )
 
 proc newContextState*(): CtxRef =
   ## A PROJ context that uses the embedded database only, logs into the
@@ -444,17 +508,27 @@ proc newContextState*(): CtxRef =
   proj_log_func(result.h, addr result[], onLog)
   # PROJ copies the callbacks; the user data is the CtxObj, which outlives the
   # PROJ context (its destructor destroys it).
-  var api = PROJ_FILE_API(version: 1, open_cbk: onOpen, read_cbk: onRead,
-    write_cbk: onWrite, seek_cbk: onSeek, tell_cbk: onTell, close_cbk: onClose,
-    exists_cbk: onExists, mkdir_cbk: onRefuse, unlink_cbk: onRefuse,
-    rename_cbk: onRename)
+  var api = PROJ_FILE_API(
+    version: 1,
+    open_cbk: onOpen,
+    read_cbk: onRead,
+    write_cbk: onWrite,
+    seek_cbk: onSeek,
+    tell_cbk: onTell,
+    close_cbk: onClose,
+    exists_cbk: onExists,
+    mkdir_cbk: onRefuse,
+    unlink_cbk: onRefuse,
+    rename_cbk: onRename,
+  )
   if proj_context_set_fileapi(result.h, addr api, addr result[]) == 0:
     raise (ref ProjError)(msg: "PROJ refused the file access callbacks")
   # PROJ's own folder for downloaded grids: set, so that PROJ does not look
   # for one ($HOME, XDG_DATA_HOME, PROJ_USER_WRITABLE_DIRECTORY); never
   # created or read (the file callbacks refuse it).
-  proj_context_set_user_writable_directory(result.h,
-    "/nonexistent-nimProjStatic-user-directory", 0)
+  proj_context_set_user_writable_directory(
+    result.h, "/nonexistent-nimProjStatic-user-directory", 0
+  )
   result.applySearchPaths()
   result.openDatabase()
   # PROJ is built without network code; this also reads PROJ's settings
@@ -466,7 +540,7 @@ proc gridDirs*(c: CtxRef): lent seq[string] {.inline.} =
   ## The grid directories, absolute, in search order.
   c.gridDirs
 
-proc addGridDir*(c: CtxRef; dir: string) =
+proc addGridDir*(c: CtxRef, dir: string) =
   ## Appends `dir` (absolute) to the search paths. PROJ remembers which grids
   ## it found and which not: reopening the database forgets that, so new
   ## transformers see the grids of `dir`.
@@ -501,7 +575,7 @@ proc state*(ctx: ProjContext): CtxRef {.inline.} =
 
 # ----------------------------------------------------------------- CRS --
 
-proc toCrs*(c: CtxRef; pj: ptr PJ): Crs {.inline.} =
+proc toCrs*(c: CtxRef, pj: ptr PJ): Crs {.inline.} =
   ## Takes ownership of `pj`, made with `c`.
   Crs(r: (ref CrsObj)(ctx: c, pj: pj))
 

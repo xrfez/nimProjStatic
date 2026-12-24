@@ -73,8 +73,9 @@ suite "the container":
           theirs = ci.envValue(name & ":")
           ours = dockerfile.value("ARG " & name & "=")
         doAssert theirs.len > 0, "ci.yml has no " & name & " in env:"
-        doAssert ours == theirs, "set ARG " & name & "=" & theirs &
-          " in contrib/devcontainer/Dockerfile (it says '" & ours & "')"
+        doAssert ours == theirs,
+          "set ARG " & name & "=" & theirs &
+            " in contrib/devcontainer/Dockerfile (it says '" & ours & "')"
 
     test "a job env does not set the version":
       let
@@ -97,8 +98,9 @@ suite "the container":
         ours = dockerfile.installed
       doAssert theirs.len > 0, "found no apt-get install in ci.yml"
       for package in theirs:
-        doAssert package in ours, "add " & package & " to the apt-get install of " &
-          "contrib/devcontainer/Dockerfile, or end ci.yml's line with `# container: not needed`"
+        doAssert package in ours,
+          "add " & package & " to the apt-get install of " &
+            "contrib/devcontainer/Dockerfile, or end ci.yml's line with `# container: not needed`"
 
     test "a commented-out apt line counts for nothing":
       let text = "# apt-get update && apt-get install -y jq\napt-get install -y cmake\n"

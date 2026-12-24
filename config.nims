@@ -2,15 +2,19 @@
 import std/[os, strutils]
 
 let zigcc =
-  if findExe("zigcc").len > 0: "zigcc"
-  else: thisDir() / "tools" / "zigcc"
+  if findExe("zigcc").len > 0:
+    "zigcc"
+  else:
+    thisDir() / "tools" / "zigcc"
 
 # Windows x86-64 with zig as the C compiler and linker, as the native build.
-let windowsFlags = "--os:windows --cpu:amd64 --cc:clang -d:zigcc" &
-  " --clang.exe:" & quoteShell(zigcc) & " --clang.linkerexe:" & quoteShell(zigcc) &
+let windowsFlags =
+  "--os:windows --cpu:amd64 --cc:clang -d:zigcc" & " --clang.exe:" & quoteShell(zigcc) &
+  " --clang.linkerexe:" & quoteShell(zigcc) &
   " --passC:\"-target x86_64-windows-gnu\" --passL:\"-target x86_64-windows-gnu\""
 
-task buildNative, "Build PROJ for this machine into build/ now (compiling does it by itself)":
+task buildNative,
+  "Build PROJ for this machine into build/ now (compiling does it by itself)":
   exec "sh src/nimProjStatic/native/build.sh"
 
 task buildNativeWindows, "Cross-build PROJ for Windows x86-64 with zig into build/":
@@ -38,10 +42,11 @@ task windowsTests, "Cross-build the tests for Windows into tests/bin/windows (no
 
 task docs, "Generate the HTML documentation into htmldocs/":
   # The public modules only: --project would publish private/ too.
-  for m in ["src/nimProjStatic.nim", "src/nimProjStatic/context.nim",
-      "src/nimProjStatic/crs.nim", "src/nimProjStatic/catalog.nim",
-      "src/nimProjStatic/transform.nim",
-      "src/nimProjStatic/errors.nim"]:
+  for m in [
+    "src/nimProjStatic.nim", "src/nimProjStatic/context.nim",
+    "src/nimProjStatic/crs.nim", "src/nimProjStatic/catalog.nim",
+    "src/nimProjStatic/transform.nim", "src/nimProjStatic/errors.nim",
+  ]:
     selfExec "doc --skipParentCfg --path:src --index:on --outdir:htmldocs " & m
   selfExec "buildIndex -o:htmldocs/theindex.html htmldocs"
 

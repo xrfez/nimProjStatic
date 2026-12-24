@@ -8,14 +8,15 @@ import fixtures
 
 const
   nad27 = "EPSG:32039" # NAD27 / Texas Central, US survey feet
-  nad83 = "EPSG:2277"  # NAD83 / Texas Central (ftUS)
+  nad83 = "EPSG:2277" # NAD83 / Texas Central (ftUS)
   conus = "us_noaa_conus.tif"
 
 let
   point = Coord(x: 2_100_000.0, y: 500_000.0)
   texas = LonLatBox(west: -100.0, south: 29.0, east: -97.0, north: 32.0)
 
-proc distanceMetres(a, b: Coord): float = metres(hypot(a.x - b.x, a.y - b.y))
+proc distanceMetres(a, b: Coord): float =
+  metres(hypot(a.x - b.x, a.y - b.y))
 
 proc names(grids: seq[GridUse]): seq[string] =
   for g in grids:
@@ -93,8 +94,8 @@ suite "grids":
     # PROJ ranks NADCON5 (7) above NADCON (1), both stated at 0.15 m: with
     # only the NADCON grid, "only best" still refuses, naming the other grid.
     # The report judges by stated accuracy: the equal one is not better.
-    let withGrid = newProjContext([gridDir]).newTransformer(nad27, nad83,
-      onlyBest = true)
+    let withGrid =
+      newProjContext([gridDir]).newTransformer(nad27, nad83, onlyBest = true)
     check withGrid.isBestAnywhere
     var nadcon5 = false
     for c in withGrid.candidates:

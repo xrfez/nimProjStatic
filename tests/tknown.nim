@@ -37,12 +37,16 @@ suite "published values":
     # EPSG:3844 (Stereo 70) northing first: all come out x = east.
     let t = ctx.newTransformer("EPSG:4326", "EPSG:3844")
     let p = t.transform(Coord(x: 26.0, y: 46.0)) # 1° east of the origin
-    check p.x > 570_000.0                        # false easting 500 km
-    check abs(p.y - 500_000.0) < 2_000.0         # false northing 500 km
+    check p.x > 570_000.0 # false easting 500 km
+    check abs(p.y - 500_000.0) < 2_000.0 # false northing 500 km
 
   test "round trips":
-    let pairs = [("EPSG:4326", "EPSG:32614"), ("EPSG:4326", "EPSG:3857"),
-      ("EPSG:4267", "EPSG:32040"), ("EPSG:4277", "EPSG:27700")]
+    let pairs = [
+      ("EPSG:4326", "EPSG:32614"),
+      ("EPSG:4326", "EPSG:3857"),
+      ("EPSG:4267", "EPSG:32040"),
+      ("EPSG:4277", "EPSG:27700"),
+    ]
     for (s, d) in pairs:
       let t = ctx.newTransformer(s, d)
       for i in 0 ..< 50:
@@ -75,8 +79,7 @@ suite "published values":
     let ctx2 = newProjContext()
     expect ProjOperationError:
       # a ballpark is the only way from WGS 84 to a Mars CRS; refuse ballparks
-      discard ctx2.newTransformer("EPSG:4326", "IAU_2015:49900",
-        allowBallpark = false)
+      discard ctx2.newTransformer("EPSG:4326", "IAU_2015:49900", allowBallpark = false)
     expect ValueError:
       discard newTransformer(ctx.newCrs("EPSG:4326"), ctx2.newCrs("EPSG:3857"))
 

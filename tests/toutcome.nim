@@ -58,8 +58,9 @@ suite "outcome":
     discard t.transform(alaska)
     check t.lastOutcome.ballpark == 1 # what is left for Alaska
     # Refusing ballparks: nothing covers Alaska, the grid does not reach it.
-    let strict = ctx.newTransformer("EPSG:4267", "EPSG:4269", area = some(texasBox),
-      allowBallpark = false)
+    let strict = ctx.newTransformer(
+      "EPSG:4267", "EPSG:4269", area = some(texasBox), allowBallpark = false
+    )
     discard strict.transform(texas)
     expect ProjTransformError:
       discard strict.transform(alaska)
@@ -68,8 +69,8 @@ suite "outcome":
   test "allowBallpark = false refuses PROJ's last resort outside every area":
     # Without the grid and ballparks, PROJ would put a European point
     # through the first operation needing no grid, made for North America.
-    let t = newProjContext().newTransformer("EPSG:4267", "EPSG:4269",
-      allowBallpark = false)
+    let t =
+      newProjContext().newTransformer("EPSG:4267", "EPSG:4269", allowBallpark = false)
     try:
       discard t.transform(europe)
       fail()
@@ -178,7 +179,11 @@ suite "outcome":
     var xs, ys: seq[float]
     for i in 0 ..< 40:
       for j in 0 ..< 40:
-        let jj = if i mod 2 == 0: j else: 39 - j # back and forth
+        let jj =
+          if i mod 2 == 0:
+            j
+          else:
+            39 - j # back and forth
         xs.add -170.0 + 190.0 * float(jj) / 39.0
         ys.add 10.0 + 65.0 * float(i) / 39.0
     let x0 = xs
@@ -219,8 +224,8 @@ suite "outcome":
     # WGS 84 -> NAD83 / UTM 14N: one operation, which PROJ uses everywhere;
     # south of 23.81 N is outside its stated area (deep Gulf water here).
     for bp in [true, false]:
-      let t = newProjContext().newTransformer("EPSG:4326", "EPSG:26914",
-        allowBallpark = bp)
+      let t =
+        newProjContext().newTransformer("EPSG:4326", "EPSG:26914", allowBallpark = bp)
       var runnable = 0
       for c in t.candidates:
         if c.available:
@@ -229,8 +234,9 @@ suite "outcome":
       let p = t.transform(Coord(x: -94.0, y: 22.0))
       check abs(p.x) < 1e7 and t.lastOutcome.outsideArea == 1
       check t.lastOutcome.failed == 0
-    let strict = newProjContext().newTransformer("EPSG:4326", "EPSG:26914",
-      refuseOutsideArea = true)
+    let strict = newProjContext().newTransformer(
+        "EPSG:4326", "EPSG:26914", refuseOutsideArea = true
+      )
     discard strict.transform(Coord(x: -99.0, y: 30.0))
     check strict.lastOutcome.isClean
     try:

@@ -10,7 +10,7 @@ import fixtures
 
 const conus = "us_noaa_conus.tif"
 
-proc usesGrid(ctx: ProjContext; source, target: string; p: Coord): bool =
+proc usesGrid(ctx: ProjContext, source, target: string, p: Coord): bool =
   # Whether the operation used for p needs a grid (one was found).
   let t = ctx.newTransformer(source, target)
   discard t.transform(p)
@@ -38,8 +38,9 @@ suite "isolation":
       check fileExists(getEnv("PROJ_DATA") / conus)
     let ctx = newProjContext()
     check ctx.databaseMetadata("EPSG.VERSION").len > 0
-    check not ctx.usesGrid("EPSG:32039", "EPSG:2277",
-      Coord(x: 2_100_000.0, y: 500_000.0))
+    check not ctx.usesGrid(
+      "EPSG:32039", "EPSG:2277", Coord(x: 2_100_000.0, y: 500_000.0)
+    )
 
   test "the working directory is never searched":
     # PROJ, built with its files embedded, retries a grid's bare name (in the
@@ -70,15 +71,17 @@ suite "isolation":
   test "a grid named by an absolute path outside the grid directories":
     let inside = gridDir / conus
     let escaped = gridDir & "/../grids/" & conus # os.`/` would remove the ".."
-    proc works(ctx: ProjContext; grid: string): bool =
+    proc works(ctx: ProjContext, grid: string): bool =
       let t = newTransformer(
         ctx.newCrs("+proj=longlat +ellps=clrk66 +nadgrids=" & grid & " +type=crs"),
-        ctx.newCrs("EPSG:4269"))
+        ctx.newCrs("EPSG:4269"),
+      )
       try:
         discard t.transform(texas)
         result = true
       except ProjTransformError:
         result = false
+
     check not newProjContext().works(inside)
     check newProjContext([gridDir]).works(inside)
     # ".." could lead anywhere: refused even when it leads back inside.
@@ -91,7 +94,8 @@ suite "isolation":
     let c = ctx.newCrs("+init=nad27:4204 +type=crs") # Texas South Central
     # Its origin there: lon_0=-99 lat_0=27d50, x_0=609601.2192024384 (metres).
     let p = newTransformer(ctx.newCrs("EPSG:4267"), c).transform(
-      Coord(x: -99.0, y: 27.0 + 50.0 / 60.0))
+        Coord(x: -99.0, y: 27.0 + 50.0 / 60.0)
+      )
     check abs(p.x - 609_601.2192024384) < 1e-6 and abs(p.y) < 1e-6
 
   test "a link in a grid directory is followed only to a grid directory":
@@ -100,15 +104,17 @@ suite "isolation":
       try:
         createSymlink(gridDir / conus, dir / "link.tif")
         createSymlink(gridDir, dir / "linkeddir")
-        proc works(ctx: ProjContext; grid: string): bool =
+        proc works(ctx: ProjContext, grid: string): bool =
           let t = newTransformer(
             ctx.newCrs("+proj=longlat +ellps=clrk66 +nadgrids=" & grid & " +type=crs"),
-            ctx.newCrs("EPSG:4269"))
+            ctx.newCrs("EPSG:4269"),
+          )
           try:
             discard t.transform(texas)
             result = true
           except ProjTransformError:
             result = false
+
         # The link leads out of the only grid directory: refused.
         check not newProjContext([dir]).works("link.tif")
         check not newProjContext([dir]).works(dir / "link.tif")

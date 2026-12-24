@@ -24,14 +24,24 @@ let
 var flags, only: seq[string]
 for i in 1 .. paramCount():
   let a = paramStr(i)
-  if a.startsWith("-"): flags.add a
-  else: only.add a.changeFileExt("")
+  if a.startsWith("-"):
+    flags.add a
+  else:
+    only.add a.changeFileExt("")
 
-proc selected(name: string): bool = only.len == 0 or name in only
+proc selected(name: string): bool =
+  only.len == 0 or name in only
 
-proc compile(src, exe: string; extra: openArray[string] = []): (string, int) =
-  var args = @["c", "--skipParentCfg", "--hints:off", "-d:nimProjStaticRunner",
-    "--path:" & testsDir.parentDir / "src", "--path:" & testsDir, "-o:" & exe]
+proc compile(src, exe: string, extra: openArray[string] = []): (string, int) =
+  var args = @[
+    "c",
+    "--skipParentCfg",
+    "--hints:off",
+    "-d:nimProjStaticRunner",
+    "--path:" & testsDir.parentDir / "src",
+    "--path:" & testsDir,
+    "-o:" & exe,
+  ]
   args.add flags
   args.add extra
   args.add src
@@ -42,8 +52,10 @@ let decoy = binDir / "decoy-proj-data"
 createDir(decoy)
 writeFile(decoy / "proj.db", "not a database")
 copyFile(testsDir / "data" / "grids" / "us_noaa_conus.tif", decoy / "us_noaa_conus.tif")
-writeFile(decoy / "proj.ini",
-  "[general]\nnetwork = on\nonly_best_default = on\ntmerc_default_algo = evenden_snyder\n")
+writeFile(
+  decoy / "proj.ini",
+  "[general]\nnetwork = on\nonly_best_default = on\ntmerc_default_algo = evenden_snyder\n",
+)
 putEnv("PROJ_DATA", decoy)
 putEnv("PROJ_LIB", decoy)
 putEnv("PROJ_NETWORK", "ON")
@@ -100,8 +112,18 @@ for f in walkFiles(testsDir / "reject" / "r*.nim"):
 if selected("nimcheck"):
   inc ran
   echo "== nimcheck (nim check must pass)"
-  let (output, code) = execCmdEx(quoteShellCommand(@[nim, "check", "--skipParentCfg",
-    "--hints:off", "--path:" & testsDir.parentDir / "src", testsDir / "tcrs.nim"]))
+  let (output, code) = execCmdEx(
+    quoteShellCommand(
+      @[
+        nim,
+        "check",
+        "--skipParentCfg",
+        "--hints:off",
+        "--path:" & testsDir.parentDir / "src",
+        testsDir / "tcrs.nim",
+      ]
+    )
+  )
   if code != 0:
     echo output
     failed.add "nimcheck"

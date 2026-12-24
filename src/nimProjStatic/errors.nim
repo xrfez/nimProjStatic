@@ -15,10 +15,11 @@ type
   ProjError* = object of CatchableError
     ## A failure PROJ reported. `msg` holds PROJ's own message, with what was
     ## asked for.
-    code*: int ## PROJ's error number (`proj_context_errno`, `proj_errno`),
-               ## 0 when PROJ gave none. 1024-2047: a definition or operation
-               ## that cannot be set up; 2048-4095: a coordinate that cannot
-               ## be transformed; 4096 and above: other errors.
+    code*: int
+      ## PROJ's error number (`proj_context_errno`, `proj_errno`),
+      ## 0 when PROJ gave none. 1024-2047: a definition or operation
+      ## that cannot be set up; 2048-4095: a coordinate that cannot
+      ## be transformed; 4096 and above: other errors.
 
   ProjDefinitionError* = object of ProjError
     ## A CRS definition (an "EPSG:nnnn" code, WKT or a PROJ string) that PROJ

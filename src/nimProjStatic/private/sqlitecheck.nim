@@ -9,11 +9,10 @@ proc sqlite3_threadsafe(): cint {.importc, cdecl.}
 proc sqlite3_libversion_number(): cint {.importc, cdecl.}
 proc sqlite3_libversion(): cstring {.importc, cdecl.}
 
-const
-  MinSqliteVersion* = 3011000
-    ## PROJ 9.9.0's minimum: `find_package(SQLite3 3.11 REQUIRED)` in its
-    ## CMakeLists.txt, and "at least 3.11 should be used" in
-    ## `SQLiteHandle::open` (src/iso19111/factory.cpp).
+const MinSqliteVersion* = 3011000
+  ## PROJ 9.9.0's minimum: `find_package(SQLite3 3.11 REQUIRED)` in its
+  ## CMakeLists.txt, and "at least 3.11 should be used" in
+  ## `SQLiteHandle::open` (src/iso19111/factory.cpp).
 
 proc sqliteProblem*(): string =
   ## Why the SQLite linked into this program is unsuitable for PROJ, or "" when
@@ -30,9 +29,11 @@ proc sqliteProblem*(): string =
   ## Nor does that SQLite get this package's SQLITE_TEMP_STORE=3: it may keep
   ## temporary data in its temporary directory.
   if sqlite3_threadsafe() == 0:
-    result = "the SQLite linked into this program was built with " &
+    result =
+      "the SQLite linked into this program was built with " &
       "SQLITE_THREADSAFE=0, but PROJ uses its database from several threads; " &
       "build it with SQLITE_THREADSAFE=1"
   elif sqlite3_libversion_number() < MinSqliteVersion:
-    result = "the SQLite linked into this program is " & $sqlite3_libversion() &
-      ", but PROJ " & ProjVersion & " needs 3.11.0 or newer"
+    result =
+      "the SQLite linked into this program is " & $sqlite3_libversion() & ", but PROJ " &
+      ProjVersion & " needs 3.11.0 or newer"

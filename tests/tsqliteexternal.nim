@@ -20,8 +20,11 @@ when defined(linux):
   let target = when defined(arm64): "linux-aarch64" else: "linux-x86_64"
 
   proc findAmalgamation(): string =
-    let (where, code) = execCmdEx("sh " & quoteShell(script) & " --where " &
-      target & (if nimProjStaticDir.len > 0: " " & quoteShell(nimProjStaticDir) else: ""))
+    let (where, code) = execCmdEx(
+      "sh " & quoteShell(script) & " --where " & target &
+        (if nimProjStaticDir.len > 0: " " & quoteShell(nimProjStaticDir)
+        else: "")
+    )
     doAssert code == 0, where
     for line in where.splitLines:
       if line.startsWith("nimProjStatic-dir: "):
@@ -41,17 +44,30 @@ except ProjError as e:
   echo "raised=[", e.msg, "]"
 """
 
-  proc runWith(amalgamation: string; threadsafe: int): string =
+  proc runWith(amalgamation: string, threadsafe: int): string =
     let dir = createTempDir("nimProjStaticSqlite" & $threadsafe & "-", "")
-    defer: removeDir(dir)
+    defer:
+      removeDir(dir)
     copyFile(amalgamation / "sqlite3.c", dir / "sqlite3.c")
     copyFile(amalgamation / "sqlite3.h", dir / "sqlite3.h")
     writeFile(dir / "app.nim", program % [$threadsafe])
-    let (built, code) = execCmdEx(quoteShellCommand([getCurrentCompilerExe(), "c",
-      "--skipParentCfg", "--hints:off", "-d:nimProjStaticExternalSqlite",
-      "-d:nimProjStaticNoAutoBuild", "-d:nimProjStaticDir=" & nimProjStaticDir,
-      "--path:" & root / "src", "--nimcache:" & dir / "nimcache",
-      "-o:" & dir / "app", dir / "app.nim"]))
+    let (built, code) = execCmdEx(
+      quoteShellCommand(
+        [
+          getCurrentCompilerExe(),
+          "c",
+          "--skipParentCfg",
+          "--hints:off",
+          "-d:nimProjStaticExternalSqlite",
+          "-d:nimProjStaticNoAutoBuild",
+          "-d:nimProjStaticDir=" & nimProjStaticDir,
+          "--path:" & root / "src",
+          "--nimcache:" & dir / "nimcache",
+          "-o:" & dir / "app",
+          dir / "app.nim",
+        ]
+      )
+    )
     doAssert code == 0, built
     let (output, ran) = execCmdEx(quoteShell(dir / "app"))
     doAssert ran == 0, output

@@ -44,20 +44,34 @@ proc useForeign(f: ptr Foreign) {.thread.} =
       body
     except ProjThreadError:
       inc f.refused
+
   let t = f.transformer
-  refuses: discard t[].source
-  refuses: discard t[].target
-  refuses: discard t[].sourceAxes.len
-  refuses: discard t[].targetAxes.len
-  refuses: discard t[].area
-  refuses: discard t[].heightUntransformed
-  refuses: discard t[].lastOutcome
-  refuses: discard t[].lastUsedOperation
-  refuses: discard t[].candidates.len # the search has run: still checked
-  refuses: discard t[].isNil
-  refuses: discard f.crs[].isNil
-  refuses: discard f.context[].isNil
-  refuses: discard f.context[].gridDirectories
+  refuses:
+    discard t[].source
+  refuses:
+    discard t[].target
+  refuses:
+    discard t[].sourceAxes.len
+  refuses:
+    discard t[].targetAxes.len
+  refuses:
+    discard t[].area
+  refuses:
+    discard t[].heightUntransformed
+  refuses:
+    discard t[].lastOutcome
+  refuses:
+    discard t[].lastUsedOperation
+  refuses:
+    discard t[].candidates.len # the search has run: still checked
+  refuses:
+    discard t[].isNil
+  refuses:
+    discard f.crs[].isNil
+  refuses:
+    discard f.context[].isNil
+  refuses:
+    discard f.context[].gridDirectories
 
 suite "threads":
   test "a context per thread":
@@ -66,7 +80,8 @@ suite "threads":
     for i in 0 ..< n:
       createThread(threads[i], work, addr results[i])
     let here = newProjContext().newTransformer("EPSG:4326", "EPSG:32614").transform(
-      Coord(x: -99.5, y: 30.5))
+        Coord(x: -99.5, y: 30.5)
+      )
     joinThreads(threads)
     for r in results:
       check r == here

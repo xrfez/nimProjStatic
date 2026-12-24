@@ -36,7 +36,9 @@ proc imported(source: string): Table[string, string] =
         if item.endsWith("]"):
           folder = ""
 
-proc docCommand(args: openArray[string]; root: string; env: StringTableRef = nil): string =
+proc docCommand(
+    args: openArray[string], root: string, env: StringTableRef = nil
+): string =
   let command = quoteShellCommand(args)
   let (output, code) = execCmdEx(command, env = env, workingDir = root)
   if code != 0:
@@ -58,11 +60,21 @@ proc nativeDocDir(root, scratch: string): string =
   result = scratch / "native"
   createDir(result / "lib")
   createDir(result / "include")
-  let stamp = docCommand(["sh", root / "src/nimProjStatic/native/build.sh", "--stamp",
-    "linux-x86_64", result], scratch, commandEnv("NIMPROJSTATIC_BUILD_ROOT", scratch))
+  let stamp = docCommand(
+    [
+      "sh",
+      root / "src/nimProjStatic/native/build.sh",
+      "--stamp",
+      "linux-x86_64",
+      result,
+    ],
+    scratch,
+    commandEnv("NIMPROJSTATIC_BUILD_ROOT", scratch),
+  )
   writeFile(result / "BUILD-INFO", stamp)
-  for file in ["lib/libproj.a", "lib/libtiff.a", "lib/libz.a", "lib/libsqlite3.a",
-      "include/proj.h"]:
+  for file in [
+    "lib/libproj.a", "lib/libtiff.a", "lib/libz.a", "lib/libsqlite3.a", "include/proj.h"
+  ]:
     writeFile(result / file, "")
 
 proc signature(entry: JsonNode): (string, string) =
@@ -120,7 +132,7 @@ proc attachedComment(source: string, lineNo: int): string =
       break
     offset = lineEnd + 1
 
-proc description(entry: JsonNode; source: string): string =
+proc description(entry: JsonNode, source: string): string =
   result = entry{"description"}.getStr
   if result.len == 0 and
       entry["type"].getStr in [
@@ -129,13 +141,15 @@ proc description(entry: JsonNode; source: string): string =
     # jsondoc omits the comment of some routines.
     result = attachedComment(source, entry["line"].getInt)
   if result.len == 0:
-    raise newException(ValueError, entry["name"].getStr.strip(chars = {'`'}) &
-      " has no doc comment")
+    raise newException(
+      ValueError, entry["name"].getStr.strip(chars = {'`'}) & " has no doc comment"
+    )
 
-proc render(entry: JsonNode; source: string): string =
+proc render(entry: JsonNode, source: string): string =
   let (code, raises) = entry.signature
-  result = "\n### `" & entry["name"].getStr.strip(chars = {'`'}) &
-    "`\n\n```nim fragment\n" & code & "\n```\n"
+  result =
+    "\n### `" & entry["name"].getStr.strip(chars = {'`'}) & "`\n\n```nim fragment\n" &
+    code & "\n```\n"
   let comment = entry.description(source)
   if comment.len > 0:
     result.add "\n" & comment & "\n"
@@ -144,8 +158,9 @@ proc render(entry: JsonNode; source: string): string =
 
 proc moduleDoc(doc: JsonNode): string =
   ## jsondoc leaves HTML character references in module prose under --raw.
-  doc["moduleDescription"].getStr.multiReplace(("&quot;", "\""), ("&#39;", "'"),
-    ("&lt;", "<"), ("&gt;", ">"), ("&amp;", "&"))
+  doc["moduleDescription"].getStr.multiReplace(
+    ("&quot;", "\""), ("&#39;", "'"), ("&lt;", "<"), ("&gt;", ">"), ("&amp;", "&")
+  )
 
 proc apiText*(root: string): string =
   ## Return the Markdown API reference for the repository at `root`.
@@ -158,14 +173,31 @@ proc apiText*(root: string): string =
     removeDir(scratch)
   let native = nativeDocDir(root, scratch)
   let jsonDir = scratch / "json"
-  discard docCommand([getCurrentCompilerExe(), "jsondoc", "--skipParentCfg", "--skipUserCfg",
-    "--path:src", "--os:linux", "--cpu:amd64", "--project", "--raw", "--docCmd:skip", "--hints:off",
-    "--nimcache:" & scratch / "cache", "--outdir:" & jsonDir,
-    "-d:nimProjStaticNoAutoBuild", "-d:nimProjStaticDir=" & native,
-    "src/" & Main.addFileExt("nim")], root)
+  discard docCommand(
+    [
+      getCurrentCompilerExe(),
+      "jsondoc",
+      "--skipParentCfg",
+      "--skipUserCfg",
+      "--path:src",
+      "--os:linux",
+      "--cpu:amd64",
+      "--project",
+      "--raw",
+      "--docCmd:skip",
+      "--hints:off",
+      "--nimcache:" & scratch / "cache",
+      "--outdir:" & jsonDir,
+      "-d:nimProjStaticNoAutoBuild",
+      "-d:nimProjStaticDir=" & native,
+      "src/" & Main.addFileExt("nim"),
+    ],
+    root,
+  )
 
   let mainDoc = parseFile(jsonDir / Main.addFileExt("json"))
-  result = "# " & Main & " API\n\n" & mainDoc.moduleDoc &
+  result =
+    "# " & Main & " API\n\n" & mainDoc.moduleDoc &
     "\n\nSee the [README](../README.md) for examples. Regenerate this page with `nim apidoc`.\n"
   for entry in mainDoc["entries"]:
     result.add entry.render(main)

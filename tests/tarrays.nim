@@ -1,7 +1,7 @@
 import std/[math, unittest]
 import nimProjStatic
 
-proc grid(n: int; lon0, lat0: float): (seq[float], seq[float]) =
+proc grid(n: int, lon0, lat0: float): (seq[float], seq[float]) =
   var xs = newSeq[float](n)
   var ys = newSeq[float](n)
   for i in 0 ..< n:
@@ -14,10 +14,15 @@ suite "arrays":
 
   test "the array form equals the point form":
     # The datum change's inverse is not exact: 1 mm (0.003 ftUS) back.
-    for (s, d, tol) in [("EPSG:4326", "EPSG:32614", 1e-9), ("EPSG:32039", "EPSG:2277", 3e-3)]:
+    for (s, d, tol) in [
+      ("EPSG:4326", "EPSG:32614", 1e-9), ("EPSG:32039", "EPSG:2277", 3e-3)
+    ]:
       let t = ctx.newTransformer(s, d)
-      var (xs, ys) = if s == "EPSG:4326": grid(1000, -102.0, 25.0)
-                     else: grid(1000, 0.0, 0.0)
+      var (xs, ys) =
+        if s == "EPSG:4326":
+          grid(1000, -102.0, 25.0)
+        else:
+          grid(1000, 0.0, 0.0)
       if s != "EPSG:4326":
         for i in 0 ..< xs.len:
           xs[i] = 2_000_000.0 + 1000.0 * xs[i]

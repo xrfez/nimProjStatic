@@ -13,7 +13,7 @@
 runnableExamples:
   let ctx = newProjContext()
   let t = ctx.newTransformer("EPSG:4326", "EPSG:32614") # WGS 84 -> UTM 14N
-  let p = t.transform(Coord(x: -99.5, y: 30.5))         # longitude, latitude
+  let p = t.transform(Coord(x: -99.5, y: 30.5)) # longitude, latitude
   doAssert abs(p.x - 452_019.44) < 0.01
   doAssert t.lastOutcome.isClean and t.isBestAnywhere
 

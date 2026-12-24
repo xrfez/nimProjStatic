@@ -48,7 +48,9 @@ suite "crs":
       discard newTransformer(e, ctx.newCrs("EPSG:4326"))
 
   test "definitions PROJ cannot read":
-    for d in ["EPSG:99999999", "foo", "", "GEOGCRS[\"broken\"", "+proj=nosuch +type=crs"]:
+    for d in [
+      "EPSG:99999999", "foo", "", "GEOGCRS[\"broken\"", "+proj=nosuch +type=crs"
+    ]:
       try:
         discard ctx.newCrs(d)
         checkpoint "accepted: " & d
@@ -59,9 +61,11 @@ suite "crs":
         check "PROJ gave no reason" notin e.msg
 
   test "definitions that are not a CRS":
-    for d in ["+proj=utm +zone=14", "urn:ogc:def:ellipsoid:EPSG::7030",
-        "urn:ogc:def:coordinateOperation:EPSG::16014",
-        "ELLIPSOID[\"WGS 84\",6378137,298.257223563]"]:
+    for d in [
+      "+proj=utm +zone=14", "urn:ogc:def:ellipsoid:EPSG::7030",
+      "urn:ogc:def:coordinateOperation:EPSG::16014",
+      "ELLIPSOID[\"WGS 84\",6378137,298.257223563]",
+    ]:
       try:
         discard ctx.newCrs(d)
         checkpoint "accepted: " & d

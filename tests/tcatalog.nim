@@ -39,9 +39,12 @@ suite "crs catalog":
     var proj, geo: int
     for i in all:
       case i.kind
-      of ckProjected: inc proj
-      of ckGeographic2D: inc geo
-      else: check false
+      of ckProjected:
+        inc proj
+      of ckGeographic2D:
+        inc geo
+      else:
+        check false
     check proj > 5000 and geo > 100
 
   test "deprecated entries only when asked":
@@ -50,7 +53,8 @@ suite "crs catalog":
     let with = ctx.crsCatalog(deprecated = true)
     var n = 0
     for i in with:
-      if i.deprecated: inc n
+      if i.deprecated:
+        inc n
     check n >= 1
     check with.len > ctx.crsCatalog().len
 
@@ -74,7 +78,8 @@ suite "crs catalog":
     for k in CrsKind:
       var want: seq[string]
       for i in full:
-        if i.kind == k: want.add i.id
+        if i.kind == k:
+          want.add i.id
       var got: seq[string]
       for i in ctx.crsCatalog(kinds = {k}, deprecated = true):
         check i.kind == k
@@ -88,8 +93,7 @@ suite "crs catalog":
     let earth = ctx.crsCatalog(authority = "", kinds = {})
     let every = ctx.crsCatalog(authority = "", kinds = {}, body = "")
     check every.len > earth.len + 1000
-    check ctx.crsCatalog(authority = "", kinds = {}, body = "Earth").len ==
-      earth.len
+    check ctx.crsCatalog(authority = "", kinds = {}, body = "Earth").len == earth.len
 
   test "an entry makes its CRS":
     let all = ctx.crsCatalog(kinds = {ckProjected})
@@ -99,8 +103,8 @@ suite "crs catalog":
   test "listing time (printed)":
     let t0 = getMonoTime()
     let all = ctx.crsCatalog()
-    echo "  full listing of ", all.len, " entries: ",
-      (getMonoTime() - t0).inMilliseconds, " ms"
+    echo "  full listing of ",
+      all.len, " entries: ", (getMonoTime() - t0).inMilliseconds, " ms"
 
   test "another thread refuses with ProjThreadError":
     var f = Foreign(ctx: addr ctx)
