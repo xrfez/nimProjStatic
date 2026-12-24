@@ -25,7 +25,9 @@
   `used`/`Outcome.operation` -2 is documented.
 - Every call checks the thread (the accessors and `isNil` too). A default or moved-from
   `ProjContext`, `Crs` or `Transformer` raises `AssertionDefect`, also with `-d:danger`;
-  `isNil` for `ProjContext` and `Transformer`.
+  `isNil` for `ProjContext` and `Transformer`. An empty (default or moved-from) `Crs` has
+  exceptions: `newTransformer` raises `ValueError` for it, as source or target; `$` gives
+  "(empty Crs)"; `==` and `isEquivalentTo` accept it.
 - A link in a grid directory is followed only to a place below a grid directory.
 - PROJ's user directory is set (no `$HOME` probe); the bundled SQLite is built with
   `SQLITE_TEMP_STORE=3` and `SQLITE_OMIT_RANDOMNESS` (no `/var/tmp`, no `/dev/urandom`).
@@ -38,11 +40,12 @@
 - `newTransformer` no longer runs the full operation search (every grid PROJ knows of
   counted as present); the first report that needs it does (`candidates`, `betterAt`,
   `betterIn`, `betterAnywhere`, `isBestAnywhere`, `missingGridsAnywhere`), or creation with
-  `onlyBest`. WGS 84 to WGS 84 + EGM2008 height: 0.12 s to make instead of 3.8 s; the first
-  report 3.6 s. `candidates` now lists first the operations PROJ transforms with, then the
-  full search's others: indices are stable across the search, but differ from 0.1.0's
-  (which listed the full search's ranking first). A failed deferred search raises
-  `ProjOperationError` at the call that needed it; the next call tries again.
+  `onlyBest`. EPSG:4979 to EPSG:9518 (WGS 84, 3D, to WGS 84 + EGM2008 height): 0.12 s
+  to make instead of 3.8 s; the first report 3.6 s. `candidates` now lists first the
+  operations PROJ transforms with, then the full search's others: indices are stable
+  across the search, but differ from 0.1.0's (which listed the full search's ranking
+  first). A failed deferred search raises `ProjOperationError` at the call that needed
+  it; the next call tries again.
 - The native libraries build themselves: compiling a program that imports the library runs
   `native/build.sh` for the target when they are missing (into `build/<target>/`, or a
   per-user cache when the package folder is read-only), under a lock, with a stamp written

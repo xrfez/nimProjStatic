@@ -70,7 +70,7 @@ them. An `AssertionDefect` is a programming error and is not caught by `Catchabl
 | `ProjError` | `PROJ could not create a context`, `PROJ refused the file access callbacks`, `cannot open the embedded PROJ database`, `PROJ could not allocate the CRS list parameters` | PROJ failed to set itself up | check free memory; with your own SQLite, check [that SQLite](native-build.md#the-programs-own-sqlite) |
 | `ProjError` | `the SQLite linked into this program …` | with `-d:nimProjStaticExternalSqlite`, your SQLite does not suit PROJ | build it thread-safe, 3.11 or newer |
 | `ValueError` | `grid directory does not exist: …` | the folder named is not there | name an existing folder |
-| `ValueError` | `newTransformer: an empty Crs` | a default `Crs` was passed | make it with `newCrs` |
+| `ValueError` | `newTransformer: an empty Crs` | a default or moved-from `Crs` was passed | make it with `newCrs` |
 | `ValueError` | `newTransformer: the two CRS come from different contexts` | the two CRS were made by two contexts | make both with one context |
 | `ValueError` | `coordinate arrays of different lengths: …` | `x`, `y`, `z`, `epochs` or `used` differ in length | give arrays of one length |
 | `OSError` | (from the system) | the current directory cannot be read, when a grid folder is added | run from a readable directory |
