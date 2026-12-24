@@ -626,11 +626,11 @@ grid directory added to the context later needs a new transformer.
 
 Making one costs PROJ's search of the operations it can run, twice
 (once for the list, once inside PROJ): 0.03 s for WGS 84 to UTM, 0.25 s
-for NAD27 to NAD83, 0.12 s for WGS 84 to WGS 84 + EGM2008 height. The
-full search the report needs (`candidates`) runs the first time a report
-is asked for: 0.13 s more for NAD27 to NAD83, 3.6 s for the EGM2008
-height (release build, EPSG v13.102); with `onlyBest` it runs at once,
-PROJ choosing from it.
+for NAD27 to NAD83, 0.12 s for EPSG:4979 (WGS 84, 3D) to EPSG:9518
+(WGS 84 + EGM2008 height). The full search the report needs
+(`candidates`) runs the first time a report is asked for: 0.13 s more for
+NAD27 to NAD83, 3.6 s for EPSG:4979 to EPSG:9518 (release build, EPSG
+v13.102); with `onlyBest` it runs at once, PROJ choosing from it.
 
 Raises `ProjThreadError`, `ValueError`, `ProjOperationError`, `ProjAxisError`.
 
@@ -743,8 +743,9 @@ area of interest, if one was given), including those it cannot run
    run the first time a report needs it (this call, `betterAt`,
    `betterIn`, `betterAnywhere`, `isBestAnywhere`,
    `missingGridsAnywhere`), or when the transformer is made with
-   `onlyBest` (PROJ then chooses from it). For WGS 84 to WGS 84 +
-   EGM2008 height it takes 3.6 s (release build, EPSG v13.102).
+   `onlyBest` (PROJ then chooses from it). From EPSG:4979 (WGS 84, 3D)
+   to EPSG:9518 (WGS 84 + EGM2008 height) it takes 3.6 s (release build,
+   EPSG v13.102).
 
 The full search only appends: an index in this list (`used`,
 `Outcome.operation`) means the same operation before and after it, and
