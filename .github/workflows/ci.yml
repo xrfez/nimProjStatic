@@ -9,7 +9,7 @@ on:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 env:
   NIM_VERSION: '2.4.2'
@@ -17,6 +17,7 @@ env:
 
 jobs:
   linux:
+    if: ${{ !github.event.repository.private }}   # free on public repositories only
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -52,6 +53,7 @@ jobs:
   # The same suite with gcc 14, which refuses what older gcc accepts (a `char **`
   # where `const char **` is declared, in the PROJ callbacks' types).
   linux-gcc14:
+    if: ${{ !github.event.repository.private }}   # free on public repositories only
     runs-on: ubuntu-latest
     env:
       CC: gcc-14
@@ -81,6 +83,7 @@ jobs:
   # compile of a small program, twice (the second must not build), and a
   # compile with the build switched off.
   autobuild:
+    if: ${{ !github.event.repository.private }}   # free on public repositories only
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -119,6 +122,7 @@ jobs:
           grep -q "build.sh" /tmp/app/err.txt
 
   windows-cross:
+    if: ${{ !github.event.repository.private }}   # free on public repositories only
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -154,6 +158,7 @@ jobs:
 
   # The cross-built programs, run on Windows.
   windows-run:
+    if: ${{ !github.event.repository.private }}   # free on public repositories only
     needs: windows-cross
     runs-on: windows-latest
     steps:
