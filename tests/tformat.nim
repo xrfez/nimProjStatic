@@ -1,5 +1,6 @@
 ## Checks that every Nim file is formatted as `nim fmt` leaves it.
-## Seen to fail after adding an extra space to an import in src/nimProjStatic.nim.
+## Seen to fail: the `code == 0` check with an extra space in a .nim, a .nims and a .nimble,
+## each on its own; the test also fails with a PATH without nph (the check before it).
 
 when defined(linux) and defined(amd64):
   import std/[os, osproc]

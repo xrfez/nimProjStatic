@@ -50,7 +50,7 @@ import nimProjStatic
 let ctx = newProjContext() # one per thread
 let t = ctx.newTransformer("EPSG:4326", "EPSG:32614") # WGS 84 -> UTM zone 14N
 let p = t.transform(Coord(x: -99.5, y: 30.5)) # longitude, latitude
-echo p.x, " ", p.y # easting, northing in metres
+echo p.x, " ", p.y # 452019.4386299148 3374297.773488278
 doAssert abs(p.x - 452_019.44) < 0.01
 doAssert t.lastOutcome.isClean
 ```

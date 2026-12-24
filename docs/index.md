@@ -4,7 +4,9 @@ For people and for coding agents. Start here, read the one page your task needs.
 
 | You want to | Read |
 |---|---|
-| use it for the first time; know about axes, threads, errors and what a program gets | [guide/getting-started.md](guide/getting-started.md) |
+| use it for the first time; know about threads, errors and what a program gets | [guide/getting-started.md](guide/getting-started.md) |
+| get a more accurate result; a grid is reported missing | [guide/grids.md](guide/grids.md) |
+| find which CRS to use; read a code, WKT or a PROJ string; axis order and units | [guide/find-a-crs.md](guide/find-a-crs.md) |
 | build a Windows program from Linux | [guide/windows.md](guide/windows.md) |
 | look up a function, a type or what it raises | [api.md](api.md) |
 | understand the accuracy report, its cost, or whether an operation is the best | [accuracy.md](accuracy.md) |

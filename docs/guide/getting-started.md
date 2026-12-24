@@ -16,8 +16,8 @@ file. The first compile needs:
 - for Windows: [zig](windows.md)
 - a network connection, for about 15 MB of source archives, each checked against its SHA-256
 
-The libraries go into `build/<target>/` beside `nimProjStatic.nimble`, or into a cache when
-that folder cannot be written. A build that fails stops the compile with the end of its log
+The libraries go into `build/<target>/` beside `nimProjStatic.nimble`. When that folder cannot
+be written and holds no finished build, they go into a cache. A build that fails stops the compile with the end of its log
 and the tool that is missing. To have a compile stop with a message instead of building,
 compile with `-d:nimProjStaticNoAutoBuild`. More in
 [the native build](../native-build.md).
@@ -74,9 +74,9 @@ transformed. `t.lastOutcome` then tells how it went. `inverse` is the same backw
 ## Arrays in place
 
 `transform(t, xs, ys)` and `(xs, ys, zs)` work in place with no allocation and return an
-`Outcome`. They also take `epoch = ...` for all points or `epochs` per point, and
-`used: var openArray[int16]`, which receives the operation of each point. A point that fails
-comes out as +Inf (NaN stays NaN).
+`Outcome`. They also take `epoch = ...` for all points, and `used: var openArray[int16]`,
+which receives the operation of each point. `epochs`, one per point, goes with `zs`. A point
+that fails comes out as +Inf (NaN stays NaN).
 
 ## Reading the Outcome
 
@@ -85,24 +85,6 @@ to tell: no failure, no ballpark operation, no point outside the area of use, an
 `worstAccuracy` is the worst stated accuracy, in metres, of the operations used.
 [The accuracy report](../accuracy.md) explains every field, what the report costs, and how to
 ask whether a better operation exists.
-
-## Grids
-
-Grid files are read only from directories you name, at run time. A missing grid is reported,
-never fetched: download it from the reported address into a directory of yours. A directory
-that does not exist raises `ValueError`.
-
-```nim fragment
-let ctx = newProjContext(["/path/to/grids"])
-```
-
-## Axes
-
-x is east and y north (z up) in degrees or the CRS's linear unit, after PROJ normalizes the
-CRS (EPSG:4326, EPSG:2180, EPSG:3035 are northing first in their own definition). A CRS for
-which that is false, such as EPSG:2065 (south, west) or EPSG:4807 (grads), is refused with
-`ProjAxisError`; with `allowOtherAxes = true` the coordinates are in the axes `sourceAxes`
-and `targetAxes` give. Geocentric CRS are X, Y, Z in metres.
 
 ## Threads
 
@@ -139,3 +121,8 @@ object).
   inside is built to keep its temporary data in memory and to read no `/dev/urandom`, and
   PROJ is given its user directory, so nothing looks at `/var/tmp` or `$HOME` either.
 - PROJ's messages are not printed to stderr: they are in the exceptions.
+
+## Next
+
+- [A more accurate result with a grid file](grids.md)
+- [Find a CRS and read what it says](find-a-crs.md), with axis order and units

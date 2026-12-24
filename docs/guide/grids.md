@@ -1,0 +1,94 @@
+# A more accurate result with a grid file
+
+Some datum shifts are stored in grid files. Without the file, PROJ uses a coarser operation.
+This package tells you which file is missing. It never downloads one.
+
+## The example
+
+It transforms NAD27 / Texas Central to NAD83 / Texas Central (ftUS). Save it and run it with no
+argument to see what is missing. Then put the grid in a folder and pass the folder as the
+argument.
+
+```nim
+import std/[options, os]
+import nimProjStatic
+
+let point = Coord(x: 2_100_000.0, y: 500_000.0) # US survey feet
+
+# 1. No grid folder: which operation ran, and what a grid would give.
+let ctx = newProjContext()
+let coarse = ctx.newTransformer("EPSG:32039", "EPSG:2277")
+discard coarse.transform(point)
+echo coarse.lastUsedOperation.get.name
+echo "stated accuracy: ", coarse.lastOutcome.worstAccuracy
+for g in coarse.betterAt(point).missingGrids:
+  echo "missing: ", g.name, " ", g.url
+doAssert coarse.lastOutcome.worstAccuracy == some(11.0)
+
+# 2. With onlyBest, no fallback: the point is refused.
+let strict = ctx.newTransformer("EPSG:32039", "EPSG:2277", onlyBest = true)
+doAssertRaises(ProjTransformError):
+  discard strict.transform(point)
+
+# 3. With the folder that holds the grid.
+if paramCount() == 1:
+  let withGrids = newProjContext([paramStr(1)])
+  let fine = withGrids.newTransformer("EPSG:32039", "EPSG:2277")
+  let p = fine.transform(point)
+  echo p.x, " ", p.y
+  echo "stated accuracy: ", fine.lastOutcome.worstAccuracy
+  for g in fine.lastUsedOperation.get.grids:
+    echo "used: ", g.path
+```
+
+## What comes out
+
+With no argument:
+
+```text
+Inverse of Texas CS27 Central zone + NAD27 to WGS 84 (6) + Inverse of NAD83 to WGS 84 (1) + SPCS83 Texas Central zone (US survey foot)
+stated accuracy: some(11.0)
+missing: us_noaa_nadcon5_nad27_nad83_1986_conus.tif https://cdn.proj.org/us_noaa_nadcon5_nad27_nad83_1986_conus.tif
+missing: us_noaa_conus.tif https://cdn.proj.org/us_noaa_conus.tif
+```
+
+Either file helps. With a folder that holds `us_noaa_conus.tif`, three more lines follow:
+
+```text
+2396470.0273476876 10342578.602240587
+stated accuracy: some(0.15)
+used: /home/me/grids/us_noaa_conus.tif
+```
+
+The repository has that file in `tests/data/grids/`. Its path on your machine is printed.
+
+## Step by step
+
+1. **Find the name.** `betterAt(point)`, `betterIn(box)` and `betterAnywhere` list the
+   operations that a missing grid keeps out. `missingGrids` gives each file's name and, when
+   PROJ knows it, its download address. [The accuracy report](../accuracy.md) says what
+   "better" means.
+2. **Get the file** yourself from that address. Keep its name.
+3. **Name the folder:** `newProjContext(["/home/me/grids"])`, or `ctx.addGridDirectory(dir)`
+   on a `var` context. Only these folders are searched.
+4. **Make a new transformer.** A transformer keeps the operations it chose when it was made.
+5. **Check that it was used:** `lastUsedOperation.get.grids` has the path of each grid, and
+   `lastOutcome.worstAccuracy` the stated accuracy.
+
+## `onlyBest`
+
+`onlyBest = true` refuses to fall back. The point is refused unless PROJ's first-ranked
+operation can run. The array forms count it in `failed` and give +Inf.
+
+First-ranked is PROJ's order, not only the stated accuracy. For this pair PROJ ranks NADCON5
+above NADCON, and both are stated at 0.15 m. So with only `us_noaa_conus.tif`, `onlyBest` still
+refuses the point, and the message names `us_noaa_nadcon5_nad27_nad83_1986_conus.tif`.
+
+## What can go wrong
+
+- The folder does not exist: `ValueError`, from `newProjContext` or `addGridDirectory`.
+- The file is still listed as missing: it is not in a named folder under that name.
+- The result did not change: the transformer was made before the folder was added.
+- A link in a grid folder points outside every grid folder: PROJ does not see the file.
+- `betterAnywhere` still lists grids: without an `area` it judges the whole world. Ask
+  `betterAt` or `betterIn` for the place of the work.
