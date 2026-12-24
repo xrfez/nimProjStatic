@@ -20,7 +20,8 @@ proc newProjContext*(gridDirs: openArray[string] = []): ProjContext =
   ## A new context, searching `gridDirs` for grid files, in that order.
   ## Make one per thread: using it, or what is made with it, on another
   ## raises `ProjThreadError`. Raises `ValueError` for a directory that does
-  ## not exist, `ProjError` if PROJ cannot set up the context.
+  ## not exist, `ProjError` if PROJ cannot set up the context, and `OSError`
+  ## when the current directory cannot be read.
   ##
   ## With `-d:nimProjStaticExternalSqlite` (the program supplies SQLite), it
   ## first checks that this SQLite suits PROJ (thread-safe, 3.11 or newer) and
@@ -45,7 +46,8 @@ proc addGridDirectory*(ctx: var ProjContext; dir: string) =
   ## Adds `dir` to the directories searched for grid files, after those
   ## already there. Transformers made afterwards can use its grids; a
   ## `Transformer` made before keeps the operations it chose. Raises
-  ## `ValueError` if `dir` does not exist.
+  ## `ValueError` if `dir` does not exist, and `OSError` when the current
+  ## directory cannot be read.
   if not dirExists(dir):
     raise newException(ValueError, "grid directory does not exist: " & dir)
   ctx.state.addGridDir absolutePath(dir)

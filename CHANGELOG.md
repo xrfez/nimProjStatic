@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `nim apidoc` writes `docs/api.md`. A wrapped signature keeps its comment; a public entry with none is an error.
 - An installed package has `LICENSE` and `THIRD-PARTY.md` in its `nimProjStatic/` folder.
 - Compiles with `-d:nimProjStaticDir` check the entire native build stamp for the target.
   A build for another target or with other pinned sources, accepted before, is now rebuilt,

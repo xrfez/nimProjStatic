@@ -961,8 +961,8 @@ proc transformPoint(t: Transformer; p: Coord; dir: PJ_DIRECTION): Coord =
 proc transform*(t: Transformer; p: Coord): Coord =
   ## `p` in the target CRS. Raises `ProjTransformError` when PROJ cannot
   ## transform it (outside the projection's or every operation's domain, a
-  ## NaN or infinite coordinate in), or when an operation is refused by
-  ## `allowBallpark`, `refuseOutsideArea`, or `onlyBest`.
+  ## NaN or infinite coordinate in), or when an operation is refused because
+  ## of `allowBallpark = false`, `refuseOutsideArea = true` or `onlyBest = true`.
   ## `lastOutcome` tells how it was transformed.
   runnableExamples:
     import nimProjStatic

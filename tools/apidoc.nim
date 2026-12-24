@@ -1,8 +1,9 @@
 ## Generates docs/api.md from the public declarations and doc comments.
 ##
 ## Run `nim apidoc` or `nim r tools/apidoc.nim` from the repository root.
+## A public entry with no doc comment is an error.
 
-import std/[algorithm, json, os, osproc, sequtils, strutils, tables, tempfiles]
+import std/[algorithm, json, os, osproc, sequtils, strtabs, strutils, tables, tempfiles]
 
 const Main = "nimProjStatic"
 
@@ -34,12 +35,20 @@ proc imported(source: string): Table[string, string] =
         if item.endsWith("]"):
           folder = ""
 
-proc docCommand(args: openArray[string]; root: string): string =
+proc docCommand(args: openArray[string]; root: string; env: StringTableRef = nil): string =
   let command = quoteShellCommand(args)
-  let (output, code) = execCmdEx(command, workingDir = root)
+  let (output, code) = execCmdEx(command, env = env, workingDir = root)
   if code != 0:
     raise newException(OSError, command & " exited with " & $code & "\n" & output)
   result = output
+
+proc commandEnv(key, val: string): StringTableRef =
+  ## The current environment plus one variable. `execCmdEx` replaces the
+  ## environment when `env` is not nil, so the child must still see `PATH`.
+  result = newStringTable(modeCaseSensitive)
+  for k, v in envPairs():
+    result[k] = v
+  result[key] = val
 
 proc nativeDocDir(root, scratch: string): string =
   # jsondoc checks the native build at compile time even with examples skipped.
@@ -48,8 +57,8 @@ proc nativeDocDir(root, scratch: string): string =
   result = scratch / "native"
   createDir(result / "lib")
   createDir(result / "include")
-  let stamp = docCommand(["env", "NIMPROJSTATIC_BUILD_ROOT=" & scratch, "sh",
-    root / "src/nimProjStatic/native/build.sh", "--stamp", "linux-x86_64", result], scratch)
+  let stamp = docCommand(["sh", root / "src/nimProjStatic/native/build.sh", "--stamp",
+    "linux-x86_64", result], scratch, commandEnv("NIMPROJSTATIC_BUILD_ROOT", scratch))
   writeFile(result / "BUILD-INFO", stamp)
   for file in ["lib/libproj.a", "lib/libtiff.a", "lib/libz.a", "lib/libsqlite3.a",
       "include/proj.h"]:
@@ -59,7 +68,7 @@ proc signature(entry: JsonNode): (string, string) =
   ## Keep the declaration and put the compiler's raises list in prose.
   var code = entry["code"].getStr.strip
   let pragma = code.rfind("{.")
-  if entry["type"].getStr == "skProc" and pragma >= 0:
+  if entry["type"].getStr in ["skProc", "skIterator"] and pragma >= 0:
     let effects = code[pragma .. ^1].splitWhitespace.join(" ")
     let at = effects.find("raises: [")
     if at >= 0:
@@ -72,18 +81,27 @@ proc signature(entry: JsonNode): (string, string) =
       code = code[0 ..< pragma].strip
   result[0] = code.replace("0x7FF0000000000000'f64", "Inf")
 
+proc attachedComment(source: string, lineNo: int): string =
+  ## The first run of `##` lines at or after 1-based `lineNo`, before a blank line.
+  let lines = source.splitLines
+  var i = lineNo - 1
+  while i >= 0 and i < lines.len and lines[i].strip.len > 0 and
+      not lines[i].strip.startsWith("##"):
+    inc i
+  while i >= 0 and i < lines.len and lines[i].strip.startsWith("##"):
+    let line = lines[i].strip
+    result.add line.substr(if line.startsWith("## "): 3 else: 2) & "\n"
+    inc i
+  result = result.strip
+
 proc description(entry: JsonNode; source: string): string =
   result = entry{"description"}.getStr
   if result.len == 0:
-    # jsondoc can omit a proc comment when the body starts with an expanded
-    # template. Recover an attached comment immediately after the declaration.
-    let lines = source.splitLines
-    for i in entry["line"].getInt ..< lines.len:
-      let line = lines[i].strip
-      if not line.startsWith("##"):
-        break
-      result.add line.substr(if line.startsWith("## "): 3 else: 2) & "\n"
-    result = result.strip
+    # jsondoc omits the comment of some procs.
+    result = attachedComment(source, entry{"line"}.getInt)
+  if result.len == 0:
+    raise newException(ValueError, entry["name"].getStr.strip(chars = {'`'}) &
+      " has no doc comment")
 
 proc render(entry: JsonNode; source: string): string =
   let (code, raises) = entry.signature
@@ -102,12 +120,11 @@ proc moduleDoc(doc: JsonNode): string =
 
 proc apiText*(root: string): string =
   ## Return the Markdown API reference for the repository at `root`.
+  ## Raises `ValueError` when a public entry has no doc comment.
   let root = root.absolutePath
   let main = readFile(root / "src" / Main.addFileExt("nim"))
   let imports = main.imported
-  let scratchRoot = root / ".scratch"
-  createDir(scratchRoot)
-  let scratch = createTempDir("apidoc-", "", scratchRoot)
+  let scratch = createTempDir("apidoc-", "")
   defer:
     removeDir(scratch)
   let native = nativeDocDir(root, scratch)
