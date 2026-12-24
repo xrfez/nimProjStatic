@@ -460,6 +460,16 @@ operation's reference epoch). Here:
   `betterAt` and `betterAnywhere` the ones it cannot run for a missing grid
   that would be strictly more accurate at a place.
 
+### `LonLatBox`
+
+```nim fragment
+LonLatBox = object
+  west*, south*, east*, north*: float
+```
+
+An area in degrees of longitude and latitude. `west > east` crosses the
+antimeridian.
+
 ### `NoEpoch`
 
 ```nim fragment
@@ -481,16 +491,6 @@ A position: x is longitude or easting, y latitude or northing, z the
 height (0 when not used), t the epoch as a decimal year (such as
 2024.5) for an operation that depends on time; `NoEpoch` (the
 default) when not given.
-
-### `LonLatBox`
-
-```nim fragment
-LonLatBox = object
-  west*, south*, east*, north*: float
-```
-
-An area in degrees of longitude and latitude. `west > east` crosses the
-antimeridian.
 
 ### `GridUse`
 

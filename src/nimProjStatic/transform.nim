@@ -32,8 +32,10 @@
 ##   that would be strictly more accurate at a place.
 
 import std/[math, options]
-import private/[abi, core]
+import private/[abi, box, core]
 import errors, context, crs
+
+export box.LonLatBox
 
 const NoEpoch* = Inf
   ## The `t` of a `Coord`, or the `epoch` of an array transform, when no
@@ -47,11 +49,6 @@ type
     ## default) when not given.
     x*, y*, z*: float
     t*: float = NoEpoch
-
-  LonLatBox* = object
-    ## An area in degrees of longitude and latitude. `west > east` crosses the
-    ## antimeridian.
-    west*, south*, east*, north*: float
 
   GridUse* = object ## A grid file an operation needs.
     name*: string ## the file name PROJ looks for, such as "us_noaa_conus.tif"
@@ -321,38 +318,6 @@ proc normalized(c: CtxRef, crs: Crs, what: string): Crs =
   result = toCrs(c, pj)
 
 # --------------------------------------------------------------- places --
-
-func parts(b: LonLatBox): (LonLatBox, Option[LonLatBox]) =
-  # b as one or two boxes that do not cross the antimeridian.
-  if b.west <= b.east:
-    (b, none(LonLatBox))
-  else:
-    (
-      LonLatBox(west: b.west, south: b.south, east: 180, north: b.north),
-      some(LonLatBox(west: -180, south: b.south, east: b.east, north: b.north)),
-    )
-
-func meets(a, b: LonLatBox): bool =
-  # Two boxes that do not cross the antimeridian share a point.
-  a.west <= b.east and b.west <= a.east and a.south <= b.north and b.south <= a.north
-
-func common(a, b: LonLatBox): LonLatBox =
-  # The intersection of two boxes that meet and do not cross the antimeridian.
-  LonLatBox(
-    west: max(a.west, b.west),
-    south: max(a.south, b.south),
-    east: min(a.east, b.east),
-    north: min(a.north, b.north),
-  )
-
-func inside(p, a: LonLatBox): bool =
-  # p within a, neither crossing the antimeridian.
-  a.west <= p.west and p.east <= a.east and a.south <= p.south and p.north <= a.north
-
-func covers(a: LonLatBox, p: LonLatBox): bool =
-  # a, which may cross the antimeridian, contains p, which does not.
-  let (a1, a2) = parts(a)
-  p.inside(a1) or (a2.isSome and p.inside(a2.get))
 
 func areaOf(op: Operation): LonLatBox {.inline.} =
   # PROJ uses an operation of unknown area anywhere.
