@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
 
 - The first compile prints the native build log's path in the build root, including with `-d:nimProjStaticDir`.
 - New documentation: guides for grid files and for finding a CRS, a page of limits, errors
