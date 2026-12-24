@@ -185,7 +185,7 @@ Targets: `linux-x86_64` and `linux-aarch64` (on a machine of that kind, with its
 Environment: `CC`, `CXX` (Linux compilers), `JOBS` (parallel jobs, default all cores),
 `KEEP_WORK=1` (keep the build trees in `OUTDIR/work`), `NIMPROJSTATIC_BUILD_ROOT`,
 `NIMPROJSTATIC_MIRROR`. Options: `--quiet` (log to `build-<target>.log`, print the end of it
-on failure), `--where` (build nothing; print the directory and whether it is complete),
+on failure), `--where` (build nothing; print the directory, its completion status and the log path),
 `--download` (fetch and check the sources only), `--stamp` (print the `BUILD-INFO` a
 finished build of this recipe has). Folders with
 spaces in their names work.

@@ -178,6 +178,71 @@ suite "the native build script":
       finally:
         removeDir(tools)
 
+    # Seen to fail with resolveNative's old DIR/../build-TARGET.log expression.
+    test "the compiler names the log written by a first build":
+      let pkg = createTempDir("nimProjStatic-", "-log")
+      try:
+        let copiedScript = pkg / "nimProjStatic" / "native" / "build.sh"
+        createDir(copiedScript.parentDir)
+        copyFile(script, copiedScript)
+        writeFile(pkg / "nimProjStatic.nimble", "")
+        let program = pkg / "p.nim"
+        writeFile(
+          program,
+          "import nimProjStatic/private/nativebuild\n" & "const native = resolveNative(" &
+            copiedScript.escape & ", " & target.escape & ", \"9.9.0\")\n" &
+            "{.error: native.error.}\n",
+        )
+        let
+          defaultRoot = pkg / "build"
+          customRoot = pkg / "custom root"
+          overrideDir = pkg / "separate output" / target
+        for (buildRoot, outDir) in [("", ""), ("", overrideDir), (customRoot, "")]:
+          let root = if buildRoot.len == 0: defaultRoot else: buildRoot
+          createDir(root)
+          # Stop build.sh just after it opens the log, before fetching any sources.
+          writeFile(root / "downloads", "")
+          let flags =
+            if outDir.len == 0:
+              ""
+            else:
+              "-d:nimProjStaticDir=" & quoteShell(outDir)
+          let (output, code) = execCmdEx(
+            "NIMPROJSTATIC_BUILD_ROOT=" & quoteShell(buildRoot) & " " &
+              quoteShell(getCurrentCompilerExe()) & " c --compileOnly --skipParentCfg " &
+              "--hints:off --nimcache:" & quoteShell(pkg / "cache") & " --path:" &
+              quoteShell(testsDir.parentDir / "src") & " " & flags & " " &
+              quoteShell(program)
+          )
+          let log = root / ("build-" & target & ".log")
+          checkpoint output
+          check code != 0
+          check fileExists(log)
+          check "; log: " & log & "\n" in output
+          removeFile(log)
+      finally:
+        removeDir(pkg)
+
+    # Seen to fail with the README reference in the Windows compiler diagnostic.
+    test "Windows without the zig compiler points to the Windows guide":
+      let tmp = createTempDir("nimProjStatic-", "-windows-guide")
+      try:
+        let program = tmp / "p.nim"
+        writeFile(program, "import nimProjStatic\n")
+        let (output, code) = execCmdEx(
+          quoteShell(getCurrentCompilerExe()) &
+            " c --compileOnly --skipParentCfg --hints:off --os:windows --cpu:amd64 " &
+            "--cc:gcc --nimcache:" & quoteShell(tmp / "cache") & " --path:" &
+            quoteShell(testsDir.parentDir / "src") & " " & quoteShell(program)
+        )
+        checkpoint output
+        check code != 0
+        check "compile with zig cc as the C compiler (see " &
+          "https://github.com/xrfez/nimProjStatic/blob/HEAD/docs/guide/windows.md)" in
+          output
+      finally:
+        removeDir(tmp)
+
     # Seen to fail with the whole-stamp comparison replaced by true in completeIn:
     # a stale target compiled (code != 0 failed).
     # Seen to fail with a second completeIn check after --where in resolveNative:
@@ -185,6 +250,7 @@ suite "the native build script":
     # Seen to fail with the checkOnly branch disabled: nim check refused a stale stamp.
     # Seen to fail after removing each required file from completeIn in turn:
     # the compile succeeded with just that file missing.
+    # Seen to fail with the Windows guide in the no-auto-build diagnostic.
     test "the compile-time stamp matches --stamp for each target":
       let tmp = createTempDir("nimProjStatic-", "-stamp")
       try:
@@ -275,6 +341,8 @@ esac
           check code != 0
           check "run `sh " & quoteShell(script) & " " & target & " " & quoteShell(b) &
             "`" in output
+          check "once (see https://github.com/xrfez/nimProjStatic/blob/HEAD/docs/" &
+            "native-build.md#running-it-yourself)" in output
           check fileExists(calls) and readFile(calls) == "--where\n"
 
         removeFile(calls)

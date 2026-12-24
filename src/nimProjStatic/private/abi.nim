@@ -37,7 +37,8 @@ when targetName == "windows-x86_64" and not defined(clang):
   {.
     error:
       "nimProjStatic: the Windows build links C++ code compiled by zig: " &
-      "compile with zig cc as the C compiler (see the README)"
+      "compile with zig cc as the C compiler (see " &
+      "https://github.com/xrfez/nimProjStatic/blob/HEAD/docs/guide/windows.md)"
   .}
 
 const

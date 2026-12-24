@@ -96,7 +96,8 @@ proc resolveNative*(script, target, version: string): tuple[dir, error: string] 
   let build = scriptCommand(script, " --quiet", target, nimProjStaticDir)
   let hint =
     "run `" & scriptCommand(script, "", target, nimProjStaticDir) &
-    "` once (see the README), or compile without -d:nimProjStaticNoAutoBuild"
+    "` once (see https://github.com/xrfez/nimProjStatic/blob/HEAD/docs/" &
+    "native-build.md#running-it-yourself), or compile without -d:nimProjStaticNoAutoBuild"
   var (output, code) =
     gorgeEx(scriptCommand(script, " --where", target, nimProjStaticDir))
   when checkOnly:
@@ -120,8 +121,8 @@ proc resolveNative*(script, target, version: string): tuple[dir, error: string] 
       )
     echo "nimProjStatic: building PROJ " & version & " (static, database embedded) for " &
       target & " into " & result.dir & ": a few minutes the first time; downloads " &
-      "pinned sources (see docs/native-build.md); log: " & result.dir & "/../build-" &
-      target & ".log"
+      "pinned sources (see docs/native-build.md); log: " &
+      lastValue(output, "nimProjStatic-log:")
     (output, code) = gorgeEx(build)
     if code != 0:
       return (

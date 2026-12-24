@@ -16,9 +16,8 @@
 #          (default ~/.cache/...). Downloads and sources go in the same build/
 #          (or cache) folder. NIMPROJSTATIC_BUILD_ROOT=DIR chooses that folder.
 #
-# --where  Build nothing: print where the build is (or would be) and whether it
-#          is complete, as the lines "nimProjStatic-dir: DIR" and
-#          "nimProjStatic-state: complete|missing".
+# --where  Build nothing: print "nimProjStatic-dir: DIR",
+#          "nimProjStatic-state: complete|missing" and "nimProjStatic-log: LOG".
 # --download  Only download the pinned sources into the build folder's
 #          downloads/ and check them (to build later without the network).
 # --stamp  Print the BUILD-INFO a finished build of this recipe has.
@@ -152,6 +151,7 @@ mkdir -p "$root" 2>/dev/null || true
 if [ -d "$root" ]; then root=$(cd "$root" && pwd); else case $root in /*) ;; *) root=$PWD/$root ;; esac; fi
 out=${2:-$root/$target}
 case $out in /*) ;; *) out=$PWD/$out ;; esac
+log=$root/build-$target.log
 
 complete() { complete_in "$out"; }
 
@@ -163,6 +163,7 @@ report() {
 
 if [ "$mode" = where ]; then
   report
+  echo "nimProjStatic-log: $log" >&3
   exit 0
 fi
 if [ "$mode" = stamp ]; then
@@ -202,7 +203,6 @@ esac
 # ----------------------------------------------------------------- lock --
 mkdir -p "$root"
 lock=$root/build.lock
-log=$root/build-$target.log
 holding=0
 finish() {
   rc=$?

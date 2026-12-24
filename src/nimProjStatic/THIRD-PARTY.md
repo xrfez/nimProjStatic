@@ -500,7 +500,9 @@ Copyright notice:
 
 ## The Windows programs' run-time libraries (zig 0.17.1)
 
-A program cross-built for Windows with zig, as the README describes, also contains,
+A program cross-built for Windows with zig, as the
+[Windows guide](https://github.com/xrfez/nimProjStatic/blob/HEAD/docs/guide/windows.md)
+describes, also contains,
 statically linked, parts of zig's C and C++ run-time libraries for `x86_64-windows-gnu`
 (seen in the debug information of the test programs): LLVM's libc++, libc++abi, libunwind
 and compiler-rt, and the mingw-w64 C run-time start-up and support code, with its `gdtoa`
