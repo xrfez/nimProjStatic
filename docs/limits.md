@@ -16,7 +16,7 @@
   CRS without heights into one with them, z comes out as it went in, and
   `Outcome.heightUntransformed` counts the point. The arrays without `zs` use z = 0 and give
   no height. A geoid model needs its grid file, like any grid. A vertical CRS on its own is
-  refused (`ProjAxisError`).
+  refused (`ProjAxisError`) unless `allowOtherAxes = true`.
 - **Epochs.** An epoch is a decimal year: `Coord.t`, or `epoch =` for a whole array, or
   `epochs` (one per point, with `zs`). A time-dependent operation without one runs at its
   reference epoch, and `Outcome.noEpoch` counts the point. A CRS cannot carry a coordinate
@@ -57,7 +57,7 @@ them. An `AssertionDefect` is a programming error and is not caught by `Catchabl
 |---|---|---|---|
 | `ProjDefinitionError` | `cannot read CRS '…'` | PROJ cannot read the text, or it is not a CRS | check the code or WKT; a PROJ string needs `+type=crs` |
 | `ProjOperationError` | `no operation from … to …` | no operation between the two, or none the options allow (`onlyBest`, `allowBallpark`); or more than 32767 | check the pair and the options; [add the grid](guide/grids.md) |
-| `ProjOperationError` | `cannot list the operations` | PROJ's search for operations failed | read PROJ's reason; a later report tries again |
+| `ProjOperationError` | `cannot list the operations` | PROJ's search for operations failed, or `newTransformer` got CRS of two celestial bodies | read PROJ's reason; use two CRS of the same body. If a report raised it, a later report tries again |
 | `ProjOperationError` | `more than 32767 operations from …` | the full search found too many to index | give `newTransformer` an `area` |
 | `ProjAxisError` | `…: its axes are not east, north`, `…: its third axis is not up`, `…: its angles are in …` | x east, y north would be false for this CRS | use another CRS, or `allowOtherAxes = true` and read the [axes](guide/find-a-crs.md#axis-order-and-units) |
 | `ProjTransformError` | `cannot transform (…)`, then `not a finite number` | NaN or infinity went in | check the input |
@@ -79,11 +79,12 @@ them. An `AssertionDefect` is a programming error and is not caught by `Catchabl
 The array forms do not raise for a point that fails: they give +Inf (NaN stays NaN) and count
 it in `Outcome.failed`.
 
-A compile can also stop. Native build messages start with `nimProjStatic:`.
+A compile can also stop. Native build messages start with `nimProjStatic:`;
+the rows after the first leave out that prefix.
 
 | Message starts with | What to do |
 |---|---|
-| `'=copy' is not available for type <ProjContext>` | pass the context as a parameter, or transfer it with `move` from a `var`. Make one context per thread |
+| `'=copy' is not available for type <…>`, `'=dup' is not available for type <…>` (a `ProjContext` or a `Transformer`) | pass it as a parameter, or `move` it from a `var`. Make one context per thread |
 | `only Linux and Windows are supported` | compile for one of them |
 | `the Windows build links C++ code compiled by zig` | [use zig](guide/windows.md) |
 | `no native PROJ build for …` | run the command it names, or drop `-d:nimProjStaticNoAutoBuild` |
@@ -96,7 +97,6 @@ A compile can also stop. Native build messages start with `nimProjStatic:`.
 Each pair shows the mistake in a comment and the right form as code.
 
 ```nim
-import std/options
 import nimProjStatic
 
 let ctx = newProjContext()
