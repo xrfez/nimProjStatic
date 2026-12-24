@@ -1,18 +1,31 @@
-## Whether a grid file is whole (private/gridcheck): empty, not a TIFF under a
-## .tif name and cut short are refused, whatever the numbers in it say.
+## Separate binary: re-executes itself to check stderr.
+## A grid file that is empty, not a TIFF or cut short is refused where it is
+## opened: for PROJ and for every report it is missing, and its `GridUse` says
+## `damaged` with the path. Damage the check cannot see is left to PROJ, which
+## prints nothing; the error of the failed point names the grid files read.
 ##
-## Seen to fail, one guard removed at a time: the empty file, the read past the
-## end (RangeDefect), either byte order mark, the version, BigTIFF's offset
-## size, the value and the strip beyond the end (offset and length each), the
-## type's length (division by zero, IndexDefect), the value kept in its entry,
-## the name's case and .tiff; without the limit on reading, directories that
-## point back never ended.
+## Seen to fail, one guard removed at a time. In private/gridcheck: the empty
+## file, the read past the end (RangeDefect), either byte order mark, the
+## version, BigTIFF's offset size, the value and the strip beyond the end
+## (offset and length each), the type's length (division by zero,
+## IndexDefect), the value kept in its entry, the name's case and .tiff;
+## without the limit on reading, directories that point back never ended. In
+## private/core: the refusal (each kind of damage gave other results than a
+## missing file), the file remembered once, the record emptied with PROJ's
+## cache, the whole name. In transform: `damaged` only when not available, the
+## @ of an optional grid, the hint without absent files, the grids named in
+## the creation error (each once, nothing when none, at most five missing). Either libtiff handler
+## call removed printed read errors or a StripByteCounts warning.
 
-import std/[assertions, os, random, strutils, tempfiles]
-import nimProjStatic/private/gridcheck
+import std/[assertions, options, os, osproc, random, streams, strutils, tempfiles]
+import nimProjStatic
+import nimProjStatic/private/[core, gridcheck]
 import fixtures
 
-const conus = "us_noaa_conus.tif"
+const
+  conus = "us_noaa_conus.tif"
+  egm = "us_nga_egm96_15.tif"
+  texas = LonLatBox(west: -100, south: 29, east: -97, north: 32)
 
 # ------------------------------------------------------- the check alone --
 
@@ -208,8 +221,347 @@ proc checkAlone(tmp: string) =
   doAssert answers[false] + answers[true] == 10_000
   doAssert answers[false] > 100 and answers[true] > 100, $answers
 
-let tmp = createTempDir("damaged-", "", dir = testsDir / "bin")
-try:
-  checkAlone(tmp)
-finally:
-  removeDir(tmp)
+# ------------------------------------------- refused: the file is missing --
+
+func names(ops: openArray[Operation]): string =
+  result = ""
+  for op in ops:
+    result.add op.name & (if op.available: "" else: " (cannot run)") & "; "
+
+func gridNames(grids: openArray[GridUse]): string =
+  result = ""
+  for g in grids:
+    doAssert not (g.available and g.damaged)
+    result.add g.name & (if g.available: " " else: " (missing) ")
+
+proc attempt(t: Transformer, p: Coord, backwards: bool): string =
+  try:
+    let q =
+      if backwards:
+        t.inverse(p)
+      else:
+        t.transform(p)
+    result = formatFloat(q.x, ffDecimal, 9) & " " & formatFloat(q.y, ffDecimal, 9)
+    result.add " by " & t.lastUsedOperation.get.name
+  except ProjTransformError as e:
+    result = "error " & $e.code & ": " & e.msg
+  result.add " " & $t.lastOutcome
+
+proc seen(ctx: ProjContext): seq[string] =
+  # What a user sees of NAD27 to NAD83 with this context: per kind of options
+  # the points, the arrays and every report, the grid files by name.
+  result = @[]
+  for kind in ["default", "onlyBest", "no ballpark", "area"]:
+    let t = ctx.newTransformer(
+      "EPSG:4267",
+      "EPSG:4269",
+      area =
+        if kind == "area":
+          some(texas)
+        else:
+          none(LonLatBox),
+      allowBallpark = kind != "no ballpark",
+      onlyBest = kind == "onlyBest",
+    )
+    let points = [Coord(x: -98, y: 30), Coord(x: -120, y: 45), Coord(x: 10, y: 50)]
+    for backwards in [false, true]:
+      for p in points:
+        result.add kind & " point: " & attempt(t, p, backwards)
+        result.add kind & " at: " & names(t.betterAt(p))
+      var x = [-98.0, -120.0, 10.0]
+      var y = [30.0, 45.0, 50.0]
+      let outcome =
+        if backwards:
+          t.inverse(x, y)
+        else:
+          t.transform(x, y)
+      result.add kind & " arrays: " & $x & $y & " " & $outcome
+    result.add kind & " candidates: " & names(t.candidates)
+    for op in t.candidates:
+      result.add kind & " grids of " & op.name & ": " & gridNames(op.grids)
+    result.add kind & " anywhere: " & names(t.betterAnywhere) & $t.isBestAnywhere
+    result.add kind & " in: " & names(t.betterIn(texas))
+    result.add kind & " missing: " & gridNames(t.missingGridsAnywhere) & "| " &
+      gridNames(t.betterIn(texas).missingGrids)
+
+proc conusOf(ctx: ProjContext): GridUse =
+  # The grid's record in a report of a transformer of this context.
+  let t = ctx.newTransformer("EPSG:4267", "EPSG:4269")
+  result = GridUse()
+  for op in t.candidates:
+    for g in op.grids:
+      if g.name == conus:
+        result = g
+
+proc checkRefused(tmp: string) =
+  let grid = readFile(gridDir / conus)
+  createDir(tmp / "none")
+  let missing = seen(newProjContext([tmp / "none"]))
+  doAssert missing != seen(newProjContext([gridDir])) # the grid matters
+  let absent = conusOf(newProjContext([tmp / "none"]))
+  doAssert absent.name == conus and not absent.available and not absent.damaged
+  doAssert absent.path == ""
+  let kinds = {
+    "0 bytes": "",
+    "8 bytes": grid.substr(0, 7),
+    "a cut directory": grid.substr(0, 99),
+    "a page": "<html><body><h1>404 Not Found</h1></body></html>\n",
+    "half": grid.substr(0, grid.len div 2 - 1),
+    "one byte short": grid.substr(0, grid.len - 2),
+  }
+  for (kind, content) in kinds:
+    let dir = tmp / kind
+    createDir(dir)
+    writeFile(dir / conus, content)
+    let got = seen(newProjContext([dir]))
+    doAssert got.len == missing.len
+    for i, line in got:
+      doAssert line == missing[i], kind & ":\n" & line & "\nmissing:\n" & missing[i]
+    let g = conusOf(newProjContext([dir]))
+    doAssert g.damaged and not g.available, kind
+    doAssert g.path == dir / conus, kind & ": " & g.path
+    doAssert g.url == absent.url and g.packageName == absent.packageName
+    # A good copy in a later folder is used, and nothing is damaged then.
+    let both = newProjContext([dir, gridDir])
+    doAssert seen(both) == seen(newProjContext([gridDir])), kind
+    let used = conusOf(both)
+    doAssert used.available and not used.damaged, kind
+    doAssert used.path == gridDir / conus, kind & ": " & used.path
+
+proc checkLater(tmp: string) =
+  # A grid folder added later: PROJ asks for every grid again, and what was
+  # refused before is judged again.
+  let dir = tmp / "first"
+  createDir(dir)
+  createDir(tmp / "empty")
+  writeFile(dir / conus, "<html></html>")
+  var ctx = newProjContext([dir])
+  doAssert conusOf(ctx).damaged
+  doAssert ctx.state.damagedPath(conus) == dir / conus
+  doAssert ctx.state.damagedPath("noaa_conus.tif") == "" # the whole name only
+  doAssert ctx.state.damagedPath(dir / conus) == ""
+  # A grid that may be absent (PROJ names it with an @) says so too.
+  let optional = ctx.newTransformer(
+    "+proj=longlat +ellps=clrk66 +nadgrids=@" & conus & " +type=crs", "EPSG:4326"
+  )
+  let g = optional.candidates[0].grids[0]
+  doAssert g.name == "@" & conus and g.damaged and g.path == dir / conus
+  removeFile(dir / conus)
+  doAssert conusOf(ctx).damaged # PROJ remembers what it found
+  ctx.addGridDirectory(tmp / "empty")
+  let gone = conusOf(ctx)
+  doAssert not gone.damaged and not gone.available and gone.path == ""
+  writeFile(dir / conus, "")
+  ctx.addGridDirectory(gridDir)
+  let used = conusOf(ctx)
+  doAssert used.available and not used.damaged and used.path == gridDir / conus
+  doAssert ctx.state.damagedPath(conus) == dir / conus
+  # A file asked for again and again is remembered once.
+  for _ in 1 .. 3:
+    doAssertRaises ProjDefinitionError:
+      discard ctx.newCrs("+proj=hgridshift +grids=" & conus & " +type=crs")
+  doAssert ctx.state.damagedFiles == @[dir / conus]
+
+proc checkCreation(tmp: string) =
+  # A transformer that cannot be made for want of a grid names it.
+  let what =
+    "no operation from WGS 84 + EGM96 height (EPSG:9707) to WGS 84 (EPSG:4979): "
+  let fixtures = testsDir / "data" / "damaged-grids"
+  createDir(tmp / "none")
+  for dir in [tmp / "none", fixtures, fixtures / "single-strip"]:
+    let why =
+      if dir == tmp / "none":
+        "missing grid files: " & egm
+      else:
+        "damaged grid files: " & dir / egm
+    for best in [false, true]:
+      let ctx = newProjContext([dir])
+      try:
+        discard ctx.newTransformer(
+          "EPSG:9707", "EPSG:4979", allowBallpark = false, onlyBest = best
+        )
+        doAssert false, "made without its grid"
+      except ProjOperationError as e:
+        doAssert e.msg.startsWith(what) and e.msg.endsWith(" (" & why & ")"), e.msg
+      # With a ballpark allowed it is made, and the reports name the grid.
+      let t = ctx.newTransformer("EPSG:9707", "EPSG:4979", onlyBest = best)
+      let grids = t.missingGridsAnywhere
+      doAssert grids.len == 1 and grids[0].name == egm
+      doAssert grids[0].damaged == (dir != tmp / "none")
+  # Both kinds in one error, each file once.
+  try:
+    discard newProjContext([fixtures]).newTransformer(
+        "EPSG:4267+5773", "EPSG:4979", area = some(texas), allowBallpark = false
+      )
+    doAssert false, "made without a grid"
+  except ProjOperationError as e:
+    doAssert e.msg.endsWith("; damaged grid files: " & fixtures / egm & ")"), e.msg
+    doAssert e.msg.count(conus) == 1 and " (missing grid files: " in e.msg, e.msg
+  # Many missing: the first five in the order of the operations and how many
+  # more. Damaged ones are all named, and are not among the missing.
+  let (nad83, navd88) = ("EPSG:6319", "EPSG:6318+5703")
+  let lacking =
+    newProjContext([tmp / "none"]).newTransformer(nad83, navd88).missingGridsAnywhere
+  doAssert lacking.len >= 14, $lacking.len
+  let many = tmp / "many"
+  createDir(many)
+  for hurt in [0, 7, lacking.len - 6, lacking.len - 5]:
+    # The last `hurt` grids are there, empty.
+    var missing, damaged: seq[string] = @[]
+    for i, g in lacking:
+      if i < lacking.len - hurt:
+        missing.add g.name
+      else:
+        writeFile(many / g.name, "")
+        damaged.add many / g.name
+    var why = " (missing grid files: " & missing[0 ..< 5].join(", ")
+    if missing.len > 5:
+      why.add " and " & $(missing.len - 5) & " more"
+    if damaged.len > 0:
+      why.add "; damaged grid files: " & damaged.join(", ")
+    try:
+      discard
+        newProjContext([many]).newTransformer(nad83, navd88, allowBallpark = false)
+      doAssert false, "made without a grid"
+    except ProjOperationError as e:
+      doAssert e.msg.endsWith(": PROJ gave no reason" & why & ")"),
+        e.msg & "\nnot" & why
+  # No grid is at fault: nothing is added.
+  try:
+    discard
+      newProjContext().newTransformer("EPSG:4326", "EPSG:4047", allowBallpark = false)
+    doAssert false, "made without a ballpark"
+  except ProjOperationError as e:
+    doAssert e.msg.endsWith("(EPSG:4047): PROJ gave no reason"), e.msg
+
+# ---------------------------------------------- damage the check cannot see --
+
+proc checkPoint(t: Transformer, p: Coord, reason: string, backwards = false) =
+  try:
+    discard (if backwards: t.inverse(p) else: t.transform(p))
+    doAssert false, "expected a failed point"
+  except ProjTransformError as e:
+    let direction = if backwards: " backwards" else: ""
+    doAssert e.msg.endsWith(")" & direction & ": " & reason), e.msg
+  doAssert t.lastOutcome.failed == 1
+  doAssert t.lastUsedOperation.isNone
+
+proc checkUnseen(tmp: string) =
+  # The right length with wrong bytes inside: PROJ opens it, a point fails,
+  # libtiff's words are not printed and the error names the file.
+  var grid = readFile(gridDir / conus)
+  for i in grid.len div 2 ..< grid.len:
+    grid[i] = '\0'
+  writeFile(tmp / conus, grid)
+  let ctx = newProjContext([tmp])
+  doAssert conusOf(ctx).available
+  let t = ctx.newTransformer(
+    "EPSG:4267", "EPSG:4269", area = some(texas), allowBallpark = false
+  )
+  let hint = " (grid files: " & conus & ")"
+  for backwards in [false, true]:
+    checkPoint(
+      t,
+      Coord(x: -98, y: 30),
+      "Coordinate to transform falls outside grid" & hint,
+      backwards,
+    )
+    var x = [-98.0, -98.5]
+    var y = [30.0, 30.5]
+    let outcome =
+      if backwards:
+        t.inverse(x, y)
+      else:
+        t.transform(x, y)
+    doAssert outcome.failed == x.len
+  # A vertical grid of the right length whose only strip cannot be decoded:
+  # PROJ's truncated fixture filled up with zeros and marked as deflate.
+  var strip = readFile(testsDir / "data" / "damaged-grids" / "single-strip" / egm)
+  strip.add repeat('\0', 4_152_960)
+  strip[54] = char(8) # Compression
+  writeFile(tmp / egm, strip)
+  let v = ctx.newTransformer("EPSG:9707", "EPSG:4979", allowBallpark = false)
+  let damage = " (grid files: " & egm & "). A damaged file can cause this error."
+  for backwards in [false, true]:
+    checkPoint(v, Coord(z: 100), "PROJ gave no reason" & damage, backwards)
+    var x, y: array[2, float]
+    var z = [100.0, 100.0]
+    let outcome =
+      if backwards:
+        v.inverse(x, y, z)
+      else:
+        v.transform(x, y, z)
+    doAssert outcome.failed == x.len
+  # The same strip, readable, with a byte count of 0: libtiff warns and works
+  # the count out; the geoid of zeros is used and nothing is printed.
+  strip[54] = char(1)
+  strip[114 .. 117] = "\0\0\0\0" # StripByteCounts
+  createDir(tmp / "warned")
+  writeFile(tmp / "warned" / egm, strip)
+  let w = newProjContext([tmp / "warned"]).newTransformer(
+      "EPSG:9707", "EPSG:4979", allowBallpark = false
+    )
+  doAssert w.transform(Coord(z: 100)).z == 100.0
+
+proc checkOther() =
+  let ctx = newProjContext([gridDir])
+  let utm = ctx.newTransformer("EPSG:4326", "EPSG:32614")
+  checkPoint(utm, Coord(y: 100), "utm: Invalid latitude")
+  for best in [false, true]:
+    let t = ctx.newTransformer(
+      "EPSG:4267",
+      "EPSG:4269",
+      area = some(texas),
+      allowBallpark = false,
+      onlyBest = best,
+    )
+    if best:
+      checkPoint(t, Coord(), "No operation matching criteria found for coordinate")
+    else:
+      checkPoint(
+        t,
+        Coord(),
+        "Coordinate to transform falls outside grid (grid files: us_noaa_conus.tif)",
+      )
+
+  # Only files that are there: a grid that may be absent and is, is not named.
+  let optional = ctx.newTransformer(
+    "+proj=longlat +ellps=clrk66 +nadgrids=@absent.tif," & conus & " +type=crs",
+    "EPSG:4326",
+  )
+  doAssert optional.candidates[0].grids.len == 2
+  checkPoint(
+    optional,
+    Coord(x: 10, y: 50),
+    "Coordinate to transform falls outside grid (grid files: us_noaa_conus.tif)",
+  )
+
+if paramCount() == 0:
+  var failures: seq[string] = @[]
+  for mode in ["check", "refused", "later", "creation", "unseen", "other"]:
+    let child = startProcess(getAppFilename(), args = [mode], options = {})
+    let said = child.outputStream.readAll()
+    let err = child.errorStream.readAll()
+    let status = child.waitForExit()
+    child.close()
+    stdout.write said
+    if err.len > 0 or status != 0:
+      failures.add mode & " wrote to stderr or failed (exit " & $status & "):\n" & err
+  doAssert failures.len == 0, failures.join("\n")
+else:
+  let tmp = createTempDir("damaged-", "", dir = testsDir / "bin")
+  defer:
+    removeDir(tmp)
+  case paramStr(1)
+  of "check":
+    checkAlone(tmp)
+  of "refused":
+    checkRefused(tmp)
+  of "later":
+    checkLater(tmp)
+  of "creation":
+    checkCreation(tmp)
+  of "unseen":
+    checkUnseen(tmp)
+  else:
+    checkOther()

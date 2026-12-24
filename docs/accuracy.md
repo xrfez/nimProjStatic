@@ -4,7 +4,9 @@ PROJ chooses, for every point, an operation among those it can run, and says not
 it. Three things can make that choice much worse than the caller thinks:
 
 - **A missing grid.** The operation PROJ would prefer needs a grid file that is not in the
-  search path: PROJ drops it and uses the next one. For NAD27 to NAD83 in Texas, NADCON with
+  search path, or that is there but damaged (empty, not a grid, cut short: it is refused when
+  opened, see [the grids guide](guide/grids.md#a-damaged-file)): PROJ drops it and uses the
+  next one. For NAD27 to NAD83 in Texas, NADCON with
   `us_noaa_conus.tif` is stated at 0.15 m; the fallback through WGS 84 is stated at 11 m and,
   at the test point, differs from the grid's result by 2.18 m.
 - **A point outside every area of use.** PROJ then uses a ballpark operation (datum
@@ -92,7 +94,7 @@ points and names the NADCON5 grid.
 | `betterIn(box)`, `betterIn(xs, ys)` | better somewhere in a box in degrees, or in the bounding box of points |
 | `betterAnywhere` | better somewhere in the transformer's `area`, or anywhere in the world when none was given |
 | `isBestAnywhere` | `betterAnywhere` is empty |
-| `missingGrids(ops)`, `missingGridsAnywhere` | the grids those need, each once |
+| `missingGrids(ops)`, `missingGridsAnywhere` | the grids those need, each once: its name, where to get it, and for a file that is there but was refused, `damaged` and its `path` |
 
 Without an `area`, "anywhere" is the world: NAD27 to NAD83 with the CONUS grid present still
 lists the Alaska and Canada operations, which says nothing about work in Texas. Ask

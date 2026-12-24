@@ -10,6 +10,16 @@
 - Breaking: `newCrs` and the text form of `newTransformer` refuse text that matches only part
   of the CRS name PROJ found (such as "Pulkovo") and has no exact match. The
   `ProjDefinitionError` lists up to five candidates with their codes.
+- A damaged grid file (empty, not a TIFF under a `.tif` name, or a GeoTIFF cut short) is refused
+  when opened. A good copy in a later grid folder is used; otherwise the grid counts as missing
+  for `onlyBest` and in every report, and `GridUse` has the new field `damaged`, with `path`.
+  Before, PROJ quietly took a coarser operation (2.6 m off for NAD27 to NAD83 in Texas) and the
+  reports said that nothing better existed. Wrong bytes in a file of the right length are not
+  noticed (docs/limits.md).
+- A transformer that cannot be made for want of grids names them in its error: at most five
+  missing files, every damaged one. The error of a failed point names the grid files it found.
+- Nothing is printed to stderr for a damaged GeoTIFF grid: importing `nimProjStatic` switches
+  off libtiff's process-wide error and warning handlers.
 
 ## 0.2.0
 

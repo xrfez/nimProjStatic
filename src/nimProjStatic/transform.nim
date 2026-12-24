@@ -31,7 +31,7 @@
 ##   `betterAt` and `betterAnywhere` the ones it cannot run for a missing grid
 ##   that would be strictly more accurate at a place.
 
-import std/[math, options]
+import std/[math, options, sequtils, strutils]
 import private/[abi, box, core]
 import errors, context, crs
 
@@ -55,7 +55,10 @@ type
     path*: string ## where it was found; "" when it is missing
     packageName*: string ## the PROJ-data package that holds it, when PROJ knows
     url*: string ## where PROJ's CDN offers it, when PROJ knows
-    available*: bool ## found in the context's grid directories
+    available*: bool ## found in the context's grid directories, and not `damaged`
+    damaged*: bool
+      ## found at `path` but refused when opened: empty, not a TIFF under a
+      ## .tif name, or cut short. It counts as missing (`available` is false)
     openLicense*: bool ## PROJ's database records an open licence for it
     directDownload*: bool ## `url` is a direct download of this file
 
@@ -225,12 +228,25 @@ proc gridsOf(c: CtxRef, op: ptr PJ): seq[GridUse] =
       addr open,
       addr avail,
     ) != 0:
+      let name = cstr(shortName)
+      # A file refused when it was opened is missing for PROJ; the context
+      # knows where it lies. PROJ names a grid that may be absent with an @.
+      let refused =
+        if avail == 0:
+          c.damagedPath(name.strip(trailing = false, chars = {'@'}))
+        else:
+          ""
       result.add GridUse(
-        name: cstr(shortName),
-        path: cstr(fullName),
+        name: name,
+        path:
+          if refused.len > 0:
+            refused
+          else:
+            cstr(fullName),
         packageName: cstr(packageName),
         url: cstr(url),
         available: avail != 0,
+        damaged: refused.len > 0,
         openLicense: open != 0,
         directDownload: direct != 0,
       )
@@ -498,6 +514,48 @@ proc completeSearch(
   st.knownFound = found
   st.complete = true
 
+proc unusableGrids(
+    c: CtxRef,
+    st: ref TransformState,
+    source, target: Crs,
+    area: Option[LonLatBox],
+    allowBallpark: bool,
+): string =
+  # For the error of a transformer that cannot be made: the grid files its
+  # operations lack, " (missing grid files: a, b; damaged grid files: /dir/c)",
+  # "" when they lack none. Of the missing the first few, in the order of the
+  # operations, "and N more"; the damaged all, as they lie in the user's
+  # folders. Runs the full search if it has not run.
+  const shown = 5
+  if not st.complete:
+    try:
+      completeSearch(c, st, source, target, area, allowBallpark)
+    except ProjOperationError:
+      discard # the error this text is for says that there is no transformer
+  c.clearLog()
+  var missing, damaged: seq[string] = @[]
+  for op in st.ops:
+    for g in op.grids:
+      if g.damaged:
+        if g.path notin damaged:
+          damaged.add g.path
+      elif not g.available and g.name notin missing:
+        missing.add g.name
+  result = ""
+  if missing.len > 0:
+    let more = missing.len - shown
+    if more > 0:
+      missing.setLen shown
+    result.add "missing grid files: " & missing.join(", ")
+    if more > 0:
+      result.add " and " & $more & " more"
+  if damaged.len > 0:
+    if result.len > 0:
+      result.add "; "
+    result.add "damaged grid files: " & damaged.join(", ")
+  if result.len > 0:
+    result = " (" & result & ")"
+
 # ------------------------------------------------------------ creating --
 
 proc horizontal(c: CtxRef, crs: Crs): Crs =
@@ -544,9 +602,11 @@ proc newTransformer*(
   ##   east, north (and up), or whose angles are not in degrees; refused with
   ##   `ProjAxisError` otherwise (see the module documentation).
   ##
-  ## Raises `ProjOperationError` when there is no operation, `ValueError` for
-  ## an empty `Crs` or CRS of two contexts. The grids are looked up now: a
-  ## grid directory added to the context later needs a new transformer.
+  ## Raises `ProjOperationError` when there is no operation, naming the grid
+  ## files the operations lack (at most five missing ones, every damaged one);
+  ## `ValueError` for an empty `Crs` or CRS of two contexts. The grids are
+  ## looked up now: a grid directory added to the context later needs a new
+  ## transformer.
   ##
   ## Making one costs PROJ's search of the operations it can run, twice
   ## (once for the list, once inside PROJ): 0.03 s for WGS 84 to UTM, 0.25 s
@@ -554,7 +614,8 @@ proc newTransformer*(
   ## (WGS 84 + EGM2008 height). The full search the report needs
   ## (`candidates`) runs the first time a report is asked for: 0.13 s more for
   ## NAD27 to NAD83, 3.6 s for EPSG:4979 to EPSG:9518 (release build, EPSG
-  ## v13.102); with `onlyBest` it runs at once, PROJ choosing from it.
+  ## v13.102); with `onlyBest` it runs at once, PROJ choosing from it, and
+  ## when creation fails it runs too, to name the grids.
   runnableExamples:
     import nimProjStatic
     let ctx = newProjContext()
@@ -614,7 +675,9 @@ proc newTransformer*(
   if pa != nil:
     proj_area_destroy(pa)
   if pj == nil:
-    raise failure(ProjOperationError, what, c, proj_context_errno(c.handle))
+    let error = failure(ProjOperationError, what, c, proj_context_errno(c.handle))
+    error.msg.add unusableGrids(c, st, src, dst, area, allowBallpark)
+    raise error
   # Before any transform PROJ names the operation it will use when it can
   # use only one; else "unavailable until proj_trans is called".
   var fixed = -1
@@ -767,7 +830,7 @@ proc candidates*(t: Transformer): lent seq[Operation] =
   t.st.ops
 
 proc betterAnywhere*(t: Transformer): lent seq[Operation] =
-  ## The operations PROJ cannot run, because a grid file is missing (see
+  ## The operations PROJ cannot run, because a grid file is missing or damaged (see
   ## their `grids`), that would be strictly more accurate somewhere in the
   ## transformer's `area` than every operation it can run there (or that
   ## would replace no operation at all there, a ballpark or one outside its
@@ -787,9 +850,9 @@ proc isBestAnywhere*(t: Transformer): bool =
   t.st.better.len == 0
 
 proc missingGrids*(ops: openArray[Operation]): seq[GridUse] =
-  ## The missing grid files of `ops`, each once, in that order. Put one in a
-  ## grid directory of the context (`addGridDirectory`) and make a new
-  ## transformer to use it.
+  ## The grid files of `ops` that are missing, or there but `damaged`, each
+  ## once, in that order. Put one in a grid directory of the context
+  ## (`addGridDirectory`) and make a new transformer to use it.
   for op in ops:
     for g in op.grids:
       if not g.available:
@@ -1213,7 +1276,18 @@ proc transformPoint(t: Transformer, p: Coord, dir: static PJ_DIRECTION): Coord =
           "of the operation PROJ would use (refused: " &
           (if t.refuseOutside: "refuseOutsideArea" else: "allowBallpark = false") & ")"
       )
-    raise failure(ProjTransformError, what, ctx, proj_errno(t.h.pj))
+    let error = failure(ProjTransformError, what, ctx, proj_errno(t.h.pj))
+    # onePoint returns -1 on failure. With onlyBest, even a fixed candidate
+    # may not have run when PROJ found no matching operation.
+    let index = t.identify()
+    if index >= 0 and error.code != PROJ_ERR_COORD_TRANSFM_NO_OPERATION:
+      # Only files that are there: one refused when opened is no part of it.
+      let grids = t.st.ops[index].grids.filterIt(it.available).mapIt(it.name)
+      if grids.len > 0:
+        error.msg.add " (grid files: " & grids.join(", ") & ")"
+        if error.code in [0, PROJ_ERR_OTHER_NO_INVERSE_OP]:
+          error.msg.add ". A damaged file can cause this error."
+    raise error
   ctx.clearLog()
   result = Coord(x: c.v[0], y: c.v[1], z: c.v[2], t: c.v[3])
 
@@ -1222,6 +1296,7 @@ proc transform*(t: Transformer, p: Coord): Coord =
   ## transform it (outside the projection's or every operation's domain, a
   ## NaN or infinite coordinate in) or when `allowBallpark = false`,
   ## `refuseOutsideArea = true` or `onlyBest = true` refuses the point.
+  ## When PROJ fails on an operation that uses grids, the error names the grid files it found.
   ## `lastOutcome` tells how it was transformed.
   runnableExamples:
     import nimProjStatic

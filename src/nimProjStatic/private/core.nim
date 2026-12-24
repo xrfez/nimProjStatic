@@ -3,8 +3,12 @@
 # the types only, never the procs here.
 
 import std/[os, strutils]
-import abi
+import abi, gridcheck
 import ../errors
+
+# libtiff's process-wide handlers otherwise print once or more per failed point.
+discard TIFFSetErrorHandler(nil)
+discard TIFFSetWarningHandler(nil)
 
 when compileOption("threads"):
   template currentThread(): int =
@@ -20,6 +24,7 @@ type
     log: string # PROJ's error messages since the last clearLog
     gridDirs: seq[string] # absolute, in search order
     realDirs: seq[string] # the same with every link resolved
+    damaged: seq[string] # the files refused when opened, as PROJ named them
     owner: int # the thread that made it: the only one to use it
     opName: string # the operation PROJ last said it switched to
     opChanged: bool # it did, since `track` began
@@ -59,6 +64,7 @@ proc `=destroy`(c: CtxObj) =
   `=destroy`(c.log)
   `=destroy`(c.gridDirs)
   `=destroy`(c.realDirs)
+  `=destroy`(c.damaged)
   `=destroy`(c.opName)
 
 proc `=copy`(dst: var CtxObj, src: CtxObj) {.error.}
@@ -121,6 +127,11 @@ proc onLog(appData: pointer, level: cint, msg: ptr ConstChar) {.cdecl, raises: [
 # else does not exist: not the working directory, PROJ_DATA, PROJ's user
 # directory or an installation. Nothing is ever written. SQLite does not use
 # these: the embedded proj.db is read from memory by SQLite itself.
+#
+# A file below a grid directory that is empty, or a GeoTIFF that is cut short
+# (gridcheck), does not exist for PROJ either: it goes on to the next
+# directory and, with none, counts the grid as missing. The context remembers
+# the path, so that the reports can say the file is there but damaged.
 
 type OpenFile = object
   f: File # nil for a file in the library
@@ -279,6 +290,15 @@ proc embedded(name: ptr ConstChar, size: var cuint): ptr UncheckedArray[uint8] =
   size = 0
   result = pj_get_embedded_resource(name, addr size)
 
+proc whole(c: ptr CtxObj, f: File, name: string): bool =
+  # f, opened for PROJ as name, passes gridcheck and is at its start again;
+  # else name is remembered, once.
+  result = c_fseek(f, 0, 2) == 0 and looksWhole(f, c_ftell(f), name)
+  if result:
+    result = c_fseek(f, 0, 0) == 0
+  elif name notin c.damaged:
+    c.damaged.add name
+
 proc onOpen(
     ctx: ptr PJ_CONTEXT,
     filename: ptr ConstChar,
@@ -297,21 +317,23 @@ proc onOpen(
         h[] = OpenFile(data: data, size: uint64(size))
         result = cast[ptr PROJ_FILE_HANDLE](h)
     elif c[].belowGridDir(name):
-      var f: File
+      var f: File = nil
       when defined(windows):
         if open(f, name, fmRead):
-          if c[].belowRealDir(realOfOpen(f)):
-            let h = createShared(OpenFile)
-            h[] = OpenFile(f: f)
-            result = cast[ptr PROJ_FILE_HANDLE](h)
-          else:
+          if not c[].belowRealDir(realOfOpen(f)):
             discard c_fclose(f)
+            f = nil
       else:
         let real = realPath(name)
-        if c[].belowRealDir(real) and open(f, real, fmRead):
+        if c[].belowRealDir(real):
+          discard open(f, real, fmRead)
+      if f != nil:
+        if c.whole(f, name):
           let h = createShared(OpenFile)
           h[] = OpenFile(f: f)
           result = cast[ptr PROJ_FILE_HANDLE](h)
+        else:
+          discard c_fclose(f)
 
 proc onRead(
     ctx: ptr PJ_CONTEXT,
@@ -486,13 +508,15 @@ proc applySearchPaths(c: CtxRef) =
 proc openDatabase(c: CtxRef) =
   # The database inside the library, never a proj.db on the disk: the path is
   # set explicitly, so PROJ never searches for one. Opening it again also
-  # drops PROJ's cache of which grids exist.
+  # drops PROJ's cache of which grids exist, and with it the record of the
+  # files refused: PROJ asks for each again.
   #
   # With no auxiliary database PROJ attaches those PROJ_AUX_DB names (a
   # planted one adds CRS and operations; a bad path breaks every context).
   # One empty in-memory database as the auxiliary one: PROJ then reads no
   # variable, and the empty database adds nothing (PROJ accepts databases
   # without its tables).
+  c.damaged.setLen 0
   var aux = [cstring":memory:", nil]
   if proj_context_set_database_path(
     c.h, EmbeddedProjDb, cast[ConstCStringArray](addr aux), nil.ConstCStringArray
@@ -542,6 +566,21 @@ proc newContextState*(): CtxRef =
 proc gridDirs*(c: CtxRef): lent seq[string] {.inline.} =
   ## The grid directories, absolute, in search order.
   c.gridDirs
+
+proc damagedFiles*(c: CtxRef): lent seq[string] {.inline.} =
+  ## The files refused as damaged since PROJ last forgot which grids exist,
+  ## as PROJ named them, each once (for the tests).
+  c.damaged
+
+proc damagedPath*(c: CtxRef, name: string): string =
+  ## The path of the file `name` that PROJ asked for in a grid directory and
+  ## that was refused as damaged (see gridcheck), the first in search order;
+  ## "" when none was.
+  result = ""
+  for path in c.damaged:
+    if path.len > name.len and path.endsWith(name) and
+        path[path.len - name.len - 1] in dirSeparators:
+      return path
 
 proc addGridDir*(c: CtxRef, dir: string) =
   ## Appends `dir` (absolute) to the search paths. PROJ remembers which grids

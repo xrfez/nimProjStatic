@@ -84,10 +84,40 @@ First-ranked is PROJ's order, not only the stated accuracy. For this pair PROJ r
 above NADCON, and both are stated at 0.15 m. So with only `us_noaa_conus.tif`, `onlyBest` still
 refuses the point, and the message names `us_noaa_nadcon5_nad27_nad83_1986_conus.tif`.
 
+## A damaged file
+
+A download that stopped half way, an empty file or a saved error page under the grid's name
+is not used. The file is checked when it is opened: if it is empty, is named `.tif` or `.tiff`
+and does not begin as a TIFF, or is a GeoTIFF shorter than its own table of contents says, it
+counts as missing. PROJ then looks in the next folder you named, and uses a good copy there.
+With none, every report lists the grid with the missing ones, and its `GridUse` has
+`damaged == true` and the `path` of the file that was refused:
+
+```nim
+import nimProjStatic
+
+let ctx = newProjContext() # name your grid folders here
+let t = ctx.newTransformer("EPSG:4267", "EPSG:4269")
+for g in t.missingGridsAnywhere:
+  if g.damaged:
+    echo "fetch again: ", g.path, " from ", g.url
+  else:
+    echo "missing: ", g.name, " ", g.url
+```
+
+Delete the file, fetch it again and compare its size with the published one. Then make a new
+context, or add a folder to this one: a context asks for each file once and remembers the
+answer until a folder is added. [The limits](../limits.md#what-a-program-gets) say what the
+check cannot see.
+
 ## What can go wrong
 
 - The folder does not exist: `ValueError`, from `newProjContext` or `addGridDirectory`.
-- The file is still listed as missing: it is not in a named folder under that name.
+- The file is still listed as missing: it is not in a named folder under that name, or it is
+  there and `damaged`.
+- `newTransformer` raises `no operation from … to …`: with `allowBallpark = false` or
+  `onlyBest`, every operation left may need a grid. The message names the first five missing
+  files and how many more there are, and every damaged one.
 - The result did not change: the transformer was made before the folder was added.
 - A link in a grid folder points outside every grid folder: PROJ does not see the file.
 - `betterAnywhere` still lists grids: without an `area` it judges the whole world. Ask

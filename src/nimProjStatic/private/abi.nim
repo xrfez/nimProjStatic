@@ -206,7 +206,9 @@ const
 
   PROJ_ERR_INVALID_OP* = 1024
   PROJ_ERR_COORD_TRANSFM* = 2048
+  PROJ_ERR_COORD_TRANSFM_NO_OPERATION* = PROJ_ERR_COORD_TRANSFM + 3
   PROJ_ERR_OTHER* = 4096
+  PROJ_ERR_OTHER_NO_INVERSE_OP* = PROJ_ERR_OTHER + 2
 
   # PROJ's name for its embedded database (src/iso19111/factory.cpp,
   # EMBEDDED_PROJ_DB): as the database path it opens the copy in the library.
@@ -379,6 +381,17 @@ proc proj_coordoperation_get_grid_used*(
 ): cint
 
 {.pop.}
+
+# Opaque function pointers. We pass only nil and never call the old handlers.
+type TIFFErrorHandler = proc() {.cdecl.}
+
+proc TIFFSetErrorHandler*(
+  handler: TIFFErrorHandler
+): TIFFErrorHandler {.importc, cdecl.}
+
+proc TIFFSetWarningHandler*(
+  handler: TIFFErrorHandler
+): TIFFErrorHandler {.importc, cdecl.}
 
 # The files compiled into the library with PROJ's EMBED_RESOURCE_FILES
 # (proj.ini and its init files such as "ITRF2014"), by bare name. Not in

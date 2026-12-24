@@ -505,7 +505,9 @@ GridUse = object
   path*: string              ## where it was found; "" when it is missing
   packageName*: string       ## the PROJ-data package that holds it, when PROJ knows
   url*: string               ## where PROJ's CDN offers it, when PROJ knows
-  available*: bool           ## found in the context's grid directories
+  available*: bool           ## found in the context's grid directories, and not `damaged`
+  damaged*: bool ## found at `path` but refused when opened: empty, not a TIFF under a
+                 ## .tif name, or cut short. It counts as missing (`available` is false)
   openLicense*: bool         ## PROJ's database records an open licence for it
   directDownload*: bool      ## `url` is a direct download of this file
 ```
@@ -633,9 +635,11 @@ context.
   east, north (and up), or whose angles are not in degrees; refused with
   `ProjAxisError` otherwise (see the module documentation).
 
-Raises `ProjOperationError` when there is no operation, `ValueError` for
-an empty `Crs` or CRS of two contexts. The grids are looked up now: a
-grid directory added to the context later needs a new transformer.
+Raises `ProjOperationError` when there is no operation, naming the grid
+files the operations lack (at most five missing ones, every damaged one);
+`ValueError` for an empty `Crs` or CRS of two contexts. The grids are
+looked up now: a grid directory added to the context later needs a new
+transformer.
 
 Making one costs PROJ's search of the operations it can run, twice
 (once for the list, once inside PROJ): 0.03 s for WGS 84 to UTM, 0.25 s
@@ -643,7 +647,8 @@ for NAD27 to NAD83, 0.12 s for EPSG:4979 (WGS 84, 3D) to EPSG:9518
 (WGS 84 + EGM2008 height). The full search the report needs
 (`candidates`) runs the first time a report is asked for: 0.13 s more for
 NAD27 to NAD83, 3.6 s for EPSG:4979 to EPSG:9518 (release build, EPSG
-v13.102); with `onlyBest` it runs at once, PROJ choosing from it.
+v13.102); with `onlyBest` it runs at once, PROJ choosing from it, and
+when creation fails it runs too, to name the grids.
 
 Raises `ProjThreadError`, `ValueError`, `ProjOperationError`, `ProjAxisError`.
 
@@ -783,7 +788,7 @@ Raises `ProjThreadError`, `ProjOperationError`.
 proc betterAnywhere(t: Transformer): lent seq[Operation]
 ```
 
-The operations PROJ cannot run, because a grid file is missing (see
+The operations PROJ cannot run, because a grid file is missing or damaged (see
 their `grids`), that would be strictly more accurate somewhere in the
 transformer's `area` than every operation it can run there (or that
 would replace no operation at all there, a ballpark or one outside its
@@ -813,9 +818,9 @@ Raises `ProjThreadError`, `ProjOperationError`.
 proc missingGrids(ops: openArray[Operation]): seq[GridUse]
 ```
 
-The missing grid files of `ops`, each once, in that order. Put one in a
-grid directory of the context (`addGridDirectory`) and make a new
-transformer to use it.
+The grid files of `ops` that are missing, or there but `damaged`, each
+once, in that order. Put one in a grid directory of the context
+(`addGridDirectory`) and make a new transformer to use it.
 
 Raises nothing.
 
@@ -875,6 +880,7 @@ proc transform(t: Transformer; p: Coord): Coord
 transform it (outside the projection's or every operation's domain, a
 NaN or infinite coordinate in) or when `allowBallpark = false`,
 `refuseOutsideArea = true` or `onlyBest = true` refuses the point.
+When PROJ fails on an operation that uses grids, the error names the grid files it found.
 `lastOutcome` tells how it was transformed.
 
 Raises `ProjThreadError`, `ProjTransformError`.

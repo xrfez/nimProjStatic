@@ -46,9 +46,20 @@
 - Not checked by the test suite, but by tracing the program's file calls on Linux: the SQLite
   inside is built to keep its temporary data in memory and to read no `/dev/urandom`, and
   PROJ is given its user directory, so nothing looks at `/var/tmp` or `$HOME` either.
-- PROJ's messages are not printed to stderr: they are in the exceptions. This is not
-  true for a damaged GeoTIFF grid in a folder you name: libtiff, inside PROJ, prints
-  its own lines to stderr for each point tried.
+- A grid file is checked when it is opened, and a damaged one counts as missing
+  ([what you see then](guide/grids.md#a-damaged-file)). Noticed: an empty file of any format;
+  under a `.tif` or `.tiff` name, a file that does not begin as a TIFF or BigTIFF, and one
+  whose directories, the values they point to, or strips or tiles reach beyond its end, as
+  after a download that stopped. Not noticed: a file of the right length with wrong bytes
+  inside. PROJ opens that one, and a point may fail (the error then names the grid files of
+  its operation) or come out wrong. The older formats (`.gtx`, NTv2 `.gsb`) are judged by PROJ
+  from their header alone: a cut one works where its data is there, and one found under an
+  older name of a grid is not marked `damaged`. A repaired file is seen by a new context, or
+  after `addGridDirectory`.
+- Nothing is printed to stderr, even for a damaged GeoTIFF grid. Exceptions include
+  PROJ's reason when it gives one. Importing `nimProjStatic` switches off libtiff's
+  process-wide error and warning handlers, so a program that uses this copy of
+  libtiff directly should set its own handlers after the import.
 
 ## Errors
 
@@ -60,13 +71,13 @@ them. An `AssertionDefect` is a programming error and is not caught by `Catchabl
 | Type | Message starts with | What it means | What to do |
 |---|---|---|---|
 | `ProjDefinitionError` | `cannot read CRS '…'` | PROJ cannot read the text, it describes something other than a CRS, or it matches only part of the name found and has no exact match | check the code or WKT, or use a code from the candidates listed for `name is not whole`. A PROJ string needs `+type=crs` |
-| `ProjOperationError` | `no operation from … to …` | no operation between the two, or none the options allow (`onlyBest`, `allowBallpark`); or more than 32767 | check the pair and the options; [add the grid](guide/grids.md) |
+| `ProjOperationError` | `no operation from … to …`, then PROJ's reason and `(missing grid files: …; damaged grid files: …)` when operations lack them: at most five missing files, then `and N more`, and every damaged one | no operation between the two, or none the options allow (`onlyBest`, `allowBallpark`); or more than 32767 | check the pair and the options; [add the grid](guide/grids.md) the message names, or fetch a damaged one again |
 | `ProjOperationError` | `cannot list the operations` | PROJ's search for operations failed, or `newTransformer` got CRS of two celestial bodies | read PROJ's reason; use two CRS of the same body. If a report raised it, a later report tries again |
 | `ProjOperationError` | `more than 32767 operations from …` | the full search found too many to index | give `newTransformer` an `area` |
 | `ProjAxisError` | `…: its axes are not east, north`, `…: its third axis is not up`, `…: its angles are in …` | x east, y north would be false for this CRS | use another CRS, or `allowOtherAxes = true` and read the [axes](guide/find-a-crs.md#axis-order-and-units) |
 | `ProjTransformError` | `cannot transform (…)`, then `not a finite number` | NaN or infinity went in | check the input |
 | `ProjTransformError` | `cannot transform (…)`, then `outside the area of use` | refused by `allowBallpark = false` or `refuseOutsideArea` | check the point and its x, y order, or relax the option |
-| `ProjTransformError` | `cannot transform (…)`, then PROJ's reason | outside the projection or a grid, or (`onlyBest`) a grid is missing | check the point; add the grid PROJ names |
+| `ProjTransformError` | `cannot transform (…)`, then PROJ's reason and the grid files the operation read | outside the projection or a grid, a grid with wrong bytes inside, or a missing or damaged grid with `onlyBest` | Check the point and add any missing grid. If a named file may be damaged, compare its size with the published size and fetch it again. |
 | `ProjTransformError` | `no longitude and latitude for (…)` | `betterAt` got a point it cannot place | give a point in the source CRS |
 | `ProjThreadError` | `a PROJ object made on thread …` | an object used on another thread | one context per thread |
 | `ProjError` | `cannot write '…' as …` | this WKT dialect cannot hold the CRS | use `wkt2019` |
