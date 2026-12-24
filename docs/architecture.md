@@ -36,8 +36,9 @@ Each destructor destroys its `PJ` first and then drops its `CtxRef`. So the `PJ_
 after the last object made with it. Keep that order in any new handle.
 
 Every public call checks the thread through `core` (`checkThread`, `state`, `pj`, `ctxOf`, or
-`ctxChecked` in `transform`). A new public call must do the same. A default or moved-from
-object raises `AssertionDefect` by an explicit `raise`, so `-d:danger` keeps it.
+`ctxChecked` in `transform`). A new public call must do the same. Using a default or
+moved-from object raises `AssertionDefect` by an explicit `raise`, so `-d:danger` keeps it; the
+exceptions for a `Crs` are in the `errors` module.
 
 PROJ's log messages go into the context (`onLog`). `failure` puts them into the exception.
 Clear the log after a call that succeeded. `track` raises the log level around `proj_trans`,

@@ -580,8 +580,8 @@ proc toCrs*(c: CtxRef, pj: ptr PJ): Crs {.inline.} =
   Crs(r: (ref CrsObj)(ctx: c, pj: pj))
 
 proc isNil*(c: Crs): bool {.inline.} =
-  ## True for a default `Crs`, which holds no CRS. Using one raises
-  ## `AssertionDefect`. Checks the thread otherwise.
+  ## True for a default or moved-from `Crs`, which holds no CRS; the `errors`
+  ## module says what using one does. Checks the thread otherwise.
   if c.r != nil:
     c.r.ctx.checkThread()
   c.r == nil

@@ -221,8 +221,8 @@ Raises `ProjThreadError`.
 proc isNil(c: Crs): bool
 ```
 
-True for a default `Crs`, which holds no CRS. Using one raises
-`AssertionDefect`. Checks the thread otherwise.
+True for a default or moved-from `Crs`, which holds no CRS; the `errors`
+module says what using one does. Checks the thread otherwise.
 
 Raises `ProjThreadError`.
 
@@ -356,10 +356,12 @@ Every one is a `ProjError`, which carries PROJ's message and its error
 number. Catch `ProjError` to handle them all, or a subtype to handle one
 kind of failure. Arguments this package itself refuses (arrays of different
 lengths, objects of two contexts, a grid directory that does not exist)
-raise `ValueError`. Nothing here raises a `Defect` for bad input; using a
+raise `ValueError`. Nothing here raises a `Defect` for bad input. Using a
 default or moved-from `ProjContext`, `Crs` or `Transformer` (see `isNil`)
 is a programming error and raises `AssertionDefect`, with `-d:danger`
-too, except that `newTransformer` raises `ValueError` for such a `Crs`.
+too. An empty (default or moved-from) `Crs` has exceptions: `newTransformer`
+raises `ValueError` for it, as source or target; `$` gives "(empty Crs)";
+`==` and `isEquivalentTo` accept it.
 `ProjThreadError` is raised by any call that uses an object on another
 thread than the one that made its context.
 
