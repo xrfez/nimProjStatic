@@ -1,5 +1,7 @@
 ## A wrapped signature keeps its doc comment, and a public entry with none
 ## is named in the error. Linux only: Windows CI has the tests without tools/.
+## Restoring the forward scan lets the bare entries steal adjacent comments.
+## Deferring cleanup after the copy leaks the directory when the manifest is missing.
 
 import std/unittest
 
@@ -9,11 +11,6 @@ when defined(linux):
   import ../tools/apidoc
 
   let repo = testsDir.parentDir
-
-  proc scratchSrc(): string =
-    result = createTempDir("tapidoc-", "")
-    copyDir(repo / "src", result / "src")
-    copyFile(repo / "nimProjStatic.nimble", result / "nimProjStatic.nimble")
 
   proc replaceOnce(path, old, replacement: string) =
     var text = readFile(path)
@@ -34,7 +31,11 @@ when defined(linux):
 
 suite "apidoc":
   when defined(linux):
-    let pkg = scratchSrc()
+    let pkg = createTempDir("tapidoc-", "")
+    defer:
+      removeDir(pkg)
+    copyDir(repo / "src", pkg / "src")
+    copyFile(repo / "nimProjStatic.nimble", pkg / "nimProjStatic.nimble")
     test "wrapped signature keeps its comment":
       let baseline = apiText(repo)
       replaceOnce(
@@ -58,4 +59,41 @@ suite "apidoc":
       except ValueError as e:
         msg = e.msg
       check("projVersion" in msg)
-    removeDir(pkg)
+    let context = "src/nimProjStatic/context.nim"
+    let original = readFile(repo / context)
+    for (insertion, name) in [
+      (
+        """
+const
+  BareConst* = 1
+  NextConst* = 2
+    ## Documents NextConst.
+    ## A second line.
+""",
+        "BareConst",
+      ),
+      (
+        """
+type BareType* = object
+  field*: int
+    ## Documents the field.
+""",
+        "BareType",
+      ),
+      (
+        """
+proc a*(): int = 3
+proc b*(): int =
+  ## Documents b.
+  4
+""", "a",
+      ),
+    ]:
+      test name & " cannot borrow a comment":
+        writeFile(pkg / context, original & "\n" & insertion)
+        var msg = ""
+        try:
+          discard apiText(pkg)
+        except ValueError as e:
+          msg = e.msg
+        check(msg == name & " has no doc comment")

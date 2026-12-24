@@ -4,6 +4,7 @@
 ## A public entry with no doc comment is an error.
 
 import std/[algorithm, json, os, osproc, sequtils, strtabs, strutils, tables, tempfiles]
+import packages/docutils/highlite
 
 const Main = "nimProjStatic"
 
@@ -82,23 +83,51 @@ proc signature(entry: JsonNode): (string, string) =
   result[0] = code.replace("0x7FF0000000000000'f64", "Inf")
 
 proc attachedComment(source: string, lineNo: int): string =
-  ## The first run of `##` lines at or after 1-based `lineNo`, before a blank line.
+  ## Recover the doc lines immediately after the routine's body delimiter.
   let lines = source.splitLines
-  var i = lineNo - 1
-  while i >= 0 and i < lines.len and lines[i].strip.len > 0 and
-      not lines[i].strip.startsWith("##"):
-    inc i
-  while i >= 0 and i < lines.len and lines[i].strip.startsWith("##"):
-    let line = lines[i].strip
-    result.add line.substr(if line.startsWith("## "): 3 else: 2) & "\n"
-    inc i
-  result = result.strip
+  let declaration = lines[lineNo - 1 ..^ 1].join("\n")
+  var token: GeneralTokenizer
+  initGeneralTokenizer(token, declaration)
+  getNextToken(token, langNim)
+  var offset, depth = 0
+  var quoted = false
+  for i in lineNo - 1 ..< lines.len:
+    let line = lines[i]
+    let lineEnd = offset + line.len
+    while token.start < lineEnd:
+      let c = declaration[token.start]
+      if token.kind == gtPunctuation and c == '`':
+        quoted = not quoted
+      elif not quoted:
+        if token.kind == gtPunctuation:
+          case c
+          of '(', '[', '{':
+            inc depth
+          of ')', ']', '}':
+            dec depth
+          else:
+            discard
+        elif c == '=' and depth == 0:
+          if token.start - offset + 1 == line.strip(leading = false).len:
+            for j in i + 1 ..< lines.len:
+              let comment = lines[j].strip
+              if not comment.startsWith("##"):
+                break
+              result.add comment.substr(if comment.startsWith("## "): 3 else: 2) & "\n"
+          return result.strip
+      getNextToken(token, langNim)
+    if depth == 0:
+      break
+    offset = lineEnd + 1
 
 proc description(entry: JsonNode; source: string): string =
   result = entry{"description"}.getStr
-  if result.len == 0:
-    # jsondoc omits the comment of some procs.
-    result = attachedComment(source, entry{"line"}.getInt)
+  if result.len == 0 and
+      entry["type"].getStr in [
+        "skProc", "skFunc", "skIterator", "skTemplate", "skMacro"
+      ]:
+    # jsondoc omits the comment of some routines.
+    result = attachedComment(source, entry["line"].getInt)
   if result.len == 0:
     raise newException(ValueError, entry["name"].getStr.strip(chars = {'`'}) &
       " has no doc comment")
