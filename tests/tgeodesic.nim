@@ -5,7 +5,10 @@
 ## derived geographic CRS let through, each of the three point checks and the
 ## azimuth and distance check removed, the remainder of the longitude and of
 ## the azimuth left out. Also with azimuth2 turned back, z and t not given
-## back, and the thread check taken out of both `ctxOf` and `pj`.
+## back, and the thread check taken out of both `ctxOf` and `pj`. Also the east
+## sign of a west-counting CRS (x negated: the east test fails), and the
+## planetocentric and derived refusals (each branch removed in turn: the test
+## fails with a message missing its reason).
 
 import std/[math, random, strutils, typedthreads, unittest]
 import nimProjStatic
@@ -127,6 +130,17 @@ suite "geodesic":
     let a = Coord(x: 3, y: 4)
     check wgs.geodesic(a, a) == Geodesic(distance: 0, azimuth1: 180, azimuth2: 180)
     check abs(wgs.geodesicPoint(a, 37, 0).y - 4) < 1e-12
+    # South of the equator the same point gives 0, not 180.
+    let south = Coord(x: 3, y: -4)
+    check wgs.geodesic(south, south) == Geodesic(distance: 0, azimuth1: 0, azimuth2: 0)
+
+  test "x is east positive, also where the CRS counts longitude west":
+    # IAU_2015:49901 (Mars Ographic) counts longitude west, its axis is west.
+    let mars = ctx.newCrs("IAU_2015:49901")
+    let g = mars.geodesic(Coord(x: 0, y: 0), Coord(x: 1, y: 0))
+    check turned(g.azimuth1, 90) < 1e-9
+    check mars.geodesicPoint(Coord(), 90, 1000).x > 0
+    check turned(mars.geodesic(Coord(x: 1, y: 0), Coord()).azimuth1, -90) < 1e-9
 
   test "the poles":
     let north = Coord(x: 0, y: 90)
@@ -186,7 +200,6 @@ suite "geodesic":
       "EPSG:4978", # geocentric
       "EPSG:5773", # vertical
       "EPSG:32614+5773", # compound over a projected one
-      "+proj=ob_tran +o_proj=longlat +o_lat_p=30 +o_lon_p=10 +datum=WGS84 +type=crs",
     ]:
       let c = ctx.newCrs(def)
       checkpoint def
@@ -194,6 +207,27 @@ suite "geodesic":
         check "needs a geographic CRS" in msg
         check "transform the points to a geographic CRS first" in msg
         check "map distance" in msg and "scaleFactors" in msg
+
+  test "a planetocentric CRS and a rotated pole say why":
+    # IAU_2015:49902 (Mars Ocentric) has a planetocentric latitude; the rotated
+    # pole's angles count on a turned ellipsoid. Neither message names the
+    # datum's CRS, which counts longitude west (see the east test above).
+    let planetocentric = ctx.newCrs("IAU_2015:49902")
+    let rotated = ctx.newCrs(
+      "+proj=ob_tran +o_proj=longlat +o_lat_p=30 +o_lon_p=10 +datum=WGS84 +type=crs"
+    )
+    for msg in [
+      planetocentric.refusal(Coord(), Coord(x: 1)),
+      planetocentric.refusal(Coord(), 0, 1),
+    ]:
+      check "needs a geographic CRS" in msg
+      check "planetocentric" in msg and "not the geodetic one" in msg
+      check "on its datum" notin msg and "map distance" notin msg
+    for msg in [rotated.refusal(Coord(), Coord(x: 1)), rotated.refusal(Coord(), 0, 1)]:
+      check "needs a geographic CRS" in msg
+      check "derived" in msg and "turned ellipsoid" in msg
+      check "transform the points to a geographic CRS" in msg
+      check "map distance" notin msg
 
   test "numbers that are none, and latitudes beyond a pole":
     let good = Coord(x: 1, y: 2)

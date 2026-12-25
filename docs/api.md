@@ -590,23 +590,26 @@ geodesic at both ends.
 
 `x` is the longitude and `y` the latitude, in degrees, on the CRS's own
 datum and from its own prime meridian, longitude first whatever the CRS's
-axis order (also where the CRS states grads). `z` and `t` are not read.
-Any finite longitude is taken, and the line may cross the antimeridian.
+axis order (also where the CRS states grads). `x` is east positive and `y`
+north positive, also where the CRS counts longitude west: then `x` runs
+east, the opposite way to the value the CRS states. `z` and `t` are not
+read. Any finite longitude is taken, and the line may cross the antimeridian.
 
 The distance is on the ellipsoid, not at the height of the points, and it
 is not the distance on a map (`scaleFactors` relates the two).
 
-From a point to itself the distance is 0 and both azimuths are 180 (at a
-pole given with two longitudes, other values): none says anything about a
-direction. Between opposite points (and nearly opposite ones on
-the equator) there are several shortest lines: the distance is right, and
-the azimuths are those of one of them. At a pole an azimuth counts from
-the meridian of the longitude given there.
+From a point to itself the distance is 0, and both azimuths are 180, or 0
+south of the equator (at a pole given with two longitudes, other values):
+none says anything about a direction. Between opposite points (and nearly
+opposite ones on the equator) there are several shortest lines: the
+distance is right, and the azimuths are those of one of them. At a pole an
+azimuth counts from the meridian of the longitude given there.
 
-Raises `ValueError` when `c` is not a geographic CRS (a projected,
-geocentric or vertical one, or a derived one such as a rotated pole), when
-a longitude or latitude is NaN or infinite, and when a latitude is beyond
-90 or -90.
+Raises `ValueError` when `c` is not a geographic CRS: a projected,
+geocentric or vertical one; a planetocentric one, whose latitude is not the
+geodetic one; or a derived one such as a rotated pole, whose angles count on
+a turned ellipsoid. Also when a longitude or latitude is NaN or infinite,
+and when a latitude is beyond 90 or -90.
 
 Raises `ProjThreadError`, `ValueError`, `ProjError`.
 

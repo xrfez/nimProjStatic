@@ -49,12 +49,15 @@ doAssert p.x > start.x and abs(p.y - start.y) < 0.001
 
 What to know about both:
 
-- **A geographic CRS is needed** (2D, 3D, or a compound CRS over one). With points in a map's x
-  and y, transform them to a geographic CRS first; anything else raises `ValueError`, as do a NaN
-  or infinite number and a latitude beyond 90 degrees.
+- **A geographic CRS is needed**: 2D, 3D, a compound CRS over one, or a bound one. With points in
+  a map's x and y, transform them to a geographic CRS first. A projected, geocentric or vertical
+  CRS, a planetocentric one (its latitude is not the geodetic one) and a derived one (a rotated
+  pole) raise `ValueError`, as do a NaN or infinite number and a latitude beyond 90 degrees.
 - **On the ellipsoid, not at height**, and not the distance on a map.
 - **Longitude counts from the CRS's prime meridian** (Paris in EPSG:4807), in degrees also where
   the CRS states grads.
+- **East is positive for x, north for y**, also where the CRS counts longitude west (IAU_2015:49901,
+  Mars Ographic): there `x` runs east, the opposite way to the value that CRS states.
 - **The same point twice** gives distance 0, and azimuths that say nothing. Between **opposite
   points** several lines are equally short; the azimuths are those of one of them.
 

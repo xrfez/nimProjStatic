@@ -409,6 +409,7 @@ type
 var
   PJ_TYPE_CRS* {.importc, header: "proj.h", nodecl.}: PJ_TYPE
   PJ_TYPE_GEOCENTRIC_CRS* {.importc, header: "proj.h", nodecl.}: PJ_TYPE
+  PJ_TYPE_GEODETIC_CRS* {.importc, header: "proj.h", nodecl.}: PJ_TYPE
   PJ_TYPE_GEOGRAPHIC_2D_CRS* {.importc, header: "proj.h", nodecl.}: PJ_TYPE
   PJ_TYPE_GEOGRAPHIC_3D_CRS* {.importc, header: "proj.h", nodecl.}: PJ_TYPE
   PJ_TYPE_COMPOUND_CRS* {.importc, header: "proj.h", nodecl.}: PJ_TYPE
