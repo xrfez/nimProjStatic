@@ -1548,7 +1548,8 @@ proc betterForLast*(t: Transformer): seq[Operation] =
   ## hold more than the points need: it is built to lack none, for the place of
   ## each point in the CRS it came in. Where the box in the CRS of the points goes
   ## beyond the edge of the map, or the map bends too sharply along an edge of it,
-  ## it judges the whole world.
+  ## it judges the whole world: so it can for points right beside a pole, where
+  ## the longitude turns too fast.
   ##
   ## Raises `ProjTransformError` when no point was transformed yet, when the last
   ## call had none, and when it cannot tell where any of them is, and what

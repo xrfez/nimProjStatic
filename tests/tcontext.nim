@@ -52,7 +52,9 @@ template checkOwnReason(what: string, setup, call: untyped) =
   ## `call`, which fails, gives the same number and message on a context where
   ## each kind of PROJ failure came first, and where a lookup that `deprecated`
   ## made found nothing left no number (PROJ logs that, and raises no error), as
-  ## on one without any of them.
+  ## on one without any of them. None of these leaves anything on the context: a
+  ## failed call of PROJ itself, just before `call`, leaves a number and a
+  ## message, which `call` has to clear.
   block:
     proc failureOf(earlier: EarlierError): Failure =
       let ctx {.inject.} = newProjContext()
@@ -62,6 +64,8 @@ template checkOwnReason(what: string, setup, call: untyped) =
         ctx.earlierError earlier
         check not unknown.deprecated
         check proj_context_errno(ctx.state.handle) == 0
+        check proj_create(ctx.state.handle, "garbage text") == nil
+        check proj_context_errno(ctx.state.handle) != 0
       result = (-1, "")
       try:
         call

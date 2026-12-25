@@ -20,7 +20,8 @@
 #          "nimProjStatic-state: complete|missing" and "nimProjStatic-log: LOG".
 # --download  Only download the pinned sources into the build folder's
 #          downloads/ and check them (to build later without the network).
-# --stamp  Print the BUILD-INFO a finished build of this recipe has.
+# --stamp  Print the BUILD-INFO a finished build of this recipe has, for any
+#          TARGET on any computer.
 # --quiet  Write the build's output to build-TARGET.log in the build folder and
 #          print only its last lines, on failure.
 #

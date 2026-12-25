@@ -61,12 +61,12 @@ the log and what is missing.
   `<output folder>.build.lock` beside it (or `.build.lock` in it, when only the output folder
   itself can be written); `--download` takes the first only. A lock whose owner is gone (or
   reused its pid) is removed, by one waiter only: it holds `<lock>.reap` while it reads the
-  owner again and removes the lock, so two waiters never remove each other's new lock. A waiter
-  stopped just after it makes `<lock>.reap`, before it writes its pid there, leaves that folder
-  with no owner; no waiter removes it for two to three minutes, and the dead build's lock stays
-  until then, so the next compile can wait that long. The second compile waits (up to an hour), then finds the first one's result and does not build.
+  owner again and removes the lock, so two waiters never remove each other's new lock. The
+  second compile waits (up to an hour), then finds the first one's result and does not build.
   Where no lock can be made (a folder without write permission, a full disk) the script stops
-  at once and names the folder.
+  at once and names the folder. A waiter stopped just after it makes `<lock>.reap`, before it
+  writes its pid there, leaves that folder with no owner; no waiter removes it for two to three
+  minutes, and the dead build's lock stays until then, so the next compile can wait that long.
 - **Switching it off.** `-d:nimProjStaticNoAutoBuild` stops the compile with the message
   naming the command, as before. `nim buildNative` and `nim buildNativeWindows` run the
   same script in the foreground.
