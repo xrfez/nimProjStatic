@@ -96,9 +96,10 @@ proc getEpsgMatches*(c: Crs): seq[EpsgMatch] =
   ##   up to 100 when EPSG knows that shift, else at most 70. PROJ refuses to
   ##   search with a grid shift (`+nadgrids`): the search and its levels are then
   ##   those of the CRS without the shift. A compound CRS that PROJ refuses for a
-  ##   part with such a shift is searched without any of its shifts too. A height
-  ##   with a geoid grid (`+geoidgrids`) is not searched without it: alone it gives
-  ##   an empty list, in a compound its code at 25 at most.
+  ##   part with such a shift is searched without any of its shifts too. Otherwise a
+  ##   height with a geoid grid (`+geoidgrids`) is searched with it: alone it
+  ##   gives an empty list, a compound with it gives EPSG's compound CRS at 25
+  ##   at most.
   ## * A compound CRS is matched with EPSG's compound CRS only. When EPSG has
   ##   none for the pair (WGS 84 / UTM zone 14N with NAVD88 height), the result
   ##   is empty although each part has a code. A match can have another height
