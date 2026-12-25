@@ -114,8 +114,8 @@ file. [`getEpsgMatches`](../api.md#getepsgmatches) lists the levels and the case
 only, and EPSG lists north first for some projected CRS (EPSG:3035, 31467, 2180, 2193) where ESRI
 WKT has east first. Then compare the `axes` of both: at 100 or 90, the same directions and units
 in another order are no reason to drop the match, and a `Transformer` gives the same x, y for
-both. It is also false for a CRS with a datum shift of its own (`+towgs84`, `+nadgrids`): the
-match is the CRS without that shift.
+both. It is also false for a CRS with a datum shift of its own (`+towgs84`, `+nadgrids`,
+`TOWGS84[...]` or `BOUNDCRS[...]` in WKT): the match is the CRS without that shift.
 
 ## Searching the list
 

@@ -6,9 +6,10 @@
 ## match or a bound match's base not destroyed, the
 ## errors for a failed search and an unreadable match removed, no thread check;
 ## no second search for a CRS PROJ refuses, every bound CRS searched by its base,
-## a compound CRS's bound parts kept, the base or a compound's parts not
-## destroyed, a refused base's error dropped; `isEquivalentTo` made to ignore the
-## order of projected axes.
+## a bound CRS with an empty list searched by its base too, a compound CRS's
+## bound parts kept, the base or a compound's parts not destroyed, a refused
+## base's error dropped; `isEquivalentTo` made to ignore the order of projected
+## axes.
 
 import std/[algorithm, sequtils, strutils, typedthreads, unittest]
 import nimProjStatic
@@ -59,6 +60,13 @@ proc gridBound(code: string): string =
     crs("EPSG:4326").toWkt(multiline = false) &
     """],ABRIDGEDTRANSFORMATION["shift",METHOD["NTv2",ID["EPSG",9615]],
     PARAMETERFILE["Latitude and longitude difference file","@none.gsb"]]]"""
+
+proc geoidBound(code: string): string =
+  # The height CRS of `code` in WKT2, bound to WGS 84 (3D) by a geoid model.
+  """BOUNDCRS[SOURCECRS[""" & crs(code).toWkt(multiline = false) & """],TARGETCRS[""" &
+    crs("EPSG:4979").toWkt(multiline = false) &
+    """],ABRIDGEDTRANSFORMATION["geoid",METHOD["Geoid (height correction) model",ID["EPSG",9666]],
+    PARAMETERFILE["Geoid (height correction) model file","@g2012a.gtx"]]]"""
 
 proc directions(c: Crs): seq[(string, float)] =
   c.axes.mapIt((it.direction, it.unitFactor))
@@ -156,6 +164,10 @@ suite "identify":
         @[("EPSG:32614", 70)]
     check crs(gridBound("EPSG:27700")).matches == @[("EPSG:27700", 100)]
     check crs(gridBound("EPSG:7405")).matches == @[("EPSG:7405", 100)]
+
+  test "a geoid shift: an empty list, not the base's code":
+    # EPSG:5703 without its geoid model would give its own code at 100.
+    check crs(geoidBound("EPSG:5703")).getEpsgMatches.len == 0
 
   test "a compound CRS with a grid shift in a part":
     check crs(

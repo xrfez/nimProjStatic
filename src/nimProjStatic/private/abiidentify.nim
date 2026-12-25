@@ -1,5 +1,6 @@
 # The raw binding of PROJ's search for the database's CRS like a given one, and
-# of what builds a compound CRS to search with (proj.h). Not part of the public API: identify.nim wraps it.
+# of what builds a compound CRS to search with (proj.h). Not part of the public
+# API: identify.nim wraps it.
 
 import ./abi
 
