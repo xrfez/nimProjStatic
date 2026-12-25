@@ -44,11 +44,12 @@ proc newProjContext*(gridDirs: openArray[string] = []): ProjContext =
 
 proc addGridDirectory*(ctx: var ProjContext, dir: string) =
   ## Adds `dir` to the directories searched for grid files, after those
-  ## already there. Transformers made afterwards can use its grids; a
-  ## `Transformer` made before keeps the operations it chose, and its reports
-  ## (`candidates`, `betterAt`) do not count the grids of `dir`. Raises
-  ## `ValueError` if `dir` does not exist, and `OSError` when the current
-  ## directory cannot be read.
+  ## already there. Transformers made afterwards can use its grids. A
+  ## `Transformer` made before keeps its operations, and its reports
+  ## (`candidates`, `betterAt`) do not count the grids of `dir`, but at transform
+  ## time it may still read one of them: make a new transformer after adding a
+  ## folder. Raises `ValueError` if `dir` does not exist, and `OSError` when the
+  ## current directory cannot be read.
   if not dirExists(dir):
     raise newException(ValueError, "grid directory does not exist: " & dir)
   ctx.state.addGridDir absolutePath(dir)

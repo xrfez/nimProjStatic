@@ -82,8 +82,9 @@
   ([what you see then](guide/grids.md#a-damaged-file)). Noticed: an empty file of any format;
   under a `.tif` or `.tiff` name, a file that does not begin as a TIFF or BigTIFF, and one
   whose directories (also those below another one, SubIFDs, to a depth of eight), the values
-  they point to, or strips or tiles reach beyond its end, as after a download that stopped. Not noticed: a file of the right length with wrong bytes
-  inside. PROJ opens that one, and a point may fail (the error then names the grid files of
+  they point to, or strips or tiles reach beyond its end, as after a download that stopped.
+  Not noticed: a file of the right length with wrong bytes inside. PROJ opens that one, and a
+  point may fail (the error then names the grid files of
   its operation) or come out wrong. The older formats (`.gtx`, NTv2 `.gsb`) are judged by PROJ
   from their header alone: a cut one works where its data is there, and one found under an
   older name of a grid is not marked `damaged`. A repaired file is seen by a new context, or
