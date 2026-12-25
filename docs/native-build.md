@@ -57,10 +57,14 @@ the log and what is missing.
   A stamp converted to CRLF is treated as unfinished.
 - **Two compiles at once.** The script takes a lock, the directory `build.lock` in the
   parent folder (created atomically, removed on exit, also on a signal), with the pid and
-  start time of its owner inside. A lock whose owner is gone (or reused its pid) is removed,
-  by one waiter only: it holds `build.lock.reap` while it reads the owner again and removes
-  the lock, so two waiters never remove each other's new lock. The second compile waits (up
-  to an hour), then finds the first one's result and does not build.
+  start time of its owner inside. Then it takes one of the same kind for the output folder,
+  `<output folder>.build.lock` beside it (or `.build.lock` in it, when only the output folder
+  itself can be written); `--download` takes the first only. A lock whose owner is gone (or
+  reused its pid) is removed, by one waiter only: it holds `<lock>.reap` while it reads the
+  owner again and removes the lock, so two waiters never remove each other's new lock. The
+  second compile waits (up to an hour), then finds the first one's result and does not build.
+  Where no lock can be made (a folder without write permission, a full disk) the script stops
+  at once and names the folder.
 - **Switching it off.** `-d:nimProjStaticNoAutoBuild` stops the compile with the message
   naming the command, as before. `nim buildNative` and `nim buildNativeWindows` run the
   same script in the foreground.
@@ -119,8 +123,8 @@ nim c "-d:nimProjStaticDir=$HOME/opt/nimProjStatic/linux-x86_64" app.nim
 
 When several checkouts of this package share an output directory:
 
-- **Let one of them write it at a time.** The build lock is beside each checkout's own
-  downloads, not in the output directory, so it does not keep two checkouts apart.
+- **Builds at the same time are safe on one machine**: the output directory has a lock of its
+  own, so one checkout builds and the others wait for its result.
 - **Use package versions with the same pinned sources** (and the same recipe number). Otherwise
   the stamp never matches both, and each rebuilds the directory in its turn.
 

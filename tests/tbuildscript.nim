@@ -55,6 +55,104 @@ when defined(linux):
     for i, code in codes:
       result.add (readFile(dir / ("output" & $i)), code)
 
+  # A build with stand-ins for the tools: the script runs from its first line to
+  # its last on a copy of the sources, and nothing is downloaded or compiled.
+  # The stand-in for cmake notes each build of PROJ in the file builds, and ends
+  # it when the file go is there. `sleep` is short, and notes in NAME.polls that
+  # the script waited once more.
+  proc standIns(dir: string) =
+    createDir(dir / "bin")
+    for (name, body) in {
+      "cmake": """
+case $1 in
+  -E)
+    name=$(basename "$4" .zip)
+    mkdir "${name%.tar.gz}"
+    cd "${name%.tar.gz}"
+    touch sqlite3.h sqlite3ext.h zlib.h zconf.h ;;
+  --build)
+    case $2 in
+      */proj)
+        echo build >> "$STANDINS/builds"
+        while [ -d "$STANDINS" ] && [ ! -e "$STANDINS/go" ]; do /bin/sleep 0.05; done ;;
+    esac ;;
+  --install)
+    mkdir -p "$2inst/lib" "$2inst/include"
+    touch "$2inst/lib/libtiff.a" "$2inst/lib/libproj.a" "$2inst/include/proj.h" \
+      "$2inst/include/proj_experimental.h" "$2inst/include/proj_constants.h" ;;
+esac
+""",
+      "cc":
+        "while [ $# -gt 1 ]; do [ \"$1\" = -o ] && : > \"$2\"; shift; done\nexit 0\n",
+      "c++": "exit 1\n",
+      "ar": ": > \"$2\"\n",
+      "curl": "exit 1\n",
+      "wget": "exit 1\n",
+      "sleep": "echo poll >> \"$POLLS\"\nexec /bin/sleep 0.1\n",
+    }:
+      writeFile(dir / "bin" / name, "#!/bin/sh\n" & body)
+      setFilePermissions(dir / "bin" / name, {fpUserRead, fpUserWrite, fpUserExec})
+
+  proc package(dir: string): string =
+    # A copy of the package in dir, with a build folder of its own: its script.
+    result = dir / "nimProjStatic" / "native" / "build.sh"
+    createDir(result.parentDir)
+    copyFile(script, result)
+    writeFile(dir / "nimProjStatic.nimble", "")
+
+  proc withStandIns(dir, name, command: string, root = ""): string =
+    "env PATH=" & quoteShell(dir / "bin") & ":\"$PATH\" CC=cc CXX=c++ STANDINS=" &
+      quoteShell(dir) & " POLLS=" & quoteShell(dir / name & ".polls") &
+      " NIMPROJSTATIC_MIRROR=" & quoteShell(sources) & " NIMPROJSTATIC_BUILD_ROOT=" &
+      quoteShell(root) & " XDG_CACHE_HOME=" & quoteShell(dir / "cache") & " " & command
+
+  proc compileCommand(dir, name, script, flags: string): string =
+    # A compile that prints what resolveNative answers with that script.
+    let program = dir / name & ".nim"
+    writeFile(
+      program,
+      "import nimProjStatic/private/nativebuild\n" & "const native = resolveNative(" &
+        script.escape & ", " & target.escape & ", \"9.9.0\")\n" &
+        "static: echo \"dir=\", native.dir, \"\\nerror=\", native.error\n",
+    )
+    quoteShell(getCurrentCompilerExe()) &
+      " c --compileOnly --skipParentCfg --hints:off --nimcache:" &
+      quoteShell(dir / name & "-nimcache") & " --path:" &
+      quoteShell(testsDir.parentDir / "src") & " " & flags & " " & quoteShell(program)
+
+  proc start(dir, name, command: string): Process =
+    # The command in the background, its output in NAME.out. The process is the
+    # command itself, not a shell around it.
+    startProcess(
+      "/bin/sh",
+      args =
+        ["-c", "exec " & command & " > " & quoteShell(dir / name & ".out") & " 2>&1"],
+    )
+
+  proc lineCount(path: string): int =
+    if fileExists(path):
+      result = readFile(path).countLines - 1
+
+  proc locksIn(dir: string): seq[string] =
+    for path in walkDirRec(dir, yieldFilter = {pcFile, pcDir}):
+      if ".lock" in path.extractFilename:
+        result.add path
+
+  template waitUntil(cond: untyped) =
+    # A minute at most: other tests may load the machine.
+    var tries = 0
+    while not cond and tries < 1200:
+      sleep(50)
+      inc tries
+    check cond
+
+  proc stop(processes: openArray[Process]) =
+    for p in processes:
+      if p.running:
+        p.kill
+      discard p.waitForExit
+      p.close
+
 suite "the native build script":
   when defined(linux):
     test "a complete build in a read-only package is used":
@@ -719,4 +817,253 @@ esac
         check code == 0
         check where.value("nimProjStatic-dir:") == root / target
       finally:
+        removeDir(tmp)
+
+    # Seen to fail, one at a time, with: OUTDIR's lock not taken (three builds ran
+    # at once); taken only when OUTDIR is given; named by OUTDIR as written (`pwd`
+    # without -P); taken by --download too (124, timed out); not removed at the end.
+    test "builds of several packages into one output folder take turns":
+      let tmp = expandFilename(createTempDir("nimProjStatic-", "-outdir"))
+      var running: seq[Process]
+      try:
+        standIns(tmp)
+        let
+          scripts = [package(tmp / "a"), package(tmp / "b"), package(tmp / "c")]
+          output = tmp / "b" / "build" / target # b's own, which a and c name
+          link = tmp / "link"
+        createDir(output)
+        createSymlink(output, link)
+        proc byHand(script, args: string): string =
+          "sh " & quoteShell(script) & " " & args
+
+        running.add start(
+          tmp,
+          "a",
+          withStandIns(
+            tmp, "a", byHand(scripts[0], target & " " & quoteShell(link & "/"))
+          ),
+        )
+        waitUntil lineCount(tmp / "builds") == 1
+        running.add start(tmp, "b", withStandIns(tmp, "b", byHand(scripts[1], target)))
+        running.add start(
+          tmp,
+          "c",
+          withStandIns(
+            tmp,
+            "c",
+            compileCommand(
+              tmp, "c", scripts[2], "-d:nimProjStaticDir=" & quoteShell(output)
+            ),
+          ),
+        )
+        # Both wait, or build beside the first one.
+        waitUntil lineCount(tmp / "builds") > 1 or
+          (lineCount(tmp / "b.polls") > 0 and lineCount(tmp / "c.polls") > 0)
+        check lineCount(tmp / "builds") == 1
+
+        # Neither of these writes into the output folder: they do not wait.
+        let d = package(tmp / "d")
+        for (mode, says) in {
+          "--download": "== the sources are in ",
+          "--where": "nimProjStatic-state: missing",
+        }:
+          let (o, code) = execCmdEx(
+            withStandIns(
+              tmp,
+              "d",
+              "timeout 30 " & byHand(d, mode & " " & target & " " & quoteShell(output)),
+            )
+          )
+          checkpoint o
+          check code == 0
+          check says in o
+
+        writeFile(tmp / "go", "")
+        for i, name in ["a", "b", "c"]:
+          let code = running[i].waitForExit
+          let o = readFile(tmp / name & ".out")
+          checkpoint name & ": " & o
+          check code == 0
+          check ("== done" in o) == (name == "a")
+        check "another build is running in " & output in readFile(tmp / "b.out")
+        check "dir=" & output & "\nerror=\n" in readFile(tmp / "c.out")
+        check lineCount(tmp / "builds") == 1
+        check locksIn(tmp) == newSeq[string]()
+      finally:
+        stop(running)
+        removeDir(tmp)
+
+    # Seen to fail, for either lock, with `stale` always false (nobody built) and
+    # with the lock removed without LOCK.reap and the second look (both built).
+    test "two builds wait for one that is killed: one builds, the other finds it":
+      let tmp = expandFilename(createTempDir("nimProjStatic-", "-killed"))
+      var running: seq[Process]
+      try:
+        # The same at once for the lock of a build folder and that of an OUTDIR.
+        for kind in ["root", "outdir"]:
+          let dir = tmp / kind
+          standIns(dir)
+          for name in ["holder", "one", "two"]:
+            let
+              root =
+                if kind == "root":
+                  dir / "root"
+                else:
+                  dir / name
+              outDir =
+                if kind == "root":
+                  ""
+                else:
+                  " " & quoteShell(dir / "out")
+            running.add start(
+              dir,
+              name,
+              withStandIns(
+                dir, name, "sh " & quoteShell(script) & " " & target & outDir, root
+              ),
+            )
+            if name == "holder":
+              waitUntil lineCount(dir / "builds") == 1
+        for i, kind in ["root", "outdir"]:
+          let
+            dir = tmp / kind
+            holder = running[3 * i]
+          waitUntil lineCount(dir / "one.polls") > 0 and lineCount(dir / "two.polls") > 0
+          holder.kill
+          discard holder.waitForExit # else a zombie, which still has its pid
+        for i, kind in ["root", "outdir"]:
+          let dir = tmp / kind
+          proc polls(): int =
+            lineCount(dir / "one.polls") + lineCount(dir / "two.polls")
+
+          # One has taken over; the other looks again while that one builds.
+          waitUntil lineCount(dir / "builds") > 1
+          let before = polls()
+          waitUntil lineCount(dir / "builds") > 2 or polls() > before + 2
+          writeFile(dir / "go", "")
+          var built = 0
+          for j, name in ["one", "two"]:
+            let code = running[3 * i + 1 + j].waitForExit
+            let o = readFile(dir / name & ".out")
+            checkpoint kind & " " & name & ": " & o
+            check code == 0
+            check o.value("nimProjStatic-state:") == "complete"
+            if "== done" in o:
+              inc built
+          check built == 1
+          check lineCount(dir / "builds") == 2 # the killed one's, and one more
+          # The killed one's own build folder, where nobody waited, keeps its lock
+          # until the next build there.
+          check locksIn(dir) ==
+            (if kind == "root": @[] else: @[dir / "holder" / "build.lock"])
+      finally:
+        stop(running)
+        removeDir(tmp)
+
+    # Seen to fail, one at a time, with: the mkdir of a name of its own left out of
+    # `take` (timed out, waiting); it tried only when there is no lock ("a build
+    # gone"); an OUTDIR lock named build.lock ("OUTDIR named build"); the end of the
+    # log printed whenever --quiet fails (an older log); the owner's write not
+    # checked ("full, unsigned"); and, as a user whom the permissions bind, no lock
+    # inside OUTDIR ("own OUTDIR"), OUTDIR not checked ("read-only OUTDIR"), and the
+    # error of either `mkdir -p` left to mkdir ("no root", "no OUTDIR").
+    test "a folder that cannot be written is named at once":
+      let tmp = expandFilename(createTempDir("nimProjStatic-", "-unwritable"))
+      try:
+        standIns(tmp)
+        writeFile(tmp / "go", "")
+        # A full disk: a mkdir that makes no folder with $FULL in its name.
+        createDir(tmp / "full")
+        writeFile(
+          tmp / "full" / "mkdir",
+          """
+#!/bin/sh
+case $* in *"$FULL"*) echo "mkdir: No space left on device" >&2; exit 1 ;; esac
+/bin/mkdir "$@" || exit
+# As full once the lock is made: its owner cannot be written.
+case $FULL$1 in owner*/build.lock) /bin/mkdir "$1/owner" ;; esac
+""",
+        )
+        setFilePermissions(tmp / "full" / "mkdir", {fpUserRead, fpUserExec})
+        proc full(name: string): string =
+          "env PATH=" & quoteShell(tmp / "full") & ":" & quoteShell(tmp / "bin") &
+            ":\"$PATH\" FULL=" & name & " "
+
+        proc folder(path: string): string =
+          result = tmp / path
+          createDir(result)
+
+        proc byHand(args: string, outDir = ""): string =
+          result = "sh " & quoteShell(script) & " " & args & " " & target
+          if outDir.len > 0:
+            result.add " " & quoteShell(outDir)
+
+        var names, commands, refused: seq[string]
+        proc add(name, root, command: string, refuses = "", prefix = "") =
+          # refuses: the folder that the error names; "" when the build succeeds.
+          names.add name
+          refused.add refuses
+          commands.add withStandIns(tmp, name, prefix & "timeout 60 " & command, root)
+
+        # Each case has a root of its own: they run side by side.
+        for (name, args) in {
+          "full": "--quiet", "full, unsigned": "--quiet", "full, download": "--download"
+        }:
+          let root = folder("root of " & name)
+          writeFile(root / ("build-" & target & ".log"), "an older log")
+          let what = if name == "full, unsigned": "owner" else: "build.lock"
+          add(name, root, byHand(args), root, full(what))
+        let compiled = folder("compiled root")
+        add(
+          "full_compile",
+          compiled,
+          compileCommand(tmp, "full_compile", script, ""),
+          compiled,
+          full("build.lock"),
+        )
+        add(
+          "full OUTDIR",
+          tmp / "r0",
+          byHand("--quiet", tmp / "beside" / "out"),
+          tmp / "beside",
+          full(".build.lock"),
+        )
+        let gone = folder("gone root")
+        createDir(gone / "build.lock")
+        writeFile(gone / "build.lock" / "owner", "999999 1")
+        add("full, a build gone", gone, byHand(""), gone, full("build.lock."))
+        # OUTDIR's lock would be the build folder's own, were it build.lock too.
+        add("OUTDIR named build", tmp / "named", byHand("", tmp / "named" / "build"))
+
+        let readOnly = folder("read-only")
+        discard folder("read-only/given")
+        let outDir = folder("read-only out")
+        for path in [readOnly, outDir]:
+          setFilePermissions(path, {fpUserRead, fpUserExec})
+        if execCmd("test -w " & quoteShell(readOnly)) == 0:
+          echo "Skipping the read-only folders: this user writes into them"
+        else:
+          add("read-only root", readOnly, byHand(""), readOnly)
+          add("no root", readOnly / "root", byHand(""), readOnly / "root")
+          add("read-only OUTDIR", tmp / "r1", byHand("", outDir), outDir)
+          add("no OUTDIR", tmp / "r2", byHand("", readOnly / "out"), readOnly / "out")
+          # A folder of the user's own in one that is not.
+          add("own OUTDIR", tmp / "r3", byHand("", readOnly / "given"))
+
+        for i, (output, code) in sideBySide(commands, tmp):
+          checkpoint names[i] & ": " & output
+          if refused[i].len > 0:
+            check "error: cannot write in the folder " & refused[i] & ": " in output
+            check "another build is running" notin output
+            check "an older log" notin output
+            check (code == 0) == (names[i] == "full_compile") # it prints the error
+          else:
+            check code == 0
+            check "nimProjStatic-state: complete" in output
+        removeDir(gone / "build.lock")
+        check locksIn(tmp) == newSeq[string]()
+      finally:
+        for path in ["read-only", "read-only out"]:
+          if dirExists(tmp / path):
+            setFilePermissions(tmp / path, {fpUserRead, fpUserWrite, fpUserExec})
         removeDir(tmp)

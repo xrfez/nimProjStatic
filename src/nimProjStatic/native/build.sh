@@ -26,8 +26,9 @@
 #
 # The build is finished when OUTDIR/BUILD-INFO exists: it is written last, with
 # the pinned versions and checksums, and the build is redone when they differ.
-# A lock (a directory, build.lock) keeps two builds out of the same folder: the
-# second waits, then finds the first one's result.
+# Two locks (directories) keep two builds out of the same folders: build.lock in
+# the build folder, then OUTDIR.build.lock beside OUTDIR. The second build waits,
+# then finds the first one's result.
 #
 # Needs: sh, curl or wget, sha256sum (or shasum), cmake >= 3.16, a C and C++17
 # compiler (cc and c++, or $CC and $CXX), and for windows-x86_64 zig. Ninja is
@@ -201,28 +202,32 @@ case $root$out in
 esac
 
 # ----------------------------------------------------------------- lock --
-mkdir -p "$root"
+cannot_write() { # cannot_write <folder> <why>
+  echo "error: cannot write in the folder $1: $2" >&2
+  exit 1
+}
+why=$(mkdir -p "$root" 2>&1) || cannot_write "$root" "$why"
 lock=$root/build.lock
-holding=0
+holding=0 # 1: $lock, 2: $outlock too
+logging=0
 finish() {
   rc=$?
-  if [ "$holding" = 1 ]; then
-    rm -rf "$lock"
-    if [ "$rc" -ne 0 ] && [ "$quiet" = 1 ]; then
-      echo "== the build of $target failed; the end of $log:" >&3
-      tail -n 40 "$log" >&3
-    fi
+  if [ "$holding" -ge 2 ]; then rm -rf "$outlock"; fi
+  if [ "$holding" -ge 1 ]; then rm -rf "$lock"; fi
+  if [ "$rc" -ne 0 ] && [ "$logging" = 1 ]; then
+    echo "== the build of $target failed; the end of $log:" >&3
+    tail -n 40 "$log" >&3
   fi
   exit "$rc"
 }
 trap finish EXIT
 trap 'exit 130' INT TERM HUP
 
-# build.lock is a directory (mkdir is atomic) holding "owner": the pid and
-# the start time of the build that holds it (the start time tells a pid that
-# was reused). A waiter that finds the owner gone removes the lock only while
-# it holds build.lock.reap, and after reading the owner again: two waiters
-# never remove each other's new lock.
+# A lock is a directory (mkdir is atomic) holding "owner": the pid and the
+# start time of the build that holds it (the start time tells a pid that was
+# reused). A waiter that finds the owner gone removes the lock only while it
+# holds LOCK.reap, and after reading the owner again: two waiters never remove
+# each other's new lock.
 start_of() { # start_of <pid>: when the process started; "" when it is gone
   if [ -r "/proc/$1/stat" ]; then
     sed 's/^.*) //' "/proc/$1/stat" 2>/dev/null | cut -d' ' -f20
@@ -244,44 +249,67 @@ stale() { # stale <lock>: its owner is gone, or never wrote and that was long ag
 }
 me="$$ $(start_of $$)"
 
-waited=0
-while ! mkdir "$lock" 2>/dev/null; do
-  if stale "$lock" && mkdir "$lock.reap" 2>/dev/null; then
-    echo "$me" > "$lock.reap/owner"
-    if stale "$lock"; then # still, now that no other waiter can act
-      echo "== removing the lock of a build that is gone ($(cat "$lock/owner" 2>/dev/null || echo 'no owner'))"
-      rm -rf "$lock"
+take() { # take <lock> <folder>: hold the lock of that folder, once no other build does
+  waited=0
+  while ! mkdir "$1" 2>/dev/null; do
+    # No other build to wait for: stop when no lock can be made here at all. The
+    # name of its own tells that from a lock given up since the mkdir above.
+    if { [ ! -e "$1" ] || stale "$1"; } &&
+        ! why=$(mkdir "$1.$$" 2>&1 && rmdir "$1.$$" 2>&1); then
+      cannot_write "$(dirname "$1")" "$why"
     fi
-    rm -rf "$lock.reap"
-    continue
-  fi
-  if [ -d "$lock.reap" ] && stale "$lock.reap"; then
-    rm -rf "$lock.reap"
-  fi
-  if [ "$waited" = 0 ]; then
-    echo "== another build is running in $root ($(cat "$lock/owner" 2>/dev/null || echo 'starting')); waiting"
-  fi
-  waited=$((waited + 2))
-  if [ "$waited" -gt 3600 ]; then
-    echo "error: waited an hour for the build lock $lock; remove it if no build is running" >&2
-    exit 1
-  fi
-  sleep 2
-  if [ "$mode" = build ] && complete; then # the other build produced it
+    if stale "$1" && mkdir "$1.reap" 2>/dev/null; then
+      echo "$me" > "$1.reap/owner"
+      if stale "$1"; then # still, now that no other waiter can act
+        echo "== removing the lock of a build that is gone ($(cat "$1/owner" 2>/dev/null || echo 'no owner'))"
+        rm -rf "$1"
+      fi
+      rm -rf "$1.reap"
+      continue
+    fi
+    if [ -d "$1.reap" ] && stale "$1.reap"; then
+      rm -rf "$1.reap"
+    fi
+    if [ "$waited" = 0 ]; then
+      echo "== another build is running in $2 ($(cat "$1/owner" 2>/dev/null || echo 'starting')); waiting"
+    fi
+    waited=$((waited + 2))
+    if [ "$waited" -gt 3600 ]; then
+      echo "error: waited an hour for the build lock $1; remove it if no build is running" >&2
+      exit 1
+    fi
+    sleep 2
+    if [ "$mode" = build ] && complete; then # the other build produced it
+      report
+      exit 0
+    fi
+  done
+  holding=$((holding + 1))
+  echo "$me" > "$1/owner" ||
+    cannot_write "$(dirname "$1")" "no owner in the lock $1"
+}
+
+# Always the build folder's lock first, then OUTDIR's: two builds never wait for
+# each other. OUTDIR's is taken for the default one too, which another package
+# may name as its OUTDIR.
+take "$lock" "$root"
+if [ "$mode" = build ]; then
+  why=$(mkdir -p "$out" 2>&1) || cannot_write "$out" "$why"
+  real=$(cd "$out" && pwd -P) # one lock, however OUTDIR is written
+  outlock=$real.build.lock    # never the name of a build folder's own lock
+  # A folder given to this user inside one that is not: the lock goes in it.
+  [ -w "$(dirname "$real")" ] || outlock=$real/.build.lock
+  take "$outlock" "$out"
+  if complete; then # finished by another build meanwhile
     report
     exit 0
   fi
-done
-holding=1
-echo "$me" > "$lock/owner"
-
-if [ "$mode" = build ] && complete; then # finished by another build meanwhile
-  report
-  exit 0
+  [ -w "$out" ] || cannot_write "$out" "no permission"
 fi
 
 if [ "$quiet" = 1 ]; then
   exec >"$log" 2>&1
+  logging=1
 fi
 
 dl=$root/downloads
