@@ -125,10 +125,12 @@ transformed in place and after `inverse`. Points that failed or were refused are
 they are a place: one refused for want of a grid (`onlyBest`) is the one to ask about. NaN,
 infinity, a latitude beyond 90, numbers off the map, and a geocentric X, Y from arrays without z
 are left out; when nothing is left, or nothing was transformed yet, it raises
-`ProjTransformError`. It judges one box in longitude and latitude that holds all the points. The
-list never lacks an operation that `betterAt` gives for one of them, but it can hold more: for
-places between points far apart, or between longitudes written as 179 and -179. When the box in
-the CRS of the points goes beyond the edge of the map, the whole world is judged.
+`ProjTransformError`. Numbers so large that the map does not reach them can leave it unable to
+tell where the other points are; it raises the same error then. It judges one box in longitude and latitude that holds all the points. The
+list is built to lack none of the operations for the place of each point in the CRS it came in,
+but it can hold more: for places between points far apart, or between longitudes written as 179
+and -179. When the box in the CRS of the points goes beyond the edge of the map, or the map
+bends too sharply along an edge of it, the whole world is judged.
 
 `betterAt(p)` and `betterIn(xs, ys)` need the points as they are before the transform.
 `transform(xs, ys)` changes the arrays in place, so ask before it, or keep a copy. An empty

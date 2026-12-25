@@ -1405,12 +1405,16 @@ proc sampledBox(
   # have their extremes there, but for a pole within. Between two points a curve
   # leaves the line by an eighth of the second difference: a whole one is added
   # (beside a pole it is as large as the turn, so all longitudes come out).
+  # A difference over `sharp` degrees says that the samples are too far apart to
+  # tell what the edge does between them: the world.
   # The world when a point of an edge is off the map: PROJ has no longitude and
   # latitude for it, or one that lies elsewhere on the map (Hammer beyond its
   # ellipse). None when `place` has none either (PROJ turns numbers from one map
   # to another without asking where they are, when the maps differ in nothing but
   # the datum).
-  const steps = 20
+  const
+    steps = 20
+    sharp = 10.0
   let slack =
     1e-6 * (b.high[0] - b.low[0] + b.high[1] - b.low[1]) +
     1e-9 * (abs(b.low[0]) + abs(b.high[0]) + abs(b.low[1]) + abs(b.high[1]))
@@ -1460,6 +1464,8 @@ proc sampledBox(
       result = some(world)
     else:
       result = none(LonLatBox)
+  elif max(lonBend, latBend) > sharp:
+    result = some(world)
   else:
     south -= latBend + areaTolerance
     north += latBend + areaTolerance
@@ -1477,7 +1483,7 @@ proc sampledBox(
 
 proc lastLonLatBox(t: Transformer): Option[LonLatBox] =
   # A box in longitude and latitude that holds every point of the last call that
-  # is a place; none when none is.
+  # is a place; none when none is, or when it cannot be told.
   let side = t.st.lastSide
   var b = t.st.lastBox
   if not t.geocentric[side]:
@@ -1508,12 +1514,14 @@ proc betterForLast*(t: Transformer): seq[Operation] =
   ##
   ## It judges one box in longitude and latitude that holds all of them, so
   ## points far apart can list operations for places between them. The list may
-  ## hold more than the points need, never less. Where the box in the CRS of the
-  ## points goes beyond the edge of the map, it judges the whole world.
+  ## hold more than the points need: it is built to lack none, for the place of
+  ## each point in the CRS it came in. Where the box in the CRS of the points goes
+  ## beyond the edge of the map, or the map bends too sharply along an edge of it,
+  ## it judges the whole world.
   ##
   ## Raises `ProjTransformError` when no point was transformed yet, when the last
-  ## call had none, and when none of them is a place, and what `candidates`
-  ## raises when the full search runs.
+  ## call had none, and when it cannot tell where any of them is, and what
+  ## `candidates` raises when the full search runs.
   runnableExamples:
     import nimProjStatic
     let ctx = newProjContext()
@@ -1533,9 +1541,10 @@ proc betterForLast*(t: Transformer): seq[Operation] =
   if box.isNone:
     raise (ref ProjTransformError)(
       msg:
-        "betterForLast: no longitude and latitude for any of the points of the " &
-        "last call (" & $points & "): NaN, infinity, a latitude beyond 90, outside " &
-        "the map, or geocentric X and Y without Z"
+        "betterForLast: cannot tell where any of the points of the last call (" & $points &
+        ") is: NaN, infinity, a latitude beyond 90, outside the map, " &
+        "geocentric X and Y without Z, or numbers so large that the map does not " &
+        "reach them"
     )
   t.complete()
   betterIn(t.st.ops, box.get)

@@ -9,8 +9,9 @@
 # out of a place; the side the points came in on, of a point and of arrays; all
 # longitudes for a box round the world, also when only rounding tells, round the
 # Earth's axis, and the world near its centre; and on a map the two margins, the
-# poles, the world for an edge off the map, the way back that tells it, and the
-# point that tells a box off the map from no place.
+# poles, the world for an edge off the map, the way back that tells it, the
+# point that tells a box off the map from no place, and the world for a sharp
+# bend, in longitude and in latitude.
 
 import std/[sequtils, strutils, unittest]
 import nimProjStatic
@@ -48,7 +49,7 @@ proc run(t: Transformer, points: Points): Outcome {.discardable.} =
 proc nad27(projection: string): string =
   "+proj=" & projection & " +datum=NAD27 +type=crs"
 
-const noPlaces = "no longitude and latitude for any of the points of the last call"
+const noPlaces = "cannot tell where any of the points of the last call"
 
 suite "betterForLast":
   let ctx = newProjContext() # no grids
@@ -344,6 +345,43 @@ suite "betterForLast":
       check needed > 0
       if "off the map" in what:
         check got == t.betterIn(world).names
+
+  test "a bend too sharp for the samples: the whole world":
+    # In each, two points of an edge's samples leave more than 10 degrees of the
+    # line between their neighbours, in longitude or latitude: what the edge does
+    # between them is not known.
+    block longitude:
+      # The box is far longer than the Earth. The first point, in Texas, is north
+      # of all the samples see: the pole lies just outside the box between two.
+      let
+        stere = nad27("stere +lat_0=90 +lon_0=-100")
+        t = ctx.newTransformer(stere, "EPSG:2277", allowOtherAxes = true)
+      var xs =
+        [5824544.485791563, -15701130202.822763, 71892731.30658332, 2156053.162843018]
+      var ys =
+        [7955224.4901755, -1632061886.3863268, -6717798.125790437, 45173714.08753342]
+      discard t.inverse(Coord(x: xs[0], y: ys[0]))
+      let wanted = t.betterForLast.names
+      check wanted.len > 0
+      check t.inverse(xs, ys).failed == 0
+      let got = t.betterForLast.names
+      for name in wanted:
+        check name in got
+    block longitudeAlone:
+      let t = ctx.newTransformer(nad27("tmerc +approx +lon_0=-90"), "EPSG:2277")
+      var xs = [127798210530.25844, -15583030415.468958, -518781.58399561717]
+      var ys = [-58284082764.11893, -1070689874.2819937, 8222590.128220167]
+      discard t.inverse(xs, ys)
+      check t.betterForLast.names == t.betterIn(world).names
+    block latitudeAlone:
+      let t = ctx.newTransformer(nad27("merc +lon_0=-100"), "EPSG:3338")
+      t.run(
+        @[
+          (-8905656.164141957, -88943645.12615979),
+          (-8905645.032071752, 1684952.0213522483),
+        ]
+      )
+      check t.betterForLast.names == t.betterIn(world).names
 
   test "grids are looked for where they were when the transformer was made":
     var own = newProjContext()

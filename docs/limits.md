@@ -114,7 +114,7 @@ them. An `AssertionDefect` is a programming error and is not caught by `Catchabl
 | `ProjTransformError` | `no longitude and latitude for (…)` | `betterAt` got a point that is no place in the source CRS (such as the result of the transform), or `betterIn(xs, ys)` only such points | give the points in the source CRS, as they are before the transform |
 | `ProjTransformError` | `betterIn: X and Y without Z are no place …` | `betterIn(xs, ys)` with a geocentric source | use `betterAt` with X, Y and Z, `betterIn` with a box in degrees, or `betterForLast` after the transform |
 | `ProjTransformError` | `betterForLast: no call before it, …` | nothing was transformed yet, or the last call got empty arrays | ask after a `transform` or `inverse` of points |
-| `ProjTransformError` | `betterForLast: no longitude and latitude for any of the points …` | every point of the last call was NaN, infinite, beyond a pole or off the map, or was geocentric and came without z | check the input; give geocentric arrays with `zs` |
+| `ProjTransformError` | `betterForLast: cannot tell where any of the points …` | every point of the last call was NaN, infinite, beyond a pole or off the map, or was geocentric and came without z, or some were numbers so large that the map does not reach the edges of their box | check the input; give geocentric arrays with `zs` |
 | `ProjThreadError` | `a PROJ object made on thread …` | an object used on another thread | one context per thread |
 | `ProjError` | `cannot write '…' as …` | this WKT dialect cannot hold the CRS, or PROJ has no PROJ string for it | use `wkt2019` or `toProjJson` |
 | `ProjError` | `'…' has no ellipsoid` | `ellipsoid` of a vertical or engineering CRS | ask a horizontal CRS |
