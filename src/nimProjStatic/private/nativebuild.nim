@@ -2,7 +2,8 @@
 # target, at compile time (native/build.sh does the work). Not part of the
 # public API.
 #
-#   -d:nimProjStaticDir=DIR       use (and, when incomplete, build into) DIR
+#   -d:nimProjStaticDir=DIR       use (and, when incomplete, build into) DIR,
+#                                 an absolute path
 #   -d:nimProjStaticNoAutoBuild   never build: stop with a message instead
 
 import std/[os, strutils]
@@ -27,6 +28,11 @@ proc conventionalDir(script, target: string): string =
     result = nimProjStaticDir
   else:
     result = root & "/build/" & target
+
+proc isAbsoluteDir(dir: string): bool =
+  # `isAbsolute` follows the rules of the target, but DIR is on the machine that
+  # compiles: a Windows path is accepted for a Linux target too.
+  dir.isAbsolute or dir.startsWith(r"\\") or dir.substr(1, 2) in [":/", r":\"]
 
 proc scriptCommand(script, flags, target, dir: string): string =
   result = "sh " & quoteShell(script) & flags & " " & target
@@ -88,11 +94,21 @@ proc completeIn(dir, script, target: string): bool =
 proc resolveNative*(script, target, version: string): tuple[dir, error: string] =
   ## The directory with the native build of PROJ `version` for `target`, built
   ## now when it is missing (and building is allowed); otherwise `error` says why not.
+  ## A relative -d:nimProjStaticDir is an error: no file is read and no script runs.
   ## With -d:nimProjStaticDir, check the whole stamp without a shell first.
   ## If it does not match, the script decides (a check does not run it). If the
   ## script cannot run, `error` also says that directory holds no finished build
   ## of this recipe for `target`.
   when nimProjStaticDir.len > 0:
+    if not isAbsoluteDir(nimProjStaticDir):
+      # fileExists, staticRead and the script each start from another folder.
+      return (
+        "",
+        "nimProjStatic: -d:nimProjStaticDir=" & nimProjStaticDir &
+          " is a relative path, and it must be absolute. On the command line write " &
+          "-d:nimProjStaticDir=$PWD/DIR, in config.nims " &
+          "switch(\"define\", \"nimProjStaticDir=\" & thisDir() & \"/DIR\")",
+      )
     if completeIn(nimProjStaticDir, script, target):
       return (nimProjStaticDir, "")
   let build = scriptCommand(script, " --quiet", target, nimProjStaticDir)

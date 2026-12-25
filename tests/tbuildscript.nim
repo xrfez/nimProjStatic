@@ -459,3 +459,63 @@ esac
         check "holds no finished build" notin defaultOutput
       finally:
         removeDir(tmp)
+
+    # Seen to fail with the refusal removed from resolveNative: the finished
+    # build stopped with "cannot open file: b/BUILD-INFO", the other cases ran
+    # the script.
+    # Seen to fail with isAbsoluteDir reduced to isAbsolute: C:\b was refused for
+    # a Linux target.
+    test "a relative -d:nimProjStaticDir is refused":
+      let tmp = createTempDir("nimProjStatic-", "-relative")
+      try:
+        let
+          app = tmp / "app"
+          b = app / "b"
+          calls = tmp / "calls"
+        createDir(b / "lib")
+        createDir(b / "include")
+        writeFile(b / "BUILD-INFO", run("--stamp " & target)[0])
+        for f in [
+          "lib/libproj.a", "lib/libtiff.a", "lib/libz.a", "lib/libsqlite3.a",
+          "include/proj.h",
+        ]:
+          writeFile(b / f, "")
+        # A stand-in `sh`: it records that the script was run, and never builds.
+        createDir(tmp / "bin")
+        let sh = tmp / "bin" / "sh"
+        writeFile(sh, "#!/bin/sh\necho \"$@\" >> " & quoteShell(calls) & "\nexit 2\n")
+        setFilePermissions(sh, {fpUserRead, fpUserWrite, fpUserExec})
+        writeFile(app / "p.nim", "import nimProjStatic\n")
+        proc compile(dir, flags, action: string): (string, int) =
+          execCmdEx(
+            "cd " & quoteShell(app) & " && PATH=" & quoteShell(tmp / "bin") &
+              ":\"$PATH\" " & quoteShell(getCurrentCompilerExe()) & " " & action &
+              " --skipParentCfg --hints:off --nimcache:" & quoteShell(tmp / "cache") &
+              " --path:" & quoteShell(testsDir.parentDir / "src") & " " &
+              quoteShell("-d:nimProjStaticDir=" & dir) & flags & " p.nim"
+          )
+
+        for dir in ["b", "missing", "~/b"]:
+          for flags in [
+            "", " -d:nimProjStaticNoAutoBuild", " --os:windows --cpu:amd64 --cc:clang"
+          ]:
+            for action in ["c --compileOnly", "check"]:
+              let (output, code) = compile(dir, flags, action)
+              checkpoint dir & flags & " " & action & ": " & output
+              check code != 0
+              check "nimProjStatic: -d:nimProjStaticDir=" & dir &
+                " is a relative path, and it must be absolute. On the command line " &
+                "write -d:nimProjStaticDir=$PWD/DIR, in config.nims " &
+                "switch(\"define\", \"nimProjStaticDir=\" & thisDir() & \"/DIR\")" in
+                output
+              check not fileExists(calls)
+              check not dirExists(app / "missing")
+
+        # A Windows host's path, compiling for Linux: not called relative.
+        for dir in ["C:\\b", "C:/b", "\\\\server\\b"]:
+          let (output, _) =
+            compile(dir, " -d:nimProjStaticNoAutoBuild", "c --compileOnly")
+          checkpoint dir & ": " & output
+          check "is a relative path" notin output
+      finally:
+        removeDir(tmp)

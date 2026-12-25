@@ -43,10 +43,11 @@ the log and what is missing.
   build. When it cannot be written and holds none, in
   `$XDG_CACHE_HOME/nimProjStatic/<PROJ version>/<target>/` (default `~/.cache/...`); the
   downloads and sources go in the same parent folder. `NIMPROJSTATIC_BUILD_ROOT=DIR`
-  chooses that parent folder, and `-d:nimProjStaticDir=DIR` the output folder itself (built
-  into when incomplete). With `-d:nimProjStaticDir` and a finished build there, the Nim code
-  compares `BUILD-INFO` with the entire stamp for the compile target using the pins in the
-  script, and checks the required files. A match needs no shell, including on Windows.
+  chooses that parent folder, and `-d:nimProjStaticDir=DIR` the output folder itself (an
+  absolute path; built into when incomplete). With `-d:nimProjStaticDir` and a finished build
+  there, the Nim code compares `BUILD-INFO` with the entire stamp for the compile target using
+  the pins in the script, and checks the required files. A match needs no shell, including on
+  Windows.
 - **Finished or not.** `BUILD-INFO` is written last (to a temporary name, then renamed) and
   holds the target, the recipe number and the version and SHA-256 of every source. Those
   fields must match the current recipe and target, and the required files must be present.
@@ -103,7 +104,11 @@ sh deps/nimProjStatic/src/nimProjStatic/native/build.sh
 
 ## One build for several projects
 
-Give the script an output directory and compile with `-d:nimProjStaticDir=<that directory>`:
+Give the script an output directory and compile with `-d:nimProjStaticDir=<that directory>`.
+The path must be absolute; a relative one is refused. On the command line, `$PWD/DIR` makes it
+so. In `config.nims`, use
+`switch("define", "nimProjStaticDir=" & thisDir() & "/DIR")`; `nim.cfg` does not expand
+`$projectDir` or `$config` in a define.
 
 ```sh
 sh .../native/build.sh linux-x86_64 ~/opt/nimProjStatic/linux-x86_64
