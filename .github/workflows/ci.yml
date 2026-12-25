@@ -12,7 +12,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  NIM_VERSION: '2.4.2'
+  NIM_VERSION: '2.4.4'
   ZIG_VERSION: '0.17.1'
   NPH_VERSION: '0.7.0'
   NPH_SHA256: '1a01337e704e18471cf5d584547ff82ce92cb54df1e44b25c5027c73cc67479f'
