@@ -18,6 +18,10 @@
 ## failing doAssert, and no `NIM_VERSION` in ci.yml. In a copy of the pages, a second example in
 ## docs/guide/find-a-crs.md without its std/strutils import passed with pooled imports and failed
 ## in its own module with "undeclared identifier: 'toUpperAscii'".
+##
+## It also fails when an example holds `isMainModule`: the examples are imported, so a block under
+## it would be skipped. Seen to fail with a scratch page whose example was `when isMainModule:`
+## over `doAssert false`; with the check removed, that page passed.
 
 when defined(linux):
   import std/[os, osproc, sets, strutils, tables]
@@ -97,6 +101,8 @@ when defined(linux):
     var before = text
     for place, line in page.places:
       if place == example:
+        doAssert "isMainModule" notin line,
+          page & ": an example is imported, so what is under isMainModule never runs"
         if before != example:
           result.add ""
         result[^1].add line & "\n"
