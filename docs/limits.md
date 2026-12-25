@@ -153,7 +153,8 @@ let nad = ctx.newTransformer("EPSG:4267", "EPSG:4269")
 let p = Coord(x: -99.0, y: 30.0)
 discard nad.transform(p)
 doAssert nad.lastOutcome.isClean # clean does not mean best
-doAssert nad.betterAt(p).missingGrids.len > 0 # ask this
+doAssert not nad.isBestAnywhere # ask this
+doAssert nad.betterAt(p).missingGrids.len > 0 # which grids: p is in the source CRS
 
 # A transformer used on another thread. Wrong: passing t to the thread.
 proc work() {.thread.} =
