@@ -38,6 +38,23 @@ when defined(linux):
     let stat = readFile("/proc/" & $pid & "/stat")
     stat[stat.rfind(") ") + 2 .. ^1].splitWhitespace[19]
 
+  proc sideBySide(commands: openArray[string], dir: string): seq[(string, int)] =
+    # The output and exit code of each command, run by /bin/sh. At most four
+    # run at once: other tests run beside this one.
+    var
+      wrapped: seq[string]
+      codes = newSeq[int](commands.len)
+    for i, command in commands:
+      wrapped.add "{ " & command & "; } > " & quoteShell(dir / ("output" & $i)) & " 2>&1"
+    discard execProcesses(
+      wrapped,
+      n = 4,
+      afterRunEvent = proc(i: int, p: Process) =
+        codes[i] = p.peekExitCode,
+    )
+    for i, code in codes:
+      result.add (readFile(dir / ("output" & $i)), code)
+
 suite "the native build script":
   when defined(linux):
     test "a complete build in a read-only package is used":
@@ -119,23 +136,32 @@ suite "the native build script":
       finally:
         removeDir(root)
 
+    # Seen to fail with build.sh's "neither curl nor wget" exit removed, with
+    # dirname left out of the list below, and with a tool in it that no host has.
     test "wget without curl, and neither":
       let tools = createTempDir("nimProjStatic-", "-bin")
       let root = createTempDir("nimProjStatic-", "-root")
       try:
-        # Every program but curl and wget, and a wget that copies from the
-        # local sources.
-        for d in ["/usr/local/bin", "/usr/bin", "/bin"]:
-          for f in walkDir(d):
-            let name = f.path.extractFilename
-            if name notin ["curl", "wget"] and not fileExists(tools / name) and
-                not symlinkExists(tools / name):
-              createSymlink(f.path, tools / name)
+        # Only what the script and the stand-in wget below run: neither curl
+        # nor wget among them.
+        var missing: seq[string]
+        for name in [
+          "sh", "dirname", "uname", "mkdir", "sed", "cut", "getconf", "sha256sum", "cp",
+          "basename", "mv", "rm",
+        ]:
+          let exe = findExe(name, followSymlinks = false)
+          if exe.len > 0:
+            createSymlink(exe, tools / name)
+          else:
+            missing.add name
+        check missing == newSeq[string]()
         let env =
           "PATH=" & quoteShell(tools) & " NIMPROJSTATIC_BUILD_ROOT=" & quoteShell(root) &
           " NIMPROJSTATIC_MIRROR=http://mirror.invalid"
         let (none, code0) = run("--download " & target, env)
+        checkpoint none
         check code0 != 0 and "neither curl nor wget" in none
+        check "not found" notin none # a tool left out of the list above
         writeFile(
           tools / "wget",
           "#!/bin/sh\n" & "for a; do last=$a; done\n" &
@@ -146,6 +172,7 @@ suite "the native build script":
         let (o, code) = run("--download " & target, env)
         checkpoint o
         check code == 0
+        check "not found" notin o
         check fileExists(root / "downloads" / "zlib-1.3.1.tar.gz")
       finally:
         removeDir(tools)
@@ -190,71 +217,80 @@ suite "the native build script":
     test "the compiler names the log written by a first build":
       const version = "9.9.0"
       let tmp = createTempDir("nimProjStatic-", "-log")
-      let pkg = tmp / "package"
       try:
-        let copiedScript = pkg / "nimProjStatic" / "native" / "build.sh"
-        createDir(copiedScript.parentDir)
-        copyFile(script, copiedScript)
-        writeFile(pkg / "nimProjStatic.nimble", "")
-        let program = tmp / "p.nim"
-        writeFile(
-          program,
-          "import nimProjStatic/private/nativebuild\n" & "const native = resolveNative(" &
-            copiedScript.escape & ", " & target.escape & ", " & version.escape & ")\n" &
-            "{.error: native.error.}\n",
-        )
-        let
-          tools = tmp / "bin"
-          cacheHome = tmp / "xdg-cache"
-          cacheRoot = cacheHome / "nimProjStatic" / version
-          defaultRoot = pkg / "build"
-          customRoot = pkg / "custom root"
-          overrideDir = pkg / "separate output" / target
+        let tools = tmp / "bin"
         createDir(tools)
         for name in ["cmake", "cc", "c++", "curl", "wget"]:
           let tool = tools / name
           writeFile(tool, "#!/bin/sh\nexit 1\n")
           setFilePermissions(tool, {fpUserRead, fpUserWrite, fpUserExec})
-        var cases = @[
-          ("", "", defaultRoot),
-          ("", overrideDir, defaultRoot),
-          (customRoot, "", customRoot),
-        ]
+        # Each case has a package of its own, so that they can run side by side.
+        var kinds = @["default", "override", "custom root"]
         if geteuid() == 0:
           echo "Skipping the read-only package cache case as root"
         else:
-          cases.add ("", "", cacheRoot)
-        for (buildRoot, outDir, root) in cases:
+          kinds.add "cache"
+        var
+          commands: seq[string]
+          logs: seq[string]
+        for kind in kinds:
+          let
+            dir = tmp / kind
+            pkg = dir / "package"
+            copiedScript = pkg / "nimProjStatic" / "native" / "build.sh"
+            program = dir / "p.nim"
+            cacheHome = dir / "xdg-cache"
+          createDir(copiedScript.parentDir)
+          copyFile(script, copiedScript)
+          writeFile(pkg / "nimProjStatic.nimble", "")
+          writeFile(
+            program,
+            "import nimProjStatic/private/nativebuild\n" &
+              "const native = resolveNative(" & copiedScript.escape & ", " &
+              target.escape & ", " & version.escape & ")\n" & "{.error: native.error.}\n",
+          )
+          var
+            buildRoot, outDir: string
+            root = pkg / "build"
+          case kind
+          of "override":
+            outDir = pkg / "separate output" / target
+          of "custom root":
+            buildRoot = pkg / "custom root"
+            root = buildRoot
+          of "cache":
+            root = cacheHome / "nimProjStatic" / version
+          else:
+            discard
           createDir(root)
           # Stop build.sh just after it opens the log, before fetching any sources.
           writeFile(root / "downloads", "")
-          if root == cacheRoot:
+          if kind == "cache":
             discard execCmdEx("chmod -R a-w " & quoteShell(pkg))
           let flags =
             if outDir.len == 0:
               ""
             else:
               "-d:nimProjStaticDir=" & quoteShell(outDir)
-          let (output, code) = execCmdEx(
-            "PATH=" & quoteShell(tools) & ":\"$PATH\" CC=cc CXX=c++ XDG_CACHE_HOME=" &
-              quoteShell(cacheHome) & " NIMPROJSTATIC_BUILD_ROOT=" &
-              quoteShell(buildRoot) & " " & quoteShell(getCurrentCompilerExe()) &
-              " c --compileOnly --skipParentCfg " & "--hints:off --nimcache:" &
-              quoteShell(tmp / "nimcache") & " --path:" &
-              quoteShell(testsDir.parentDir / "src") & " " & flags & " " &
-              quoteShell(program)
-          )
-          let log = root / ("build-" & target & ".log")
-          checkpoint output
+          commands.add "PATH=" & quoteShell(tools) & ":\"$PATH\" CC=cc CXX=c++ " &
+            "XDG_CACHE_HOME=" & quoteShell(cacheHome) & " NIMPROJSTATIC_BUILD_ROOT=" &
+            quoteShell(buildRoot) & " " & quoteShell(getCurrentCompilerExe()) &
+            " c --compileOnly --skipParentCfg --hints:off --nimcache:" &
+            quoteShell(dir / "nimcache") & " --path:" &
+            quoteShell(testsDir.parentDir / "src") & " " & flags & " " &
+            quoteShell(program)
+          logs.add root / ("build-" & target & ".log")
+        for i, (output, code) in sideBySide(commands, tmp):
+          let log = logs[i]
+          checkpoint kinds[i] & ": " & output
           check code != 0
           check fileExists(log)
           check "; log: " & log & "\n" in output
           check "pinned sources (see " & NativeBuildGuide & "); log: " in output
           check "for Windows. See " & NativeBuildGuide & ". The end of the build log:" in
             output
-          removeFile(log)
       finally:
-        discard execCmdEx("chmod -R u+w " & quoteShell(pkg))
+        discard execCmdEx("chmod -R u+w " & quoteShell(tmp))
         removeDir(tmp)
 
     # Seen to fail with the README reference in the Windows compiler diagnostic.
@@ -289,18 +325,12 @@ suite "the native build script":
     test "the compile-time stamp matches --stamp for each target":
       let tmp = createTempDir("nimProjStatic-", "-stamp")
       try:
-        let b = tmp / target
-        let info = b / "BUILD-INFO"
-        let calls = tmp / "calls"
-        let finished = tmp / "finished"
-        createDir(b / "lib")
-        createDir(b / "include")
-        let requiredFiles = [
-          "lib/libproj.a", "lib/libtiff.a", "lib/libz.a", "lib/libsqlite3.a",
-          "include/proj.h",
-        ]
-        for f in requiredFiles:
-          writeFile(b / f, "")
+        let
+          finished = tmp / "finished"
+          requiredFiles = [
+            "lib/libproj.a", "lib/libtiff.a", "lib/libz.a", "lib/libsqlite3.a",
+            "include/proj.h",
+          ]
         createDir(tmp / "bin")
         let sh = tmp / "bin" / "sh"
         writeFile(
@@ -318,47 +348,58 @@ esac
         setFilePermissions(sh, {fpUserRead, fpUserWrite, fpUserExec})
         let program = tmp / "p.nim"
         writeFile(program, "import nimProjStatic\n")
-        proc compile(flags: string, action = "c --compileOnly"): (string, int) =
-          execCmdEx(
-            "PATH=" & quoteShell(tmp / "bin") & ":\"$PATH\" STAMP_CALLS=" &
-              quoteShell(calls) & " STAMP_FINISHED=" & quoteShell(finished) &
-              " NIMPROJSTATIC_BUILD_ROOT=" & quoteShell(tmp) & " " &
-              quoteShell(getCurrentCompilerExe()) & " " & action &
-              " --skipParentCfg --hints:off --nimcache:" & quoteShell(tmp / "cache") &
-              " --path:" & quoteShell(testsDir.parentDir / "src") & " " & flags & " " &
-              quoteShell(program)
+
+        let (stamp, stampCode) = run("--stamp " & target)
+        require stampCode == 0
+        let (windowsStamp, windowsCode) = run("--stamp windows-x86_64")
+        require windowsCode == 0
+        writeFile(finished, stamp)
+
+        # One compile each, with a build folder, a nimcache and a calls file of
+        # its own, all side by side.
+        type Case = object
+          name, info, missing, flags, action: string
+          override, fails: bool
+          calls: string # the modes the script ran in; "" when it did not run
+          says: seq[string]
+
+        var cases: seq[Case]
+        proc add(
+            name, info: string,
+            override = true,
+            flags = " -d:nimProjStaticNoAutoBuild",
+            action = "c --compileOnly",
+            fails = false,
+            calls = "--where\n",
+            missing = "",
+            says = newSeq[string](),
+        ) =
+          cases.add Case(
+            name: name,
+            info: info,
+            missing: missing,
+            flags: flags,
+            action: action,
+            override: override,
+            fails: fails,
+            calls: calls,
+            says: says,
           )
 
-        let overrideDir = "-d:nimProjStaticDir=" & quoteShell(b)
-        let noBuild = " -d:nimProjStaticNoAutoBuild"
-        for (stampTarget, flags) in [
-          (target, ""), ("windows-x86_64", " --os:windows --cpu:amd64 --cc:clang")
-        ]:
-          let (stamp, stampCode) = run("--stamp " & stampTarget & " " & quoteShell(b))
-          require stampCode == 0
-          writeFile(info, stamp)
-          let (output, code) = compile(overrideDir & noBuild & flags)
-          checkpoint stampTarget & " --stamp: " & output
-          check code == 0
-          check not fileExists(calls)
-          removeFile(calls)
+        proc folder(name: string): string =
+          tmp / name / target
 
-        let (stamp, stampCode) = run("--stamp " & target & " " & quoteShell(b))
-        require stampCode == 0
+        add("target stamp", stamp, calls = "")
+        add(
+          "windows stamp",
+          windowsStamp,
+          flags = " -d:nimProjStaticNoAutoBuild --os:windows --cpu:amd64 --cc:clang",
+          calls = "",
+        )
         let missingLf = stamp.substr(0, stamp.len - 2)
         # With or without an override, --where accepts a missing final LF.
-        writeFile(info, missingLf)
-        let (output, code) = compile(noBuild)
-        checkpoint output
-        check code == 0
-        check fileExists(calls) and readFile(calls) == "--where\n"
-
-        removeFile(calls)
-        let (overrideOutput, overrideCode) = compile(overrideDir & noBuild)
-        checkpoint "override stamp without final LF: " & overrideOutput
-        check overrideCode == 0
-        check fileExists(calls) and readFile(calls) == "--where\n"
-
+        add("no final LF", missingLf, override = false)
+        add("override without final LF", missingLf)
         for (name, stale) in [
           ("target", stamp.replace("target=" & target, "target=windows-x86_64")),
           ("sqlite", stamp.replace("sqlite=" & stamp.value("sqlite="), "sqlite=3.50.0")),
@@ -369,45 +410,61 @@ esac
           ("completion", stamp.replace("complete=yes", "complete=yesterday")),
           ("CRLF", stamp.replace("\n", "\r\n")),
         ]:
-          removeFile(calls)
-          writeFile(info, stale)
-          let (output, code) = compile(overrideDir & noBuild)
-          checkpoint "stale " & name & ": " & output
-          check code != 0
-          check "run `sh " & quoteShell(script) & " " & target & " " & quoteShell(b) &
-            "`" in output
-          check "once (see https://github.com/xrfez/nimProjStatic/blob/HEAD/docs/" &
-            "native-build.md#running-it-yourself)" in output
-          check fileExists(calls) and readFile(calls) == "--where\n"
-
-        removeFile(calls)
-        let (checkOutput, checkCode) = compile(overrideDir & noBuild, "check")
-        checkpoint "nim check with stale stamp: " & checkOutput
-        check checkCode == 0
-        check not fileExists(calls)
-
-        writeFile(finished, stamp)
-        let (rebuilt, buildCode) = compile(overrideDir)
-        checkpoint rebuilt
-        check buildCode == 0
-        check fileExists(calls) and readFile(calls) == "--where\n--quiet\n"
-
+          add(
+            "stale " & name,
+            stale,
+            fails = true,
+            says = @[
+              "run `sh " & quoteShell(script) & " " & target & " " &
+                quoteShell(folder("stale " & name)) & "`",
+              "once (see https://github.com/xrfez/nimProjStatic/blob/HEAD/docs/" &
+                "native-build.md#running-it-yourself)",
+            ],
+          )
+        let crlf = stamp.replace("\n", "\r\n")
+        add("nim check with stale stamp", crlf, action = "check", calls = "")
+        add("rebuild", crlf, flags = "", calls = "--where\n--quiet\n")
         for f in requiredFiles:
-          removeFile(calls)
-          removeFile(b / f)
-          let (incomplete, incompleteCode) = compile(overrideDir & noBuild)
-          checkpoint "missing " & f & ": " & incomplete
-          check incompleteCode != 0
-          check fileExists(calls) and readFile(calls) == "--where\n"
-          writeFile(b / f, "")
+          add("missing " & f.extractFilename, stamp, fails = true, missing = f)
+        add("no BUILD-INFO", "", fails = true, says = @["no native PROJ build"])
 
-        removeFile(calls)
-        removeFile(info)
-        let (missing, missingCode) = compile(overrideDir & noBuild)
-        checkpoint missing
-        check missingCode != 0
-        check "no native PROJ build" in missing
-        check fileExists(calls) and readFile(calls) == "--where\n"
+        var commands: seq[string]
+        for c in cases:
+          let
+            dir = tmp / c.name
+            b = folder(c.name)
+          createDir(b / "lib")
+          createDir(b / "include")
+          for f in requiredFiles:
+            if f != c.missing:
+              writeFile(b / f, "")
+          if c.info.len > 0:
+            writeFile(b / "BUILD-INFO", c.info)
+          let override =
+            if c.override:
+              " -d:nimProjStaticDir=" & quoteShell(b)
+            else:
+              ""
+          commands.add "PATH=" & quoteShell(tmp / "bin") & ":\"$PATH\" STAMP_CALLS=" &
+            quoteShell(dir / "calls") & " STAMP_FINISHED=" & quoteShell(finished) &
+            " NIMPROJSTATIC_BUILD_ROOT=" & quoteShell(dir) & " " &
+            quoteShell(getCurrentCompilerExe()) & " " & c.action &
+            " --skipParentCfg --hints:off --nimcache:" & quoteShell(dir / "cache") &
+            " --path:" & quoteShell(testsDir.parentDir / "src") & override & c.flags &
+            " " & quoteShell(program)
+
+        for i, (output, code) in sideBySide(commands, tmp):
+          let
+            c = cases[i]
+            calls = tmp / c.name / "calls"
+          checkpoint c.name & ": " & output
+          check (code != 0) == c.fails
+          for text in c.says:
+            check text in output
+          if c.calls.len == 0:
+            check not fileExists(calls)
+          else:
+            check fileExists(calls) and readFile(calls) == c.calls
       finally:
         removeDir(tmp)
 
@@ -422,26 +479,25 @@ esac
           b = tmp / target
           tools = tmp / "bin"
         createDir(b)
-        createDir(tools)
-        for d in ["/usr/local/bin", "/usr/bin", "/bin"]:
-          if dirExists(d):
-            for f in walkDir(d):
-              let name = f.path.extractFilename
-              if name != "sh" and not fileExists(tools / name) and
-                  not symlinkExists(tools / name):
-                createSymlink(f.path, tools / name)
+        createDir(tools) # left empty: no sh, and nothing else either
         let program = tmp / "p.nim"
         writeFile(program, "import nimProjStatic\n")
-        let compile =
+        proc compile(cache, flags: string): string =
           "PATH=" & quoteShell(tools) & " NIMPROJSTATIC_BUILD_ROOT=" & quoteShell(tmp) &
-          " " & quoteShell(getCurrentCompilerExe()) &
-          " c --compileOnly --skipParentCfg --hints:off --nimcache:" &
-          quoteShell(tmp / "cache") & " --path:" & quoteShell(
+            " " & quoteShell(getCurrentCompilerExe()) &
+            " c --compileOnly --skipParentCfg --hints:off --nimcache:" &
+            quoteShell(tmp / cache) & " --path:" & quoteShell(
             testsDir.parentDir / "src"
-          )
-        let (output, code) = execCmdEx(
-          compile & " -d:nimProjStaticDir=" & quoteShell(b) & " " & quoteShell(program)
+          ) & flags & " " & quoteShell(program)
+
+        let results = sideBySide(
+          [
+            compile("cache", " -d:nimProjStaticDir=" & quoteShell(b)),
+            compile("default cache", ""),
+          ],
+          tmp,
         )
+        let (output, code) = results[0]
         checkpoint output
         check code != 0
         check "the native build script cannot be used" in output
@@ -449,8 +505,7 @@ esac
           output
         check b & " holds no finished build of this recipe for " & target in output
 
-        let (defaultOutput, defaultCode) =
-          execCmdEx(compile & " " & quoteShell(program))
+        let (defaultOutput, defaultCode) = results[1]
         checkpoint defaultOutput
         check defaultCode != 0
         check "the native build script cannot be used" in defaultOutput
@@ -480,36 +535,43 @@ esac
         # A stand-in `sh`: it records that the script was run, and never builds.
         createDir(tmp / "bin")
         let sh = tmp / "bin" / "sh"
-        writeFile(sh, "#!/bin/sh\necho \"$@\" >> " & quoteShell(calls) & "\nexit 2\n")
+        writeFile(sh, "#!/bin/sh\necho \"$@\" >> \"$CALLS\"\nexit 2\n")
         setFilePermissions(sh, {fpUserRead, fpUserWrite, fpUserExec})
         writeFile(tmp / "p.nim", "import nimProjStatic\n")
-        proc compile(root, flags, action: string): (string, int) =
-          execCmdEx(
-            "cd " & quoteShell(tmp) & " && PATH=" & quoteShell(tmp / "bin") &
-              ":\"$PATH\" NIMPROJSTATIC_BUILD_ROOT=" & quoteShell(root) & " " &
-              quoteShell(getCurrentCompilerExe()) & " " & action &
-              " --skipParentCfg --hints:off --nimcache:" & quoteShell(tmp / "cache") &
-              " --path:" & quoteShell(testsDir.parentDir / "src") & flags & " p.nim"
-          )
+        proc compile(n: int, root, flags, action: string): string =
+          "cd " & quoteShell(tmp) & " && PATH=" & quoteShell(tmp / "bin") &
+            ":\"$PATH\" CALLS=" & quoteShell(calls & $n) & " NIMPROJSTATIC_BUILD_ROOT=" &
+            quoteShell(root) & " " & quoteShell(getCurrentCompilerExe()) & " " & action &
+            " --skipParentCfg --hints:off --nimcache:" & quoteShell(
+            tmp / ("cache" & $n)
+          ) & " --path:" & quoteShell(testsDir.parentDir / "src") & flags & " p.nim"
 
         let
           given = " " & quoteShell("-d:nimProjStaticDir=" & b)
           noBuild = given & " -d:nimProjStaticNoAutoBuild"
-        for (flags, action) in [
-          ("", "c --compileOnly"), ("", "check"), (noBuild, "c --compileOnly")
-        ]:
-          let (output, code) = compile("r", flags, action)
+          refused =
+            [("", "c --compileOnly"), ("", "check"), (noBuild, "c --compileOnly")]
+          # Empty (the same as unset to the script) and absolute are not refused.
+          accepted = ["", tmp / "root"]
+        var commands: seq[string]
+        for (flags, action) in refused:
+          commands.add compile(commands.len, "r", flags, action)
+        for root in accepted:
+          commands.add compile(commands.len, root, noBuild, "c --compileOnly")
+        let results = sideBySide(commands, tmp)
+
+        for i, (flags, action) in refused:
+          let (output, code) = results[i]
           checkpoint flags & " " & action & ": " & output
           check code != 0
           check "nimProjStatic: NIMPROJSTATIC_BUILD_ROOT=r is a relative path, and " &
             "it must be absolute. In a shell write " &
             "NIMPROJSTATIC_BUILD_ROOT=\"$PWD/DIR\", in config.nims " &
             "putEnv(\"NIMPROJSTATIC_BUILD_ROOT\", thisDir() & \"/DIR\")" in output
-          check not fileExists(calls)
+          check not fileExists(calls & $i)
 
-        # Empty (the same as unset to the script) and absolute are not refused.
-        for root in ["", tmp / "root"]:
-          let (output, code) = compile(root, noBuild, "c --compileOnly")
+        for i, root in accepted:
+          let (output, code) = results[refused.len + i]
           checkpoint root & ": " & output
           check code == 0
 
@@ -544,38 +606,49 @@ esac
         # A stand-in `sh`: it records that the script was run, and never builds.
         createDir(tmp / "bin")
         let sh = tmp / "bin" / "sh"
-        writeFile(sh, "#!/bin/sh\necho \"$@\" >> " & quoteShell(calls) & "\nexit 2\n")
+        writeFile(sh, "#!/bin/sh\necho \"$@\" >> \"$CALLS\"\nexit 2\n")
         setFilePermissions(sh, {fpUserRead, fpUserWrite, fpUserExec})
         writeFile(app / "p.nim", "import nimProjStatic\n")
-        proc compile(dir, flags, action: string): (string, int) =
-          execCmdEx(
-            "cd " & quoteShell(app) & " && PATH=" & quoteShell(tmp / "bin") &
-              ":\"$PATH\" " & quoteShell(getCurrentCompilerExe()) & " " & action &
-              " --skipParentCfg --hints:off --nimcache:" & quoteShell(tmp / "cache") &
-              " --path:" & quoteShell(testsDir.parentDir / "src") & " " &
-              quoteShell("-d:nimProjStaticDir=" & dir) & flags & " p.nim"
-          )
+        proc compile(n: int, dir, flags, action: string): string =
+          "cd " & quoteShell(app) & " && PATH=" & quoteShell(tmp / "bin") &
+            ":\"$PATH\" CALLS=" & quoteShell(calls & $n) & " " &
+            quoteShell(getCurrentCompilerExe()) & " " & action &
+            " --skipParentCfg --hints:off --nimcache:" & quoteShell(
+            tmp / ("cache" & $n)
+          ) & " --path:" & quoteShell(testsDir.parentDir / "src") & " " &
+            quoteShell("-d:nimProjStaticDir=" & dir) & flags & " p.nim"
 
-        for (dir, flags, action) in [
-          ("b", "", "c --compileOnly"),
-          ("b", "", "check"),
-          ("b", " --os:windows --cpu:amd64 --cc:clang", "c --compileOnly"),
-          ("missing", "", "c --compileOnly"),
-          ("~/b", " -d:nimProjStaticNoAutoBuild", "c --compileOnly"),
-        ]:
-          let (output, code) = compile(dir, flags, action)
+        let
+          refused = [
+            ("b", "", "c --compileOnly"),
+            ("b", "", "check"),
+            ("b", " --os:windows --cpu:amd64 --cc:clang", "c --compileOnly"),
+            ("missing", "", "c --compileOnly"),
+            ("~/b", " -d:nimProjStaticNoAutoBuild", "c --compileOnly"),
+          ]
+          # A Windows host's path, compiling for Linux: not called relative.
+          windowsPaths = ["C:\\b", "C:/b", "\\\\server\\b"]
+        var commands: seq[string]
+        for (dir, flags, action) in refused:
+          commands.add compile(commands.len, dir, flags, action)
+        for dir in windowsPaths:
+          commands.add compile(
+            commands.len, dir, " -d:nimProjStaticNoAutoBuild", "c --compileOnly"
+          )
+        let results = sideBySide(commands, tmp)
+
+        for i, (dir, flags, action) in refused:
+          let (output, code) = results[i]
           checkpoint dir & flags & " " & action & ": " & output
           check code != 0
           check "nimProjStatic: -d:nimProjStaticDir=" & dir &
             " is a relative path, and it must be absolute. On the command line " &
             "write \"-d:nimProjStaticDir=$PWD/DIR\", in config.nims " &
             "switch(\"define\", \"nimProjStaticDir=\" & thisDir() & \"/DIR\")" in output
-          check not fileExists(calls)
+          check not fileExists(calls & $i)
 
-        # A Windows host's path, compiling for Linux: not called relative.
-        for dir in ["C:\\b", "C:/b", "\\\\server\\b"]:
-          let (output, _) =
-            compile(dir, " -d:nimProjStaticNoAutoBuild", "c --compileOnly")
+        for i, dir in windowsPaths:
+          let (output, _) = results[refused.len + i]
           checkpoint dir & ": " & output
           check "is a relative path" notin output
       finally:
