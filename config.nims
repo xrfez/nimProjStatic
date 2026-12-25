@@ -1,5 +1,5 @@
 # Tasks for working on this package: `nim <task>` from its directory.
-import std/[os, strutils]
+import std/os
 
 let zigcc =
   if findExe("zigcc").len > 0:
@@ -32,13 +32,7 @@ task testRelease, "Run the test suite in release and danger builds":
   selfExec tester & " -d:danger"
 
 task windowsTests, "Cross-build the tests for Windows into tests/bin/windows (not run)":
-  mkDir "tests/bin/windows"
-  for f in listFiles("tests"):
-    let name = f.lastPathPart
-    if name.startsWith("t") and name.endsWith(".nim") and name != "tester.nim":
-      selfExec "c --skipParentCfg --hints:off -d:release " & windowsFlags &
-        " --path:src --path:tests -o:tests/bin/windows/" & name.changeFileExt("exe") &
-        " " & f
+  selfExec tester & " --compile-only -d:release " & windowsFlags
 
 task docs, "Generate the HTML documentation into htmldocs/":
   # The public modules only: --project would publish private/ too.
