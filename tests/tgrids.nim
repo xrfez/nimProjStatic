@@ -102,27 +102,31 @@ suite "grids":
       if result.available:
         check t.transform(Coord(x: -98.0, y: 30.0)).x != -98.0
 
+    proc servedBy(ctx: ProjContext, dir: string) =
+      check ctx.gridDirectories == @[absolutePath(dir)]
+      let t = ctx.newTransformer(nad27, nad83)
+      check t.isBestAnywhere
+      discard t.transform(point)
+      check t.lastUsedOperation.get.grids[0].path == gridDir / conus
+      # Looked for by this package, not by PROJ.
+      check ctx.nameShift("@" & conus).path == gridDir / conus
+      check ctx.nameShift(gridDir / conus).available
+      for refused in [
+        gridDir & "//" & conus,
+        gridDir & "/./" & conus,
+        gridDir & "/../grids/" & conus,
+        "/" & conus,
+      ]:
+        checkpoint refused
+        check not ctx.nameShift(refused).available
+
     proc serves(dir: string) =
       checkpoint dir
       var later = newProjContext()
       later.addGridDirectory(dir)
-      for ctx in [newProjContext([dir]), move(later)]:
-        check ctx.gridDirectories == @[absolutePath(dir)]
-        let t = ctx.newTransformer(nad27, nad83)
-        check t.isBestAnywhere
-        discard t.transform(point)
-        check t.lastUsedOperation.get.grids[0].path == gridDir / conus
-        # Looked for by this package, not by PROJ.
-        check ctx.nameShift("@" & conus).path == gridDir / conus
-        check ctx.nameShift(gridDir / conus).available
-        for refused in [
-          gridDir & "//" & conus,
-          gridDir & "/./" & conus,
-          gridDir & "/../grids/" & conus,
-          "/" & conus,
-        ]:
-          checkpoint refused
-          check not ctx.nameShift(refused).available
+      # Two calls: a loop over both contexts copies them with Nim 2.2.0.
+      servedBy(newProjContext([dir]), dir)
+      servedBy(later, dir)
 
     let here = getCurrentDir()
     for ending in ["", "/", "//", "///"]:
