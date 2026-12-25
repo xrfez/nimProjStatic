@@ -35,12 +35,19 @@
   latitude beyond 90 in degrees, such as the result of the transform passed by mistake), and
   `betterIn(x, y)` when points are given and none is a place, raise `ProjTransformError`. Before,
   they gave an empty list, which reads as "nothing better".
+- Breaking: `betterIn(x, y)` with a geocentric source raises `ProjTransformError`: X and Y
+  without Z are no place. Before, it judged them on the equator and gave an empty list.
 - Breaking: a program that asks `isClean` gets another answer for points far outside a CRS's own
   area: clean in 0.2.0, they are not now. `Outcome.outsideCrs` counts points outside every area
   that the source or the target CRS states. `Outcome.farOutsideCrs` counts those of them that
   are further outside than the area is wide (west, east) or high (south, north): a nonzero count
   makes `isClean` false, a point a little over the edge does not. `Outcome.furthestOutsideCrs`
   gives about how many metres outside the furthest point is.
+- `betterForLast`: the operations a missing grid keeps out that would have been more accurate
+  for the points of the last call. It needs no point, so it can be asked after arrays were
+  transformed in place and after `inverse`.
+- A `Crs` tells what it is: `kind`, `area`, `areaName`, `unitName`, `deprecated`, `ellipsoid`,
+  and its text as `toProjString` and `toProjJson`.
 - `scaleFactors`: the scale (along the meridian, along the parallel, of areas) and the meridian
   convergence of a projected CRS at a place. Where it cannot measure them, as at a pole or a
   cut in the map, it raises `ProjTransformError`.
@@ -49,6 +56,16 @@
 - `findCrs`: the CRS whose name holds the given words, whose area of use holds a place, or both.
 - `getEpsgMatches`: suggests EPSG codes for a CRS that carries none, with PROJ's confidence. It
   chooses nothing.
+- A grid folder named with a separator at its end (`grids/`, `./`, `/`, `C:\`) is searched like
+  the same folder without it. Before, none of its grids was found, and the reports called them
+  missing.
+- A damaged grid named in a PROJ string or WKT by its full path or with a leading `@` is
+  reported as damaged; a good one with `@` is reported with its path. The check follows SubIFDs,
+  and the error of a transformer that cannot be made names every damaged copy.
+- An error shows its own reason only; before, one that was caught could lend its reason to the
+  next.
+- Two compiles that build PROJ into one folder at the same time wait for each other, and a
+  folder that cannot be written stops the build at once.
 - A transformer that cannot be made for want of grids names them in its error: at most five
   missing files, every damaged one. The error of a failed point names the grid files it found.
 - Nothing is printed to stderr for a damaged GeoTIFF grid: importing `nimProjStatic` switches
