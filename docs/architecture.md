@@ -69,9 +69,10 @@ only:
 - an absolute path below a grid directory, with no `.` or `..` part, not named `proj.ini`, and
   still below a grid directory once links are resolved.
 
-The callbacks never write, create or remove. PROJ's search paths are the grid directories, its
-user directory is set to one that does not exist, and network access is off. SQLite does not
-use these callbacks: it reads the embedded database from memory.
+The callbacks never write, create or remove. PROJ's search paths are the grid directories,
+without the separators their names end with (PROJ adds one itself). Its user directory is set to
+one that does not exist, and network access is off. SQLite does not use these callbacks: it reads
+the embedded database from memory.
 
 ## The native build at compile time
 

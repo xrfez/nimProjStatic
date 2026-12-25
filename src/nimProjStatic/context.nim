@@ -54,7 +54,9 @@ proc addGridDirectory*(ctx: var ProjContext, dir: string) =
   ctx.state.addGridDir absolutePath(dir)
 
 proc gridDirectories*(ctx: ProjContext): seq[string] =
-  ## The directories searched for grid files (absolute), in search order.
+  ## The directories searched for grid files, in search order: as given, a
+  ## relative one made absolute. A separator at the end is kept here; the paths
+  ## of grid files (`GridUse.path`) have one separator after the directory.
   ctx.state.gridDirs
 
 proc projVersion*(): string =

@@ -6,9 +6,15 @@
 # finite longitude, the latitude within 90, its tolerance), with betterAt's
 # raise removed, and with betterIn's (an empty list came back), also the one for
 # a geocentric source, and with that one raised for empty arrays too.
+#
+# A folder named with a trailing separator: seen to fail with the name kept
+# whole where PROJ gets it, where a path is judged and where a report looks for
+# a file, with one separator dropped only, and with each part of a path that
+# leaves the folder or is empty let through.
 
-import std/[math, options, strutils, unittest]
+import std/[math, options, os, strutils, unittest]
 import nimProjStatic
+import nimProjStatic/private/core # the folder's name as PROJ gets it
 import fixtures
 
 const
@@ -85,6 +91,73 @@ suite "grids":
     let b = after.transform(point)
     check distanceMetres(a, b) > 2.0
     check "NAD27 to NAD83 (1)" in after.lastUsedOperation.get.name
+
+  test "a grid directory named with trailing separators":
+    proc nameShift(ctx: ProjContext, grid: string): GridUse =
+      # The record of a grid named in a PROJ string; used when it is there.
+      let t = ctx.newTransformer(
+        "+proj=longlat +ellps=clrk66 +nadgrids=" & grid & " +type=crs", "EPSG:4326"
+      )
+      result = t.candidates[0].grids[0]
+      if result.available:
+        check t.transform(Coord(x: -98.0, y: 30.0)).x != -98.0
+
+    proc serves(dir: string) =
+      checkpoint dir
+      var later = newProjContext()
+      later.addGridDirectory(dir)
+      for ctx in [newProjContext([dir]), move(later)]:
+        check ctx.gridDirectories == @[absolutePath(dir)]
+        let t = ctx.newTransformer(nad27, nad83)
+        check t.isBestAnywhere
+        discard t.transform(point)
+        check t.lastUsedOperation.get.grids[0].path == gridDir / conus
+        # Looked for by this package, not by PROJ.
+        check ctx.nameShift("@" & conus).path == gridDir / conus
+        check ctx.nameShift(gridDir / conus).available
+        for refused in [
+          gridDir & "//" & conus,
+          gridDir & "/./" & conus,
+          gridDir & "/../grids/" & conus,
+          "/" & conus,
+        ]:
+          checkpoint refused
+          check not ctx.nameShift(refused).available
+
+    let here = getCurrentDir()
+    for ending in ["", "/", "//", "///"]:
+      serves(gridDir & ending)
+      setCurrentDir(testsDir / "data")
+      try:
+        serves("grids" & ending)
+        serves("./grids" & ending)
+        setCurrentDir(gridDir)
+        serves("." & ending)
+      finally:
+        setCurrentDir(here)
+
+  test "the root of a disk as a grid directory":
+    # A name with folders in it is looked for below the root.
+    let path = gridDir / conus
+    let colon = path.find(':') # after the drive's letter; -1 where there is none
+    let (drive, below) = (path.substr(0, colon), path.substr(colon + 2))
+    for root in [drive & "/", drive & "//"]:
+      checkpoint root
+      let ctx = newProjContext([root])
+      check ctx.gridDirectories == @[root]
+      for name in [below, "@" & below, path]:
+        checkpoint name
+        let t = ctx.newTransformer(
+          "+proj=longlat +ellps=clrk66 +nadgrids=" & name & " +type=crs", "EPSG:4326"
+        )
+        check t.candidates[0].grids[0].available
+        check t.transform(Coord(x: -98.0, y: 30.0)).x != -98.0
+    const either = {'/', '\\'} # the separators of Windows
+    check searchDir("C:\\", either) == "C:"
+    check searchDir("C:\\/\\", either) == "C:"
+    check searchDir("\\\\server\\share\\", either) == "\\\\server\\share"
+    check searchDir("C:\\grids", either) == "C:\\grids"
+    check searchDir("/a\\", {'/'}) == "/a\\"
 
   test "onlyBest refuses the fallback; equal accuracy is not better":
     let t = newProjContext().newTransformer(nad27, nad83, onlyBest = true)

@@ -13,8 +13,8 @@
 ## directories below another one, their offset's type, their depth. In
 ## private/core: the refusal (each kind of damage gave other results than a
 ## missing file), the file remembered once, the record emptied with PROJ's
-## cache, the whole name, a grid's full path, its place in a folder. In
-## transform: `damaged` only when not available, the @ of an optional grid
+## cache, the whole name, a grid's full path, its place in a folder, the
+## separators a folder's name ends with. In transform: `damaged` only when not available, the @ of an optional grid
 ## (looked up in PROJ's database, and in the folders), the hint without absent
 ## files, the grids named in the creation error (every copy, each once, nothing
 ## when none, at most five missing). Either libtiff handler call removed
@@ -354,6 +354,15 @@ proc checkRefused(tmp: string) =
     doAssert g.damaged and not g.available, kind
     doAssert g.path == dir / conus, kind & ": " & g.path
     doAssert g.url == absent.url and g.packageName == absent.packageName
+    # The folder named with separators at its end: the same file, also when it
+    # is named both ways.
+    for ending in ["/", "//"]:
+      for dirs in [@[dir & ending], @[dir & ending, dir]]:
+        let ctx = newProjContext(dirs)
+        let named = conusOf(ctx)
+        doAssert named.damaged and not named.available, kind & ": " & $dirs
+        doAssert named.path == dir / conus, kind & ": " & named.path
+        doAssert ctx.state.damagedFiles == @[dir / conus], $ctx.state.damagedFiles
     # A good copy in a later folder is used, and nothing is damaged then.
     let both = newProjContext([dir, gridDir])
     doAssert seen(both) == seen(newProjContext([gridDir])), kind
@@ -456,8 +465,11 @@ proc checkNamed(tmp: string) =
             "missing grid files: "
         doAssert why in e.msg, e.msg
 
+  when defined(posix):
+    createSymlink(first, tmp / "other") # as long as "first"
   for file in [conus, own]:
     when defined(posix):
+      createSymlink(first / file, tmp / "first-" & file)
       for dir in [first, second]:
         createSymlink(dir / file, dir / "link-" & file)
       createSymlink(first, tmp / "to-first-" & file)
@@ -483,7 +495,10 @@ proc checkNamed(tmp: string) =
       when defined(posix):
         ways.add ("link-" & file, used / "link-" & file, not (inFirst or inSecond))
         ways.add (first / "link-" & file, first / "link-" & file, not inFirst)
+        # Links into a folder searched, from paths beside it.
         ways.add (tmp / "to-first-" & file / file, "", false)
+        ways.add (tmp / "other" / file, "", false)
+        ways.add (tmp / "first-" & file, "", false)
       for (name, path, damaged) in ways:
         for asked in [name, "@" & name]:
           let ctx = newProjContext([first, second]) # nothing opened before
@@ -530,8 +545,8 @@ proc checkCreation(tmp: string) =
         "missing grid files: " & egm
       else:
         "damaged grid files: " & dir / egm
-    for best in [false, true]:
-      let ctx = newProjContext([dir])
+    for (given, best) in [(dir, false), (dir, true), (dir & "/", false)]:
+      let ctx = newProjContext([given])
       try:
         discard ctx.newTransformer(
           "EPSG:9707", "EPSG:4979", allowBallpark = false, onlyBest = best

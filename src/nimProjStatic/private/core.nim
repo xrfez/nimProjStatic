@@ -36,6 +36,7 @@ type
     anyObject: ptr PJ # of this context: PROJ resets its error number only through one
     log: string # PROJ's error messages since the last clearLog
     gridDirs: seq[string] # absolute, in search order
+    searchDirs: seq[string] # the same as PROJ gets them (see searchDir)
     realDirs: seq[string] # the same with every link resolved
     searched: int # how many, from the first: the search paths; links must end there
     damaged: seq[string] # the files refused when opened, as PROJ named them
@@ -79,6 +80,7 @@ proc `=destroy`(c: CtxObj) =
     proj_context_destroy(c.h)
   `=destroy`(c.log)
   `=destroy`(c.gridDirs)
+  `=destroy`(c.searchDirs)
   `=destroy`(c.realDirs)
   `=destroy`(c.damaged)
   `=destroy`(c.opName)
@@ -190,18 +192,22 @@ func safeRest(rest: openArray[char]): bool =
         return false
       start = i + 1
 
+func searchDir*(dir: string, separators = dirSeparators): string =
+  ## `dir` without the separators it ends with: PROJ puts one between a search
+  ## path and a file's name, whatever the path ends with. A root is then what
+  ## stands before its separator: "" for "/", "C:" for "C:\".
+  var n = dir.len
+  while n > 0 and dir[n - 1] in separators:
+    dec n
+  result = dir.substr(0, n - 1)
+
 func belowGridDir(c: CtxObj, name: string): bool =
   # name is a file below one of the grid directories searched, and not a
   # proj.ini (PROJ's settings come from the library only).
-  for dir in c.gridDirs.toOpenArray(0, c.searched - 1):
-    var n = dir.len
-    if n > 0 and dir[n - 1] notin dirSeparators:
-      if name.len > n and name[n] in dirSeparators:
-        inc n
-      else:
-        n = -1
-    if n > 0 and name.len > n and name.startsWith(dir) and
-        name.toOpenArray(n, name.high).safeRest:
+  for dir in c.searchDirs.toOpenArray(0, c.searched - 1):
+    let n = dir.len
+    if name.len > n and name[n] in dirSeparators and name.startsWith(dir) and
+        name.toOpenArray(n + 1, name.high).safeRest:
       var base = name.len
       while base > 0 and name[base - 1] notin dirSeparators:
         dec base
@@ -527,7 +533,7 @@ proc applySearchPaths(c: CtxRef) =
   # searched.
   # What it may open in the end is decided by the file callbacks above. Set
   # again, they also drop PROJ's record of where it found which file.
-  let arr = allocCStringArray(c.gridDirs.toOpenArray(0, c.searched - 1))
+  let arr = allocCStringArray(c.searchDirs.toOpenArray(0, c.searched - 1))
   proj_context_set_search_paths(c.h, cint(c.searched), arr.toConst)
   deallocCStringArray(arr)
 
@@ -596,7 +602,7 @@ proc newContextState*(): CtxRef =
   result.clearLog()
 
 proc gridDirs*(c: CtxRef): lent seq[string] {.inline.} =
-  ## The grid directories, absolute, in search order.
+  ## The grid directories, absolute, in search order, as they were given.
   c.gridDirs
 
 proc damagedFiles*(c: CtxRef): lent seq[string] {.inline.} =
@@ -611,7 +617,7 @@ iterator pathsOf(c: CtxRef, name: string): string =
   # path below another directory).
   yield name
   for i in 0 ..< c.searched:
-    yield c.gridDirs[i] & DirSep & name
+    yield c.searchDirs[i] & DirSep & name
 
 proc damagedPaths*(c: CtxRef, name: string): seq[string] =
   ## The paths of the files PROJ tried for the grid `name` (a file name, or a
@@ -653,6 +659,7 @@ proc addGridDir*(c: CtxRef, dir: string) =
   ## Appends `dir` (absolute) to the search paths: new transformers see its
   ## grids.
   c.gridDirs.add dir
+  c.searchDirs.add searchDir(dir)
   c.realDirs.add realDir(dir)
   c.searchGridDirs(c.gridDirs.len)
 
