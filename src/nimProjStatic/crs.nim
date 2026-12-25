@@ -4,11 +4,11 @@
 ## JSON, a PROJ string with `+type=crs` or a name ("WGS 84"), read with
 ## the context's embedded database.
 
-import std/strutils
-import private/[abi, core]
+import std/[options, strutils]
+import private/[abi, box, core]
 import errors, context
 
-export core.Crs, core.isNil
+export core.Crs, core.CrsKind, core.isNil, box.LonLatBox
 
 type
   WktVersion* = enum
@@ -17,6 +17,11 @@ type
     wkt2015 ## WKT2:2015 (ISO 19162:2015)
     wkt1Gdal ## WKT1 as GDAL writes it
     wkt1Esri ## WKT1 as ESRI writes it
+
+  Ellipsoid* = object ## The ellipsoid a CRS's latitudes and heights refer to.
+    name*: string ## such as "WGS 84" or "Clarke 1880 (IGN)"
+    semiMajor*: float ## the equatorial radius in metres
+    inverseFlattening*: float ## 1/f; 0 for a sphere
 
   Axis* = object ## One axis of a CRS's coordinate system.
     name*: string ## such as "Easting" or "Geodetic latitude"
@@ -217,6 +222,207 @@ proc toWkt*(c: Crs, version = wkt2019, multiline = true): string =
     )
   ctx.clearLog()
   result = $w
+
+proc unbound(c: Crs): Crs =
+  # A bound CRS's base, through every shift when that is bound too; else c.
+  let ctx = c.ctxOf
+  result = c
+  while proj_get_type(result.pj) == PJ_TYPE_BOUND_CRS:
+    let base = proj_get_source_crs(ctx.handle, result.pj)
+    if base == nil:
+      break
+    result = toCrs(ctx, base)
+  ctx.clearLog()
+
+proc kind*(c: Crs): CrsKind =
+  ## What sort of CRS `c` is. A derived geographic CRS counts as geographic;
+  ## engineering, derived projected and temporal ones are `ckOther`.
+  ##
+  ## `kind`, `area`, `areaName`, `unitName`, `deprecated` and `ellipsoid` of a
+  ## bound CRS (one with a datum shift, such as `+towgs84`) are those of its
+  ## base CRS, as `axes` gives them; `toWkt`, `toProjJson` and `toProjString`
+  ## write the bound CRS, shift included.
+  runnableExamples:
+    import nimProjStatic
+    let ctx = newProjContext()
+    doAssert ctx.newCrs("EPSG:4326").kind == ckGeographic2D
+    doAssert ctx.newCrs("EPSG:2277").kind == ckProjected
+  kindOf(proj_get_type(unbound(c).pj))
+
+proc statedUsage(c: Crs): tuple[area: Option[LonLatBox], name: string] =
+  # The first usage of c; a compound CRS without one has its horizontal part's.
+  let ctx = c.ctxOf
+  let base = unbound(c)
+  var name: ptr ConstChar = nil
+  result.area = statedArea(ctx, base.pj, 0, addr name)
+  result.name = cstr(name)
+  if result.area.isNone and result.name.len == 0 and
+      proj_get_type(base.pj) == PJ_TYPE_COMPOUND_CRS:
+    let sub = proj_crs_get_sub_crs(ctx.handle, base.pj, 0)
+    if sub != nil:
+      result = statedUsage(toCrs(ctx, sub))
+  ctx.clearLog()
+
+proc area*(c: Crs): Option[LonLatBox] =
+  ## The area of use of `c`; none when it states none (a CRS from a PROJ
+  ## string, or WKT without one). A compound CRS that states none itself gives
+  ## its horizontal part's. Of a CRS that states several areas (EPSG:3021 has
+  ## two), this is the first, which may not be the one in its `CrsInfo`; a
+  ## `Transformer` judges points by all of them.
+  runnableExamples:
+    import std/options
+    import nimProjStatic
+    let ctx = newProjContext()
+    let a = ctx.newCrs("EPSG:2277").area.get
+    doAssert a.west < -99.5 and a.east > -99.5
+  statedUsage(c).area
+
+proc areaName*(c: Crs): string =
+  ## The area of use in words, such as "World."; "" when none. It belongs to
+  ## the same area as `area`. For EPSG:4326, `CrsInfo.areaName` lists the
+  ## countries instead.
+  statedUsage(c).name
+
+proc unitName*(c: Crs): string =
+  ## The unit of the first axis in `axes`, such as "US survey foot", "metre" or
+  ## "degree"; "" when the CRS has no axis.
+  runnableExamples:
+    import nimProjStatic
+    let ctx = newProjContext()
+    doAssert ctx.newCrs("EPSG:2277").unitName == "US survey foot"
+  let a = c.axes
+  result =
+    if a.len > 0:
+      a[0].unitName
+    else:
+      ""
+
+proc deprecated*(c: Crs): bool =
+  ## True when the database has retired the code `c` carries (its `id`), whatever
+  ## `c` was read from. For a CRS without a code, or with one the database does
+  ## not hold, false says nothing: "EPSG:2008+5703" has no code of its own and is
+  ## false, though EPSG:2008 is retired. Such a CRS is true only when read from
+  ## WKT1 whose name ends in "(deprecated)".
+  runnableExamples:
+    import nimProjStatic
+    let ctx = newProjContext()
+    let retired = ctx.newCrs("EPSG:2008")
+    doAssert retired.deprecated
+    doAssert ctx.newCrs(retired.toWkt).deprecated
+  let ctx = c.ctxOf
+  let base = unbound(c)
+  # The object's own flag is lost in WKT2 and PROJ JSON.
+  result = proj_is_deprecated(base.pj) != 0
+  let auth = proj_get_id_auth_name(base.pj, 0)
+  let code = proj_get_id_code(base.pj, 0)
+  # Asked without a code, PROJ sets an error number that a later error shows.
+  if auth != nil and code != nil:
+    let entry = proj_create_from_database(
+      ctx.handle, auth, code, PJ_CATEGORY_CRS, 0, nil.ConstCStringArray
+    )
+    if entry != nil:
+      result = proj_is_deprecated(entry) != 0
+      proj_destroy(entry)
+    ctx.clearLog()
+
+proc ellipsoid*(c: Crs): Ellipsoid =
+  ## The ellipsoid of `c`: that of its geodetic CRS (a projected CRS's base, a
+  ## compound CRS's horizontal part). Raises `ProjError` when it has none (a
+  ## vertical or an engineering CRS).
+  runnableExamples:
+    import nimProjStatic
+    let ctx = newProjContext()
+    let e = ctx.newCrs("EPSG:4326").ellipsoid
+    doAssert e.name == "WGS 84" and e.semiMajor == 6378137.0
+    doAssertRaises(ProjError):
+      discard ctx.newCrs("EPSG:5703").ellipsoid
+  let ctx = c.ctxOf
+  ctx.clearLog()
+  # PROJ goes to a bound CRS's base and a compound CRS's horizontal part itself.
+  let e = proj_get_ellipsoid(ctx.handle, c.pj)
+  if e == nil:
+    raise failure(
+      ProjError,
+      "'" & c.name & "' has no ellipsoid",
+      ctx,
+      proj_context_errno(ctx.handle),
+    )
+  var semiMajor, inverseFlattening: cdouble
+  # Fails only for an object that is not an ellipsoid.
+  discard proj_ellipsoid_get_parameters(
+    ctx.handle, e, addr semiMajor, nil, nil, addr inverseFlattening
+  )
+  result = Ellipsoid(
+    name: cstr(proj_get_name(e)),
+    semiMajor: float(semiMajor),
+    inverseFlattening: float(inverseFlattening),
+  )
+  proj_destroy(e)
+  ctx.clearLog()
+
+proc toProjString*(c: Crs): string =
+  ## The CRS as a PROJ string with `+type=crs`. Raises `ProjError` when PROJ
+  ## cannot write one (an engineering CRS, or a map projection PROJ strings
+  ## have no form for).
+  ##
+  ## A PROJ string loses much: the CRS's name and code, the datum's name and
+  ## often the datum itself (only the ellipsoid is left), the area of use, and a
+  ## vertical datum without a geoid grid. `newCrs` reads what is lost as PROJ's
+  ## default, and does not say so:
+  ## - the order of the axes, and sometimes their direction: north, east becomes
+  ##   east, north, and so does south, west in EPSG:8044, while EPSG:2065 keeps
+  ##   its own (the string says `+axis=`);
+  ## - the angular unit: a geographic CRS in grads (EPSG:4807) becomes one in
+  ##   degrees;
+  ## - the ellipsoidal height: a 3D geographic CRS (EPSG:4979) becomes 2D;
+  ## - the sense of a depth: it becomes a height (EPSG:9289).
+  ##
+  ## So the CRS read back need not be `isEquivalentTo` this one, even with
+  ## `ignoreAxisOrder` (which does not cover a projected CRS's own axis order).
+  ## A vertical CRS's string may be one that `newCrs` refuses. Use it for
+  ## programs that take nothing else; to keep or hand on a CRS use `toWkt` or
+  ## `toProjJson`.
+  runnableExamples:
+    import std/strutils
+    import nimProjStatic
+    let ctx = newProjContext()
+    let s = ctx.newCrs("EPSG:32614").toProjString
+    doAssert "+proj=utm +zone=14" in s and "+type=crs" in s
+  let ctx = c.ctxOf
+  ctx.clearLog()
+  let s = proj_as_proj_string(ctx.handle, c.pj, PJ_PROJ_4, nil.ConstCStringArray)
+  if s == nil:
+    raise failure(
+      ProjError,
+      "cannot write '" & c.name & "' as a PROJ string",
+      ctx,
+      proj_context_errno(ctx.handle),
+    )
+  ctx.clearLog()
+  result = $s
+
+proc toProjJson*(c: Crs, multiline = true): string =
+  ## The CRS as PROJ JSON, indented on several lines or on one; `newCrs` reads
+  ## it back. Raises `ProjError` when PROJ cannot write it.
+  runnableExamples:
+    import nimProjStatic
+    let ctx = newProjContext()
+    let a = ctx.newCrs("EPSG:4326")
+    doAssert ctx.newCrs(a.toProjJson(multiline = false)).isEquivalentTo(a)
+  let ctx = c.ctxOf
+  ctx.clearLog()
+  var opts = allocCStringArray([if multiline: "MULTILINE=YES" else: "MULTILINE=NO"])
+  let j = proj_as_projjson(ctx.handle, c.pj, opts.toConst)
+  deallocCStringArray(opts)
+  if j == nil:
+    raise failure(
+      ProjError,
+      "cannot write '" & c.name & "' as PROJ JSON",
+      ctx,
+      proj_context_errno(ctx.handle),
+    )
+  ctx.clearLog()
+  result = $j
 
 proc compare(a, b: Crs, criterion: PJ_COMPARISON_CRITERION): bool =
   if a.isNil or b.isNil:

@@ -251,6 +251,22 @@ Crs = object
 A coordinate reference system. Copies share one immutable PROJ object.
 A default `Crs` holds none (`isNil`); use one made by `newCrs`.
 
+### `CrsKind`
+
+```nim fragment
+CrsKind = enum
+  ckGeographic2D,           ## longitude and latitude, such as EPSG:4326
+  ckGeographic3D,           ## with an ellipsoidal height
+  ckGeocentric,             ## Earth-centred X, Y, Z
+  ckProjected,              ## a map projection, such as a UTM zone
+  ckVertical,               ## heights or depths
+  ckCompound,               ## a horizontal CRS with a vertical one
+  ckOther ## any other kind: PROJ's list does not tell engineering and
+          ## derived projected systems apart
+```
+
+The kinds of CRS PROJ's database list tells apart.
+
 ### `isNil`
 
 ```nim fragment
@@ -273,6 +289,16 @@ module says what using one does. Checks the thread otherwise.
 
 Raises `ProjThreadError`.
 
+### `LonLatBox`
+
+```nim fragment
+LonLatBox = object
+  west*, south*, east*, north*: float
+```
+
+An area in degrees of longitude and latitude. `west > east` crosses the
+antimeridian.
+
 ### `WktVersion`
 
 ```nim fragment
@@ -284,6 +310,17 @@ WktVersion = enum
 ```
 
 The WKT dialects `toWkt` writes.
+
+### `Ellipsoid`
+
+```nim fragment
+Ellipsoid = object
+  name*: string              ## such as "WGS 84" or "Clarke 1880 (IGN)"
+  semiMajor*: float          ## the equatorial radius in metres
+  inverseFlattening*: float  ## 1/f; 0 for a sphere
+```
+
+The ellipsoid a CRS's latitudes and heights refer to.
 
 ### `Axis`
 
@@ -361,6 +398,126 @@ proc toWkt(c: Crs; version = wkt2019; multiline = true): string
 The CRS as WKT of `version`, indented on several lines or on one. Raises
 `ProjError` when the CRS cannot be written in that dialect (WKT1 cannot
 hold every CRS that WKT2 can).
+
+Raises `ProjThreadError`, `ProjError`.
+
+### `kind`
+
+```nim fragment
+proc kind(c: Crs): CrsKind
+```
+
+What sort of CRS `c` is. A derived geographic CRS counts as geographic;
+engineering, derived projected and temporal ones are `ckOther`.
+
+`kind`, `area`, `areaName`, `unitName`, `deprecated` and `ellipsoid` of a
+bound CRS (one with a datum shift, such as `+towgs84`) are those of its
+base CRS, as `axes` gives them; `toWkt`, `toProjJson` and `toProjString`
+write the bound CRS, shift included.
+
+Raises `ProjThreadError`.
+
+### `area`
+
+```nim fragment
+proc area(c: Crs): Option[LonLatBox]
+```
+
+The area of use of `c`; none when it states none (a CRS from a PROJ
+string, or WKT without one). A compound CRS that states none itself gives
+its horizontal part's. Of a CRS that states several areas (EPSG:3021 has
+two), this is the first, which may not be the one in its `CrsInfo`; a
+`Transformer` judges points by all of them.
+
+Raises `ProjThreadError`.
+
+### `areaName`
+
+```nim fragment
+proc areaName(c: Crs): string
+```
+
+The area of use in words, such as "World."; "" when none. It belongs to
+the same area as `area`. For EPSG:4326, `CrsInfo.areaName` lists the
+countries instead.
+
+Raises `ProjThreadError`.
+
+### `unitName`
+
+```nim fragment
+proc unitName(c: Crs): string
+```
+
+The unit of the first axis in `axes`, such as "US survey foot", "metre" or
+"degree"; "" when the CRS has no axis.
+
+Raises `ProjThreadError`.
+
+### `deprecated`
+
+```nim fragment
+proc deprecated(c: Crs): bool
+```
+
+True when the database has retired the code `c` carries (its `id`), whatever
+`c` was read from. For a CRS without a code, or with one the database does
+not hold, false says nothing: "EPSG:2008+5703" has no code of its own and is
+false, though EPSG:2008 is retired. Such a CRS is true only when read from
+WKT1 whose name ends in "(deprecated)".
+
+Raises `ProjThreadError`.
+
+### `ellipsoid`
+
+```nim fragment
+proc ellipsoid(c: Crs): Ellipsoid
+```
+
+The ellipsoid of `c`: that of its geodetic CRS (a projected CRS's base, a
+compound CRS's horizontal part). Raises `ProjError` when it has none (a
+vertical or an engineering CRS).
+
+Raises `ProjThreadError`, `ProjError`.
+
+### `toProjString`
+
+```nim fragment
+proc toProjString(c: Crs): string
+```
+
+The CRS as a PROJ string with `+type=crs`. Raises `ProjError` when PROJ
+cannot write one (an engineering CRS, or a map projection PROJ strings
+have no form for).
+
+A PROJ string loses much: the CRS's name and code, the datum's name and
+often the datum itself (only the ellipsoid is left), the area of use, and a
+vertical datum without a geoid grid. `newCrs` reads what is lost as PROJ's
+default, and does not say so:
+- the order of the axes, and sometimes their direction: north, east becomes
+  east, north, and so does south, west in EPSG:8044, while EPSG:2065 keeps
+  its own (the string says `+axis=`);
+- the angular unit: a geographic CRS in grads (EPSG:4807) becomes one in
+  degrees;
+- the ellipsoidal height: a 3D geographic CRS (EPSG:4979) becomes 2D;
+- the sense of a depth: it becomes a height (EPSG:9289).
+
+So the CRS read back need not be `isEquivalentTo` this one, even with
+`ignoreAxisOrder` (which does not cover a projected CRS's own axis order).
+A vertical CRS's string may be one that `newCrs` refuses. Use it for
+programs that take nothing else; to keep or hand on a CRS use `toWkt` or
+`toProjJson`.
+
+Raises `ProjThreadError`, `ProjError`.
+
+### `toProjJson`
+
+```nim fragment
+proc toProjJson(c: Crs; multiline = true): string
+```
+
+The CRS as PROJ JSON, indented on several lines or on one; `newCrs` reads
+it back. Raises `ProjError` when PROJ cannot write it.
 
 Raises `ProjThreadError`, `ProjError`.
 

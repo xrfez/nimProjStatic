@@ -255,17 +255,6 @@ proc gridsOf(c: CtxRef, op: ptr PJ): seq[GridUse] =
         directDownload: direct != 0,
       )
 
-proc statedArea(
-    c: CtxRef, pj: ptr PJ, usage: cint, name: ptr ptr ConstChar
-): Option[LonLatBox] =
-  var w, s, e, n: cdouble
-  let hasArea =
-    proj_get_area_of_use_ex(c.handle, pj, usage, addr w, addr s, addr e, addr n, name) !=
-    0
-  # PROJ gives -1000 for a bound it does not know.
-  if hasArea and w > -1000 and s > -1000 and e > -1000 and n > -1000:
-    result = some(LonLatBox(west: w, south: s, east: e, north: n))
-
 proc statedAreas(c: CtxRef, crs: Crs): seq[LonLatBox] =
   # The area of each usage of crs (EPSG:3021 has two); empty when one of them
   # has none or the world: crs is then meant for anywhere.

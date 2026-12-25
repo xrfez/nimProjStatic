@@ -175,6 +175,7 @@ type
   PJ_COMPARISON_CRITERION* = cint
   PJ_WKT_TYPE* = cint
   PJ_PROJ_STRING_TYPE* = cint
+  PJ_CATEGORY* = cint
   PROJ_GRID_AVAILABILITY_USE* = cint
   PROJ_SPATIAL_CRITERION* = cint
 
@@ -196,6 +197,9 @@ const
   PJ_WKT1_ESRI* = PJ_WKT_TYPE(5)
 
   PJ_PROJ_5* = PJ_PROJ_STRING_TYPE(0)
+  PJ_PROJ_4* = PJ_PROJ_STRING_TYPE(1)
+
+  PJ_CATEGORY_CRS* = PJ_CATEGORY(3)
 
   PROJ_GRID_AVAILABILITY_DISCARD_OPERATION_IF_MISSING_GRID* =
     PROJ_GRID_AVAILABILITY_USE(1)
@@ -279,6 +283,19 @@ proc proj_as_wkt*(
 
 proc proj_as_proj_string*(
   ctx: ptr PJ_CONTEXT, p: ptr PJ, kind: PJ_PROJ_STRING_TYPE, options: ConstCStringArray
+): cstring
+
+proc proj_create_from_database*(
+  ctx: ptr PJ_CONTEXT,
+  authName, code: cstring,
+  category: PJ_CATEGORY,
+  usePROJAlternativeGridNames: cint,
+  options: ConstCStringArray,
+): ptr PJ
+
+proc proj_is_deprecated*(p: ptr PJ): cint
+proc proj_as_projjson*(
+  ctx: ptr PJ_CONTEXT, p: ptr PJ, options: ConstCStringArray
 ): cstring
 
 proc proj_is_equivalent_to_with_ctx*(

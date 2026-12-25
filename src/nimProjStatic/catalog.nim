@@ -7,50 +7,24 @@ import std/[math, options, strutils]
 import private/[abi, box, core]
 import errors, context, transform
 
-type
-  CrsKind* = enum
-    ## The kinds of CRS PROJ's database list tells apart.
-    ckGeographic2D ## longitude and latitude, such as EPSG:4326
-    ckGeographic3D ## with an ellipsoidal height
-    ckGeocentric ## Earth-centred X, Y, Z
-    ckProjected ## a map projection, such as a UTM zone
-    ckVertical ## heights or depths
-    ckCompound ## a horizontal CRS with a vertical one
-    ckOther
-      ## any other kind: PROJ's list does not tell engineering and
-      ## derived projected systems apart
+export core.CrsKind
 
-  CrsInfo* = object ## One database entry: plain data, valid after the context is gone.
-    authority*: string ## such as "EPSG"
-    code*: string ## such as "4326"
-    name*: string ## such as "WGS 84 / UTM zone 14N"
-    kind*: CrsKind
-    deprecated*: bool
-    areaName*: string ## the area of use in words; "" when none
-    area*: Option[LonLatBox] ## the area of use; none when the database has none
-    projectionMethod*: string
-      ## such as "Transverse Mercator"; "" for a CRS
-      ## that is not projected, and for some that are
+type CrsInfo* = object
+  ## One database entry: plain data, valid after the context is gone.
+  authority*: string ## such as "EPSG"
+  code*: string ## such as "4326"
+  name*: string ## such as "WGS 84 / UTM zone 14N"
+  kind*: CrsKind
+  deprecated*: bool
+  areaName*: string ## the area of use in words; "" when none
+  area*: Option[LonLatBox] ## the area of use; none when the database has none
+  projectionMethod*: string
+    ## such as "Transverse Mercator"; "" for a CRS
+    ## that is not projected, and for some that are
 
 func id*(i: CrsInfo): string =
   ## "AUTHORITY:CODE", such as "EPSG:4326": the text `newCrs` takes.
   i.authority & ":" & i.code
-
-proc kindOf(t: PJ_TYPE): CrsKind =
-  if t == PJ_TYPE_GEOGRAPHIC_2D_CRS:
-    ckGeographic2D
-  elif t == PJ_TYPE_GEOGRAPHIC_3D_CRS:
-    ckGeographic3D
-  elif t == PJ_TYPE_GEOCENTRIC_CRS:
-    ckGeocentric
-  elif t == PJ_TYPE_PROJECTED_CRS:
-    ckProjected
-  elif t == PJ_TYPE_VERTICAL_CRS:
-    ckVertical
-  elif t == PJ_TYPE_COMPOUND_CRS:
-    ckCompound
-  else:
-    ckOther
 
 proc crsCatalog*(
     ctx: ProjContext,

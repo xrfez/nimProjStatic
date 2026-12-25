@@ -2,8 +2,8 @@
 # the translation of PROJ's errors into exceptions. The public modules re-export
 # the types only, never the procs here.
 
-import std/[os, strutils]
-import abi, gridcheck
+import std/[options, os, strutils]
+import abi, box, gridcheck
 import ../errors
 
 # libtiff's process-wide handlers otherwise print once or more per failed point.
@@ -19,6 +19,18 @@ else:
     0
 
 type
+  CrsKind* = enum
+    ## The kinds of CRS PROJ's database list tells apart.
+    ckGeographic2D ## longitude and latitude, such as EPSG:4326
+    ckGeographic3D ## with an ellipsoidal height
+    ckGeocentric ## Earth-centred X, Y, Z
+    ckProjected ## a map projection, such as a UTM zone
+    ckVertical ## heights or depths
+    ckCompound ## a horizontal CRS with a vertical one
+    ckOther
+      ## any other kind: PROJ's list does not tell engineering and
+      ## derived projected systems apart
+
   CtxObj = object
     h: ptr PJ_CONTEXT
     log: string # PROJ's error messages since the last clearLog
@@ -663,3 +675,31 @@ proc ctxOf*(c: Crs): CtxRef {.inline.} =
     emptyUse("an empty Crs")
   c.r.ctx.checkThread()
   c.r.ctx
+
+# ------------------------------------------------------- facts of a CRS --
+
+proc kindOf*(t: PJ_TYPE): CrsKind =
+  if t == PJ_TYPE_GEOGRAPHIC_2D_CRS:
+    ckGeographic2D
+  elif t == PJ_TYPE_GEOGRAPHIC_3D_CRS:
+    ckGeographic3D
+  elif t == PJ_TYPE_GEOCENTRIC_CRS:
+    ckGeocentric
+  elif t == PJ_TYPE_PROJECTED_CRS:
+    ckProjected
+  elif t == PJ_TYPE_VERTICAL_CRS:
+    ckVertical
+  elif t == PJ_TYPE_COMPOUND_CRS:
+    ckCompound
+  else:
+    ckOther
+
+proc statedArea*(
+    c: CtxRef, pj: ptr PJ, usage: cint, name: ptr ptr ConstChar
+): Option[LonLatBox] =
+  var w, s, e, n: cdouble
+  let hasArea =
+    proj_get_area_of_use_ex(c.h, pj, usage, addr w, addr s, addr e, addr n, name) != 0
+  # PROJ gives -1000 for a bound it does not know.
+  if hasArea and w > -1000 and s > -1000 and e > -1000 and n > -1000:
+    result = some(LonLatBox(west: w, south: s, east: e, north: n))

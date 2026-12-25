@@ -45,6 +45,8 @@ doAssert "EPSG:2277" in found
 # What a CRS tells about itself: its axes in its own order, and their units.
 for a in ctx.newCrs("EPSG:4326").axes:
   echo a.name, ", ", a.direction, ", ", a.unitName
+let texas = ctx.newCrs("EPSG:2277")
+echo texas.kind, ", ", texas.unitName
 
 # The order and unit a transformer uses.
 let t = ctx.newTransformer("EPSG:4326", "EPSG:2277")
@@ -62,6 +64,7 @@ unknown []
 NAD83 / Texas Central (ftUS) | Lambert Conic Conformal (2SP)
 Geodetic latitude, north, degree
 Geodetic longitude, east, degree
+ckProjected, US survey foot
 x/y source: east, degree
 x/y source: north, degree
 x/y target: east, US survey foot
@@ -144,10 +147,17 @@ PROJ's order by authority. Within an authority, numeric codes come first in nume
 |---|---|
 | `name`, `id` | its name, and "AUTHORITY:CODE" or "" |
 | `axes` | name, abbreviation, direction and unit of each axis, in the CRS's order |
-| `toWkt` | the CRS as WKT2 or WKT1 |
+| `kind` | geographic, geocentric, projected, vertical, compound or other (`CrsKind`) |
+| `area`, `areaName` | the area of use as a box in degrees, or none, and in words, or "" |
+| `unitName` | the unit of the first axis, such as "US survey foot" |
+| `deprecated` | the database has retired its code; false says nothing for a CRS without a code |
+| `ellipsoid` | name, semi-major axis in metres and inverse flattening (0 for a sphere) |
+| `toWkt`, `toProjJson` | the CRS as WKT2 or WKT1, or as PROJ JSON |
+| `toProjString` | a PROJ string with `+type=crs`, which loses much of the CRS |
 | `==`, `isEquivalentTo` | the same in every property, or the same for transforming |
 
-A `Crs` has no area of use to ask for. It is in the `CrsInfo` of the list.
+A bound CRS (one with a datum shift) tells what its base CRS does. `ellipsoid` raises
+`ProjError` for a CRS without one, such as a height. See [the API reference](../api.md#kind).
 
 ## Axis order and units
 

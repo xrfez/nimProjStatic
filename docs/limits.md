@@ -91,7 +91,8 @@ them. An `AssertionDefect` is a programming error and is not caught by `Catchabl
 | `ProjTransformError` | `no scale factors in '…'` | `scaleFactors` at a place where the projection has no value (PROJ's reason follows); within 128 m of a place where the map ends, is cut or has a join, or where the scale changes too fast (`the map ends, is cut or is not smooth there`); nearer to a pole than 0.0029 degrees, 320 m (`nearer to a pole`); or a CRS whose projection method PROJ does not have (`PROJ cannot compute its projection method`), at every place | check the longitude and latitude; ask a little to the side of a cut, a join or a pole; for the last, use another CRS |
 | `ProjTransformError` | `no longitude and latitude for (…)` | `betterAt` got a point it cannot place | give a point in the source CRS |
 | `ProjThreadError` | `a PROJ object made on thread …` | an object used on another thread | one context per thread |
-| `ProjError` | `cannot write '…' as …` | this WKT dialect cannot hold the CRS | use `wkt2019` |
+| `ProjError` | `cannot write '…' as …` | this WKT dialect cannot hold the CRS, or PROJ has no PROJ string for it | use `wkt2019` or `toProjJson` |
+| `ProjError` | `'…' has no ellipsoid` | `ellipsoid` of a vertical or engineering CRS | ask a horizontal CRS |
 | `ProjError` | `cannot list the CRS of '…'` | `crsCatalog` or `findCrs` could not read the database | read PROJ's reason |
 | `ProjError` | `cannot take '…' apart` | `scaleFactors`, `geodesic` or `geodesicPoint` got no horizontal part of a compound CRS, or no CRS out of a bound one, from PROJ | read PROJ's reason |
 | `ProjError` | `PROJ could not create a context`, `PROJ refused the file access callbacks`, `cannot open the embedded PROJ database`, `PROJ could not allocate the CRS list parameters` | PROJ failed to set itself up | check free memory; with your own SQLite, check [that SQLite](native-build.md#the-programs-own-sqlite) |
