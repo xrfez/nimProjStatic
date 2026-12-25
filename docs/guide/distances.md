@@ -137,7 +137,7 @@ of a line depends on its direction: these two numbers alone do not give it.
     cut: 90 degrees of longitude from the central meridian on the equator in UTM, longitude 180
     in EPSG:3857 (179.99 has a value), the edge of a zone in a grid of zones (EPSG:32600);
   - on the joins of a projection that PROJ computes from a table (Robinson, ESRI:54030: every
-    5 degrees of latitude), and where the scale changes too fast (a Mercator above 89.4
+    5 degrees of latitude but the equator), and where the scale changes too fast (a Mercator above 89.4
     degrees);
   - nearer to a pole than 0.0029 degrees (320 m on the Earth), in any projection;
   - everywhere in a CRS whose projection method PROJ does not have, such as EPSG:22300.

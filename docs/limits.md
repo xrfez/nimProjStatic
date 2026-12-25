@@ -93,7 +93,7 @@ them. An `AssertionDefect` is a programming error and is not caught by `Catchabl
 | `ValueError` | `grid directory does not exist: …` | the folder named is not there | name an existing folder |
 | `ValueError` | `newTransformer: an empty Crs` | a default or moved-from `Crs` was passed | make it with `newCrs` |
 | `ValueError` | `newTransformer: the two CRS come from different contexts` | the two CRS were made by two contexts | make both with one context |
-| `ValueError` | `scaleFactors needs a projected CRS` | the CRS is geographic, geocentric, vertical or of another kind without a map | pass the CRS the map's x and y are in, such as a UTM zone |
+| `ValueError` | `scaleFactors needs a projected CRS` | the CRS is geographic, geocentric, vertical or of another kind without a map; a derived projected CRS (a site grid laid over a UTM zone) is not measured either | pass the CRS the map's x and y are in, such as a UTM zone |
 | `ValueError` | `scaleFactors needs a finite longitude and a latitude from -90 to 90` | NaN, infinity or a latitude beyond a pole went in | check the input, longitude first |
 | `ValueError` | `geodesic needs a geographic CRS`, `geodesicPoint needs a geographic CRS` | the CRS is projected, geocentric, vertical or a derived geographic one (a rotated pole) | transform the points to a geographic CRS first; a distance from x and y is a map distance |
 | `ValueError` | `… needs a finite longitude and a latitude from -90 to 90`, `geodesicPoint needs a finite azimuth and distance` | NaN, infinity or a latitude beyond a pole went in | check the input, longitude first |

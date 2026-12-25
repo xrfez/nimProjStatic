@@ -540,17 +540,18 @@ degrees from the central meridian of a Mercator (EPSG:3857 at longitude
 180; 179.99 has a value), 90 degrees from it on the equator in a
 transverse Mercator, on the edge of a zone in a grid of zones
 (EPSG:32600), on the joins of a projection that PROJ computes from a table
-(Robinson, ESRI:54030: every 5 degrees of latitude), and where the scale
-changes too fast (a Mercator above 89.4 degrees). Nor is there a value
-nearer to a pole than 0.0029 degrees (320 m on the Earth), in any
-projection.
+(Robinson, ESRI:54030: every 5 degrees of latitude but the equator), and
+where the scale changes too fast (a Mercator above 89.4 degrees). Nor is
+there a value nearer to a pole than 0.0029 degrees (320 m on the Earth),
+in any projection.
 
 Every call takes the CRS apart anew, which takes much longer than a
 transformed point: for a dense grid of places, measure at some and
 interpolate.
 
-Raises `ValueError` when `c` is not a projected CRS, when `lon` or `lat`
-is NaN or infinite, and when `lat` is beyond 90 or -90;
+Raises `ValueError` when `c` is not a projected CRS (a derived projected
+CRS, such as a site grid laid over a UTM zone, is not measured), when
+`lon` or `lat` is NaN or infinite, and when `lat` is beyond 90 or -90;
 `ProjTransformError` where the projection has no value (a longitude
 beyond 10 radians, 573 degrees, is one), where the two measurements
 differ, near a pole, and everywhere in a CRS whose projection method PROJ

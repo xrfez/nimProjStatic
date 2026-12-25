@@ -309,11 +309,12 @@ suite "scale factors":
     ]:
       for lat in [90.0, -90.0, 89.9999, 89.999, -89.9975]:
         check nearPole in ctx.refusal(def, lon, lat)
-    # 335 m from it. The equal-area EPSG:6931 has its origin at the pole, the
+    # The equal-area EPSG:6931 has its origin at the pole, the
     # scale 1 there: a step that shrinks toward the pole gave 1.01367769.
     let ease = ctx.newCrs("EPSG:6931").scaleFactors(0, 89.99)
     check abs(ease.meridional - 1) < 1e-6
     check abs(ease.parallel - 1) < 1e-6
+    # 335 m from the pole.
     let south = ctx.newCrs("EPSG:3031").scaleFactors(30, -89.997)
     check abs(south.meridional - 0.972769) < 1e-6
     check abs(south.parallel - 0.972769) < 1e-6
