@@ -7,8 +7,8 @@
 ## `ellipsoid` or `toProjString` not raising on PROJ's nil; `toProjJson`
 ## ignoring `multiline`; `deprecated` giving only PROJ's flag of the object,
 ## asking the database without a code, giving false for a code it does not
-## hold, or reading a bound CRS instead of its base; `unbound` stopping after
-## one shift.
+## hold, leaving PROJ's error number on the context after one, or reading a
+## bound CRS instead of its base; `unbound` stopping after one shift.
 
 import std/[json, monotimes, options, strutils, times, typedthreads, unittest]
 import nimProjStatic
@@ -246,6 +246,22 @@ suite "what a Crs tells":
         result = e.code
 
     check codeOfError(ask = true) == codeOfError(ask = false)
+
+  test "deprecated of a code the database does not hold leaves no error number behind":
+    const id = "AUTHORITY[\"EPSG\",\"2008\"]"
+    let wkt1 = ctx.newCrs("EPSG:2008").toWkt(wkt1Gdal, multiline = false)
+    proc codeOfError(ask: bool): int =
+      let own = newProjContext()
+      let unknown = own.newCrs(wkt1.replace(id, "AUTHORITY[\"EPSG\",\"999999\"]"))
+      if ask:
+        check unknown.deprecated
+      try:
+        discard own.newCrs("garbage text")
+      except ProjDefinitionError as e:
+        result = e.code
+
+    check codeOfError(ask = true) == codeOfError(ask = false)
+    check codeOfError(ask = false) != 0
 
   test "a compound CRS's area is its horizontal part's when it states none":
     let c = ctx.newCrs("EPSG:2277+5703")

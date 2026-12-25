@@ -464,7 +464,7 @@ True when the database has retired the code `c` carries (its `id`), whatever
 `c` was read from. For a CRS without a code, or with one the database does
 not hold, false says nothing: "EPSG:2008+5703" has no code of its own and is
 false, though EPSG:2008 is retired. Such a CRS is true only when read from
-WKT1 whose name ends in "(deprecated)".
+WKT whose name ends in "(deprecated)".
 
 Raises `ProjThreadError`.
 

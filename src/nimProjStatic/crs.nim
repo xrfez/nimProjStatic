@@ -302,7 +302,7 @@ proc deprecated*(c: Crs): bool =
   ## `c` was read from. For a CRS without a code, or with one the database does
   ## not hold, false says nothing: "EPSG:2008+5703" has no code of its own and is
   ## false, though EPSG:2008 is retired. Such a CRS is true only when read from
-  ## WKT1 whose name ends in "(deprecated)".
+  ## WKT whose name ends in "(deprecated)".
   runnableExamples:
     import nimProjStatic
     let ctx = newProjContext()
@@ -315,7 +315,7 @@ proc deprecated*(c: Crs): bool =
   result = proj_is_deprecated(base.pj) != 0
   let auth = proj_get_id_auth_name(base.pj, 0)
   let code = proj_get_id_code(base.pj, 0)
-  # Asked without a code, PROJ sets an error number that a later error shows.
+  # A lookup that finds nothing leaves PROJ's error number, which a later error shows.
   if auth != nil and code != nil:
     let entry = proj_create_from_database(
       ctx.handle, auth, code, PJ_CATEGORY_CRS, 0, nil.ConstCStringArray
@@ -323,7 +323,8 @@ proc deprecated*(c: Crs): bool =
     if entry != nil:
       result = proj_is_deprecated(entry) != 0
       proj_destroy(entry)
-    ctx.clearLog()
+    else:
+      proj_errno_reset(base.pj)
 
 proc ellipsoid*(c: Crs): Ellipsoid =
   ## The ellipsoid of `c`: that of its geodetic CRS (a projected CRS's base, a
