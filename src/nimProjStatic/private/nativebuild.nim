@@ -121,7 +121,7 @@ proc resolveNative*(script, target, version: string): tuple[dir, error: string] 
         "",
         "nimProjStatic: -d:nimProjStaticDir=" & nimProjStaticDir &
           " is a relative path, and it must be absolute. On the command line write " &
-          "-d:nimProjStaticDir=$PWD/DIR, in config.nims " &
+          "\"-d:nimProjStaticDir=$PWD/DIR\", in config.nims " &
           "switch(\"define\", \"nimProjStaticDir=\" & thisDir() & \"/DIR\")",
       )
     if completeIn(nimProjStaticDir, script, target):

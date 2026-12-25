@@ -106,6 +106,8 @@ the rows after the first leave out that prefix.
 | `only Linux and Windows are supported` | compile for one of them |
 | `the Windows build links C++ code compiled by zig` | [use zig](guide/windows.md) |
 | `no native PROJ build for …` | run the command it names, or drop `-d:nimProjStaticNoAutoBuild` |
+| `-d:nimProjStaticDir=… is a relative path` | write an absolute path: [one build for several projects](native-build.md#one-build-for-several-projects) |
+| `NIMPROJSTATIC_BUILD_ROOT=… is a relative path` | write an absolute path: [the native build](native-build.md) |
 | `building the native PROJ failed` | read the log it shows; see [the first compile](guide/getting-started.md#the-first-compile) |
 | `the native build script cannot be used`, `the native build script reported no directory` | read the output it shows; `sh` is needed |
 | `the native build in … is not a finished build` | build it again: [the native build](native-build.md) |

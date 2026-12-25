@@ -107,14 +107,14 @@ sh deps/nimProjStatic/src/nimProjStatic/native/build.sh
 ## One build for several projects
 
 Give the script an output directory and compile with `-d:nimProjStaticDir=<that directory>`.
-The path must be absolute; a relative one is refused. On the command line, `$PWD/DIR` makes it
-so. In `config.nims`, use
+The path must be absolute; a relative one is refused. On the command line, `"-d:nimProjStaticDir=$PWD/DIR"`
+makes it so, with the quotes: they keep a folder with a space in one argument. In `config.nims`, use
 `switch("define", "nimProjStaticDir=" & thisDir() & "/DIR")`; `nim.cfg` does not expand
 `$projectDir` or `$config` in a define.
 
 ```sh
 sh .../native/build.sh linux-x86_64 ~/opt/nimProjStatic/linux-x86_64
-nim c -d:nimProjStaticDir=$HOME/opt/nimProjStatic/linux-x86_64 app.nim
+nim c "-d:nimProjStaticDir=$HOME/opt/nimProjStatic/linux-x86_64" app.nim
 ```
 
 When several checkouts of this package share an output directory:

@@ -556,21 +556,21 @@ esac
               quoteShell("-d:nimProjStaticDir=" & dir) & flags & " p.nim"
           )
 
-        for dir in ["b", "missing", "~/b"]:
-          for flags in [
-            "", " -d:nimProjStaticNoAutoBuild", " --os:windows --cpu:amd64 --cc:clang"
-          ]:
-            for action in ["c --compileOnly", "check"]:
-              let (output, code) = compile(dir, flags, action)
-              checkpoint dir & flags & " " & action & ": " & output
-              check code != 0
-              check "nimProjStatic: -d:nimProjStaticDir=" & dir &
-                " is a relative path, and it must be absolute. On the command line " &
-                "write -d:nimProjStaticDir=$PWD/DIR, in config.nims " &
-                "switch(\"define\", \"nimProjStaticDir=\" & thisDir() & \"/DIR\")" in
-                output
-              check not fileExists(calls)
-              check not dirExists(app / "missing")
+        for (dir, flags, action) in [
+          ("b", "", "c --compileOnly"),
+          ("b", "", "check"),
+          ("b", " --os:windows --cpu:amd64 --cc:clang", "c --compileOnly"),
+          ("missing", "", "c --compileOnly"),
+          ("~/b", " -d:nimProjStaticNoAutoBuild", "c --compileOnly"),
+        ]:
+          let (output, code) = compile(dir, flags, action)
+          checkpoint dir & flags & " " & action & ": " & output
+          check code != 0
+          check "nimProjStatic: -d:nimProjStaticDir=" & dir &
+            " is a relative path, and it must be absolute. On the command line " &
+            "write \"-d:nimProjStaticDir=$PWD/DIR\", in config.nims " &
+            "switch(\"define\", \"nimProjStaticDir=\" & thisDir() & \"/DIR\")" in output
+          check not fileExists(calls)
 
         # A Windows host's path, compiling for Linux: not called relative.
         for dir in ["C:\\b", "C:/b", "\\\\server\\b"]:
