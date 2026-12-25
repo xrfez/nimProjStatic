@@ -43,8 +43,10 @@ the log and what is missing.
   build. When it cannot be written and holds none, in
   `$XDG_CACHE_HOME/nimProjStatic/<PROJ version>/<target>/` (default `~/.cache/...`); the
   downloads and sources go in the same parent folder. `NIMPROJSTATIC_BUILD_ROOT=DIR`
-  chooses that parent folder, and `-d:nimProjStaticDir=DIR` the output folder itself (an
-  absolute path; built into when incomplete). With `-d:nimProjStaticDir` and a finished build
+  chooses that parent folder (in a compile an absolute path: a relative one is refused, also
+  with `-d:nimProjStaticDir`; the script run by hand takes it from the current folder), and
+  `-d:nimProjStaticDir=DIR` the output folder itself (an absolute path; built into when
+  incomplete). With `-d:nimProjStaticDir` and a finished build
   there, the Nim code compares `BUILD-INFO` with the entire stamp for the compile target using
   the pins in the script, and checks the required files. A match needs no shell, including on
   Windows.

@@ -5,6 +5,9 @@
 #   -d:nimProjStaticDir=DIR       use (and, when incomplete, build into) DIR,
 #                                 an absolute path
 #   -d:nimProjStaticNoAutoBuild   never build: stop with a message instead
+#
+# The environment variable NIMPROJSTATIC_BUILD_ROOT, read by build.sh, must be
+# absolute too in a compile.
 
 import std/[os, strutils]
 
@@ -94,11 +97,23 @@ proc completeIn(dir, script, target: string): bool =
 proc resolveNative*(script, target, version: string): tuple[dir, error: string] =
   ## The directory with the native build of PROJ `version` for `target`, built
   ## now when it is missing (and building is allowed); otherwise `error` says why not.
-  ## A relative -d:nimProjStaticDir is an error: no file is read and no script runs.
+  ## A relative -d:nimProjStaticDir or NIMPROJSTATIC_BUILD_ROOT is an error: no
+  ## file is read and no script runs.
   ## With -d:nimProjStaticDir, check the whole stamp without a shell first.
   ## If it does not match, the script decides (a check does not run it). If the
   ## script cannot run, `error` also says that directory holds no finished build
   ## of this recipe for `target`.
+  # A compile runs the script from this folder, so it would take a relative root
+  # from here. Run by hand, it takes it from where the user stands.
+  let buildRoot = getEnv("NIMPROJSTATIC_BUILD_ROOT")
+  if buildRoot.len > 0 and not isAbsoluteDir(buildRoot):
+    return (
+      "",
+      "nimProjStatic: NIMPROJSTATIC_BUILD_ROOT=" & buildRoot &
+        " is a relative path, and it must be absolute. In a shell write " &
+        "NIMPROJSTATIC_BUILD_ROOT=\"$PWD/DIR\", in config.nims " &
+        "putEnv(\"NIMPROJSTATIC_BUILD_ROOT\", thisDir() & \"/DIR\")",
+    )
   when nimProjStaticDir.len > 0:
     if not isAbsoluteDir(nimProjStaticDir):
       # fileExists, staticRead and the script each start from another folder.

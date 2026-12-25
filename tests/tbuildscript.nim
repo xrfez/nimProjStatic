@@ -460,6 +460,67 @@ esac
       finally:
         removeDir(tmp)
 
+    # Seen to fail with the NIMPROJSTATIC_BUILD_ROOT refusal removed from
+    # resolveNative: the relative roots ran the script, or used the finished build.
+    # Seen to fail with `buildRoot.len > 0` removed: an empty root was refused.
+    test "a relative NIMPROJSTATIC_BUILD_ROOT is refused in a compile":
+      let tmp = createTempDir("nimProjStatic-", "-root")
+      try:
+        let
+          b = tmp / "b"
+          calls = tmp / "calls"
+        createDir(b / "lib")
+        createDir(b / "include")
+        writeFile(b / "BUILD-INFO", run("--stamp " & target)[0])
+        for f in [
+          "lib/libproj.a", "lib/libtiff.a", "lib/libz.a", "lib/libsqlite3.a",
+          "include/proj.h",
+        ]:
+          writeFile(b / f, "")
+        # A stand-in `sh`: it records that the script was run, and never builds.
+        createDir(tmp / "bin")
+        let sh = tmp / "bin" / "sh"
+        writeFile(sh, "#!/bin/sh\necho \"$@\" >> " & quoteShell(calls) & "\nexit 2\n")
+        setFilePermissions(sh, {fpUserRead, fpUserWrite, fpUserExec})
+        writeFile(tmp / "p.nim", "import nimProjStatic\n")
+        proc compile(root, flags, action: string): (string, int) =
+          execCmdEx(
+            "cd " & quoteShell(tmp) & " && PATH=" & quoteShell(tmp / "bin") &
+              ":\"$PATH\" NIMPROJSTATIC_BUILD_ROOT=" & quoteShell(root) & " " &
+              quoteShell(getCurrentCompilerExe()) & " " & action &
+              " --skipParentCfg --hints:off --nimcache:" & quoteShell(tmp / "cache") &
+              " --path:" & quoteShell(testsDir.parentDir / "src") & flags & " p.nim"
+          )
+
+        let
+          given = " " & quoteShell("-d:nimProjStaticDir=" & b)
+          noBuild = given & " -d:nimProjStaticNoAutoBuild"
+        for (flags, action) in [
+          ("", "c --compileOnly"), ("", "check"), (noBuild, "c --compileOnly")
+        ]:
+          let (output, code) = compile("r", flags, action)
+          checkpoint flags & " " & action & ": " & output
+          check code != 0
+          check "nimProjStatic: NIMPROJSTATIC_BUILD_ROOT=r is a relative path, and " &
+            "it must be absolute. In a shell write " &
+            "NIMPROJSTATIC_BUILD_ROOT=\"$PWD/DIR\", in config.nims " &
+            "putEnv(\"NIMPROJSTATIC_BUILD_ROOT\", thisDir() & \"/DIR\")" in output
+          check not fileExists(calls)
+
+        # Empty (the same as unset to the script) and absolute are not refused.
+        for root in ["", tmp / "root"]:
+          let (output, code) = compile(root, noBuild, "c --compileOnly")
+          checkpoint root & ": " & output
+          check code == 0
+
+        # Run by hand, the script takes a relative root from the current folder.
+        let (where, code) = run("--where " & target, "NIMPROJSTATIC_BUILD_ROOT=r", tmp)
+        checkpoint where
+        check code == 0
+        check where.value("nimProjStatic-dir:") == expandFilename(tmp) / "r" / target
+      finally:
+        removeDir(tmp)
+
     # Seen to fail with the refusal removed from resolveNative: the finished
     # build stopped with "cannot open file: b/BUILD-INFO", the other cases ran
     # the script.
