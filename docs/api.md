@@ -84,7 +84,7 @@ then listed with the rest, marked in `CrsInfo.deprecated`).
 
 The list is plain data, safe to keep and to sort or filter by name; make
 the CRS itself with `ctx.newCrs(info.id)`. Kinds are filtered here, after
-PROJ's list is read, which takes about 40 ms (release build, EPSG v13.102)
+PROJ's list is read, which takes about 70 ms (release build, EPSG v13.102)
 whatever `kinds` is; build the list once and keep it. Raises
 `ProjError` when PROJ cannot read its database, and `ProjThreadError` on
 another thread than the context's.
@@ -108,7 +108,8 @@ not read. The edges of an area count as inside, an area may cross the
 antimeridian, and a longitude outside -180..180 is the same place as the
 one inside it. With a `place`, a CRS without a stated area is not listed.
 
-Names equal to `words` (ignoring case) come first; otherwise the order is
+Names equal to `words` (ignoring case and blanks at the ends or in runs)
+come first; otherwise the order is
 that of `crsCatalog`, which also says what `kinds`, `authority` and
 `deprecated` choose. Nothing found gives an empty list. Only systems of
 Earth are searched: `authority = "IAU_2015"` gives the few of its systems
@@ -118,7 +119,7 @@ bodies use `crsCatalog(body = ...)`.
 It lists and never chooses: the list may hold systems that differ in
 unit, datum or axes. Make the one chosen with `ctx.newCrs(info.id)`.
 
-Every call reads the whole list: a call takes about 65 ms (release build,
+Every call reads the whole list: a call takes about 70 ms (release build,
 EPSG v13.102). To search at each keystroke, keep the list of `crsCatalog`
 and filter that.
 

@@ -4,8 +4,10 @@
 ## private/box.nim: a word test that asks for any word instead of all, or one
 ## that minds case; no name-equal-first; no area test; an edge left out; a
 ## box's antimeridian crossing ignored; no `normalLon`; no second try at 180;
-## a CRS without an area listed; the words not stripped before the equal-name
-## test; the other names out of order; the place's `z` read; each `ValueError`
+## a CRS without an area listed; the blanks of the words and of each name not
+## evened out before the equal-name test (`whole` and the name, catalog.nim);
+## an edge at 0..360 missed without the tolerance of `edgeTolerance`
+## (box.nim); the other names out of order; the place's `z` read; each `ValueError`
 ## guard; `deprecated`, `kinds` or `authority` not passed on; another thread's
 ## `ProjThreadError` swallowed.
 
@@ -46,6 +48,9 @@ suite "findCrs":
   test "a name equal to the words comes first":
     check ctx.findCrs("WGS 84")[0].id == "EPSG:4326"
     check ctx.findCrs(" wgs 84 ")[0].id == "EPSG:4326"
+    check ctx.findCrs("WGS  84")[0].id == "EPSG:4326"
+    # EPSG:11047's name ends with a blank in the database
+    check ctx.findCrs("ETRS89-ALB [2008]")[0].id == "EPSG:11047"
     # the rest keep the catalogue's order
     var others: seq[string]
     for info in ctx.crsCatalog():
@@ -78,6 +83,14 @@ suite "findCrs":
       (area.east, area.south),
     ]:
       check "EPSG:2277" in ctx.findCrs(place = at(lon, lat)).ids
+
+  test "an edge given as 0..360 is still the edge":
+    # EPSG:2000, Anguilla: its west edge is -63.22, so 296.78 is the same place.
+    var area: LonLatBox
+    for info in ctx.crsCatalog():
+      if info.id == "EPSG:2000":
+        area = info.area.get
+    check "EPSG:2000" in ctx.findCrs(place = at(area.west + 360, area.south)).ids
 
   test "an area across the antimeridian":
     # EPSG:3338, NAD83 / Alaska Albers: from 172.42 east to -129.99.

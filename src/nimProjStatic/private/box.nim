@@ -1,5 +1,7 @@
 import std/[math, options]
 
+const edgeTolerance = 1e-9 # degrees
+
 type LonLatBox* = object
   ## An area in degrees of longitude and latitude. `west > east` crosses the
   ## antimeridian.
@@ -43,9 +45,18 @@ func covers*(a: LonLatBox, p: LonLatBox): bool =
   let (a1, a2) = parts(a)
   p.inside(a1) or (a2.isSome and p.inside(a2.get))
 
+func within(b: LonLatBox, x, lat: float): bool =
+  # b, which does not cross the antimeridian, contains x, lat; its edges count
+  # as inside within edgeTolerance, which wrapping a longitude may miss by.
+  b.west - edgeTolerance <= x and x <= b.east + edgeTolerance and
+    b.south - edgeTolerance <= lat and lat <= b.north + edgeTolerance
+
 func holds*(a: LonLatBox, lon, lat: float): bool =
-  # a, which may cross the antimeridian, contains the point, edges included.
-  # lon may be any finite longitude; 180 and -180 are one meridian.
+  # a, which may cross the antimeridian, contains the point, edges included
+  # (to edgeTolerance degrees). lon may be any finite longitude; 180 and -180
+  # are one meridian.
   let x = normalLon(lon)
-  a.covers(LonLatBox(west: x, south: lat, east: x, north: lat)) or
-    (abs(x) == 180 and a.covers(LonLatBox(west: -x, south: lat, east: -x, north: lat)))
+  let (a1, a2) = parts(a)
+  result = a1.within(x, lat) or (a2.isSome and a2.get.within(x, lat))
+  if abs(x) == 180:
+    result = result or a1.within(-x, lat) or (a2.isSome and a2.get.within(-x, lat))
