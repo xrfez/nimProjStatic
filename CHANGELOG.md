@@ -47,6 +47,8 @@
   off libtiff's process-wide error and warning handlers.
 - With `NIMPROJSTATIC_BUILD_ROOT` set, the command that "no native PROJ build" tells you to run
   sets it too, so it builds where the compile looks.
+- A compile with another memory manager than arc, atomicArc or orc (such as `--mm:refc`) stops
+  with a message that says so, not with a `=destroy` signature error.
 
 ## 0.2.0
 

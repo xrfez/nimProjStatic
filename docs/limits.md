@@ -118,12 +118,13 @@ them. An `AssertionDefect` is a programming error and is not caught by `Catchabl
 The array forms do not raise for a point that fails: they give +Inf (NaN stays NaN) and count
 it in `Outcome.failed`.
 
-A compile can also stop. Native build messages start with `nimProjStatic:`;
+A compile can also stop. The package's own messages start with `nimProjStatic:`;
 the rows after the first leave out that prefix.
 
 | Message starts with | What to do |
 |---|---|
 | `'=copy' is not available for type <…>`, `'=dup' is not available for type <…>` (a `ProjContext` or a `Transformer`) | pass it as a parameter, or `move` it from a `var`. Make one context per thread |
+| `compile with --mm:orc (the default since Nim 2.0) or --mm:arc` | remove the `--mm` or `--gc` setting from the command line or the nim.cfg, or set `--mm:orc` or `--mm:arc` (`--mm:atomicArc` works too) |
 | `only Linux and Windows are supported` | compile for one of them |
 | `the Windows build links C++ code compiled by zig` | [use zig](guide/windows.md) |
 | `no native PROJ build for …` | run the command it names, or drop `-d:nimProjStaticNoAutoBuild` |

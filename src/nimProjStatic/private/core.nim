@@ -2,6 +2,15 @@
 # the translation of PROJ's errors into exceptions. The public modules re-export
 # the types only, never the procs here.
 
+when not defined(gcDestructors): # arc, atomicArc and orc define it
+  # Before the hooks below, whose signatures the other memory managers refuse.
+  {.
+    fatal:
+      "nimProjStatic: compile with --mm:orc (the default since Nim 2.0) or --mm:arc. " &
+      "This compile has another memory manager, set by --mm or --gc on the command " &
+      "line or in a nim.cfg"
+  .}
+
 import std/[options, os, strutils]
 import abi, box, gridcheck
 import ../errors
