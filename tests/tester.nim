@@ -22,6 +22,9 @@
 ##                     memory is not enough for so many)
 ##   --timeout:S       seconds before a file counts as hung (default 900, as tbuildscript took
 ##                     more than 200 on a busy computer; 0: never)
+##   --stop:S          seconds between SIGTERM and SIGKILL when a file is stopped (default 5).
+##                     A test that starts a runner of its own gives that one fewer, or the
+##                     inner runner is killed before it has stopped its files
 ##   --flags:'...'     more compiler flags in one argument (never -r); split like a
 ##                     command line, so a quoted value keeps its spaces:
 ##                     --flags:'--path:"dir with space"'
@@ -41,8 +44,10 @@
 ## Each file's line is printed when the file ends, with the end of its output when it
 ## failed; "N of M passed, K FAILED" comes last. The exit code is 1 on any failure and 2
 ## when a name or the arguments match no test (a run that tested nothing is a failure), or
-## when no temporary folder can be made. SIGINT and SIGTERM kill every file's processes,
-## remove the temporary folders and exit with 130 or 143.
+## when no temporary folder can be made. SIGINT, SIGTERM and SIGHUP stop every file (SIGTERM
+## to its processes, SIGKILL to what is left after --stop seconds), remove the temporary
+## folders and exit with 130, 143 or 129. A SIGHUP that was ignored when the tester started
+## (`nohup`) stays ignored.
 ## Every compile and every run of a file gets its own empty temporary directory (TMPDIR,
 ## TMP, TEMP, so getTempDir() returns it), removed when the tester ends: two files, or two
 ## testers at once, never share temporary files. Programs, logs and compiler caches are in
@@ -227,10 +232,10 @@ proc execMode() =
     exitnow(code.cint) # quit() would turn 128 + signal into 127
 
 when not defined(windows):
-  var stopSignal {.volatile.}: cint ## the SIGINT or SIGTERM received, else 0
+  var stopSignal {.volatile.}: cint ## the SIGINT, SIGTERM or SIGHUP received, else 0
 
 proc stopped(): bool =
-  ## Whether SIGINT or SIGTERM was received.
+  ## Whether SIGINT, SIGTERM or SIGHUP was received.
   when not defined(windows):
     result = stopSignal != 0
 
@@ -241,10 +246,10 @@ proc quitStopped() =
     stdout.flushFile
     exitnow(128 + stopSignal) # quit() would turn it into 127
 
-proc killTree(p: Process): bool =
-  ## Kills p and everything it started; true when p is gone. Never waits without a limit: a
-  ## process that cannot be stopped is left behind (and reported), not waited for.
-  when defined(windows):
+when defined(windows):
+  proc killTree(p: Process): bool =
+    ## Kills p and everything it started; true when p is gone. Never waits without a limit: a
+    ## process that cannot be stopped is left behind (and reported), not waited for.
     # taskkill as a program, not through a shell: its arguments only.
     var ok = false
     try:
@@ -259,12 +264,40 @@ proc killTree(p: Process): bool =
       discard
     if not ok:
       p.kill # the --exec wrapper at least
+    discard p.waitForExit(10_000)
+    not p.running
+
+else:
+  proc groupLeft(p: Process): bool =
+    ## Whether p, or anything in the process group it leads, is still there. The group
+    ## outlives its leader while a member runs, so a reaped leader does not end it.
+    p.running or posix.kill(-p.processID.Pid, 0) == 0
+
+proc killTrees(ps: seq[Process], stop: int): seq[bool] =
+  ## Stops each process and everything it started, on POSIX with `stop` seconds between
+  ## SIGTERM and SIGKILL; result[i] is true when ps[i] is gone.
+  ## Never waits without a limit: a process that cannot be stopped is left behind (and
+  ## reported), not waited for.
+  when defined(windows):
+    for p in ps:
+      result.add p.killTree
   else:
-    # The wrapper first, so that it starts nothing more; then the group it leads.
-    p.kill
-    discard posix.kill(-p.processID.Pid, SIGKILL)
-  discard p.waitForExit(10_000)
-  not p.running
+    # SIGTERM to every group at once, so that a runner inside one cleans up; SIGKILL to what
+    # is still there after `stop` seconds. Then a second short wait for the reaping.
+    for p in ps:
+      discard posix.kill(-p.processID.Pid, SIGTERM)
+    let deadline = epochTime() + stop.float
+    # A group seen gone is not asked for again: its number may be another's by then.
+    var left = ps.filterIt(it.groupLeft)
+    while left.len > 0 and epochTime() < deadline:
+      sleep(50)
+      left = left.filterIt(it.groupLeft)
+    for p in left:
+      discard posix.kill(-p.processID.Pid, SIGKILL)
+    let reapedBy = epochTime() + 1.0
+    while epochTime() < reapedBy and ps.anyIt(it.running):
+      sleep(50)
+    result = ps.mapIt(not it.running)
 
 proc main() =
   if paramCount() >= 3 and paramStr(1) == "--exec":
@@ -272,10 +305,14 @@ proc main() =
   when not defined(windows):
     onSignal(SIGINT, SIGTERM):
       stopSignal = sig
+    if signal(SIGHUP, SIG_IGN) != SIG_IGN: # else nohup's setting, which stays
+      onSignal(SIGHUP):
+        stopSignal = sig
   var
     jobs = max(1, min(countProcessors() div 2, spareMemoryMb() div testMemoryMb))
     flags: seq[string]
     timeout = 900
+    stop = 5
     noTiming, onlyTiming, compileOnly = false
     names: seq[string]
   for arg in commandLineParams():
@@ -296,6 +333,8 @@ proc main() =
         flags.add val.splitFlags
       of "--timeout":
         timeout = wholeNumber("timeout", val)
+      of "--stop":
+        stop = wholeNumber("stop", val)
       of "--no-timing":
         noTiming = true
       of "--only-timing":
@@ -463,7 +502,7 @@ proc main() =
           if not r.p.running:
             o = Outcome(code: r.p.peekExitCode)
           elif limit > 0 and epochTime() - r.started > limit.float:
-            let gone = r.p.killTree
+            let gone = killTrees(@[r.p], stop)[0]
             let f = open(tests[r.idx].log, fmAppend)
             f.write "\n(timed out after " & $limit & "s" & (
               if gone: ")\n"
@@ -482,8 +521,7 @@ proc main() =
             inc k
         sleep(50)
     finally: # a signal, or an error of the tester's own: nothing is left running
-      for r in running:
-        discard r.p.killTree
+      discard killTrees(running.mapIt(it.p), stop)
     if stopped():
       removeTmp()
       quitStopped()
