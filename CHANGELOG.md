@@ -2,16 +2,24 @@
 
 ## Unreleased
 
-- `Outcome.outsideCrs` counts points outside every area that the source or the target CRS
-  states. A nonzero count makes `isClean` false.
-- `refuseOutsideArea = true` now also refuses points flagged by `outsideCrs`. This is a breaking
-  change. The point API names the CRS in `ProjTransformError`. The array API counts the point in
-  both `failed` and `outsideCrs`.
+- Breaking: `refuseOutsideArea = true` now also refuses points flagged by `outsideCrs` (below).
+  The point API names the CRS in `ProjTransformError`. The array API counts the point in both
+  `failed` and `outsideCrs`.
+- Breaking: a CRS with a negative scale factor is refused (`ProjAxisError`). ESRI:102470 to
+  ESRI:102489 state east, north, but x runs west and y south; before, both signs came out turned
+  without a word. `allowOtherAxes = true` takes such a CRS.
 - Breaking: `newCrs` and the text form of `newTransformer` refuse text that matches only part
   of the CRS name PROJ found (such as "Pulkovo") and has no exact match. The
   `ProjDefinitionError` lists up to five candidates with their codes.
 - Breaking: a relative `-d:nimProjStaticDir` and, in a compile, a relative
   `NIMPROJSTATIC_BUILD_ROOT` are refused with a message that shows how to write an absolute path.
+- `Outcome.outsideCrs` counts points outside every area that the source or the target CRS
+  states. A nonzero count makes `isClean` false.
+- `scaleFactors`: the scale (along the meridian, along the parallel, of areas) and the meridian
+  convergence of a projected CRS at a place. Where it cannot measure them, as at a pole or a
+  cut in the map, it raises `ProjTransformError`.
+- `geodesic` and `geodesicPoint`: the distance and azimuths between two points, and the point at
+  a distance and azimuth from another, on the ellipsoid of a geographic CRS.
 - `findCrs`: the CRS whose name holds the given words, whose area of use holds a place, or both.
 - `getEpsgMatches`: suggests EPSG codes for a CRS that carries none, with PROJ's confidence. It
   chooses nothing.
@@ -25,6 +33,12 @@
   missing files, every damaged one. The error of a failed point names the grid files it found.
 - Nothing is printed to stderr for a damaged GeoTIFF grid: importing `nimProjStatic` switches
   off libtiff's process-wide error and warning handlers.
+- A report first asked for after `addGridDirectory` (`candidates`, `betterAt` and the like)
+  counts the grid folders of the moment the transformer was made, not the new ones: before, it
+  could say that nothing better exists while the transformer still worked without the grid. It
+  can now also raise `ProjError`.
+- With `NIMPROJSTATIC_BUILD_ROOT` set, the command that "no native PROJ build" tells you to run
+  sets it too, so it builds where the compile looks.
 
 ## 0.2.0
 
