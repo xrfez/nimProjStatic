@@ -4,7 +4,8 @@
 #
 # No place: seen to fail with each part of `place`'s condition removed (the
 # finite longitude, the latitude within 90, its tolerance), with betterAt's
-# raise removed, and with betterIn's (an empty list came back).
+# raise removed, and with betterIn's (an empty list came back), also the one for
+# a geocentric source, and with that one raised for empty arrays too.
 
 import std/[math, options, strutils, unittest]
 import nimProjStatic
@@ -270,8 +271,24 @@ suite "better: what is no place is refused, never \"nothing better\"":
       )
     check t.betterAt(p).len == 2
     check "no longitude and latitude for (inf, 0.0)" in t.refusal(Coord(x: Inf, y: 0.0))
-    check "no longitude and latitude for (inf, 0.0)" in t.refusal([Inf], [0.0])
-    check t.refusal([Inf, p.x], [0.0, p.y]) == ""
+    # X and Y without Z are no place: judged with Z = 0, on the equator, the
+    # list was empty.
+    let refused = t.refusal([p.x], [p.y])
+    check "X and Y without Z are no place" in refused
+    for way in ["betterAt", "a box", "betterForLast"]:
+      check way in refused
+    check t.refusal([Inf, p.x], [0.0, p.y]) == refused
+    check t.betterIn(newSeq[float](), newSeq[float]()).len == 0
+    expect ValueError:
+      discard t.betterIn([p.x], newSeq[float]())
+    # The ways it names.
+    let there = LonLatBox(west: -99, south: 30, east: -99, north: 30)
+    check t.betterIn(there).len == 2
+    discard t.transform(p)
+    check t.betterForLast.len == 2
+    # With a geocentric target the source has places as before.
+    let back = ctx.newTransformer("EPSG:4267", "EPSG:4978")
+    check back.betterIn([-99.0], [30.0]).len == 2
 
   test "no points: nothing to refuse":
     let t = ctx.newTransformer("EPSG:4267", "EPSG:26914")

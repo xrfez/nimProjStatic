@@ -147,6 +147,8 @@ check cannot see.
 - A link in a grid folder points outside every grid folder: PROJ does not see the file.
 - `betterAt` or `betterIn` raises `no longitude and latitude for (…)`: it got the result of the
   transform. Give the point as it was before, or ask `betterForLast`.
+- `betterIn(xs, ys)` raises `X and Y without Z are no place`: the source CRS is geocentric. Ask
+  `betterForLast` after the transform, `betterAt` with X, Y and Z, or `betterIn` with a box.
 - `betterAnywhere` still lists grids: without an `area` it judges the whole world. Ask
   `betterForLast`, or `betterAt` or `betterIn` for the place of the work.
 - `betterForLast` raises `no call before it, or the last one had no points`: transform first.

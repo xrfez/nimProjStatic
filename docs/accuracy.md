@@ -134,7 +134,8 @@ the CRS of the points goes beyond the edge of the map, the whole world is judged
 `transform(xs, ys)` changes the arrays in place, so ask before it, or keep a copy. An empty
 list means that nothing better was found, so what is no place raises `ProjTransformError`
 instead: for `betterAt` a point without a longitude and latitude, or with a latitude beyond 90;
-for `betterIn(xs, ys)` points of which none is a place. Points that are no place among others
+for `betterIn(xs, ys)` points of which none is a place, and any points of a geocentric source,
+since X and Y without Z are no place. Points that are no place among others
 are left out, and empty arrays give an empty list.
 [What is not noticed](limits.md#what-it-cannot-do).
 

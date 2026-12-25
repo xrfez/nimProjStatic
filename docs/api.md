@@ -1335,14 +1335,15 @@ proc betterIn(t: Transformer; x, y: openArray[float]): seq[Operation]
 `betterIn` for the bounding box, in longitude and latitude, of the
 points (`x[i]`, `y[i]`) given in the source CRS (not across the
 antimeridian). Ask before `transform` changes the arrays in place, or
-`betterForLast` after it.
-Points that are no place there (see `betterAt`) are left out; empty
-arrays give an empty list. A geocentric source is judged with Z = 0, on
-the equator: use `betterAt` or a box. Raises `ProjTransformError` when
-points were given and none is a place, `ValueError` when `x` and `y`
-differ in length, and what `candidates` raises when the full search runs.
+`betterForLast` after it. Points that are no place there (see `betterAt`)
+are left out; empty arrays give an empty list.
 
-Raises `ValueError`, `ProjThreadError`, `ProjError`, `ProjOperationError`, `ProjTransformError`.
+Raises `ProjTransformError` when points were given and none is a place, as
+with a geocentric source, where X and Y without Z are none: use `betterAt`,
+a box or `betterForLast`. Raises `ValueError` when `x` and `y` differ in
+length, and what `candidates` raises when the full search runs.
+
+Raises `ValueError`, `ProjThreadError`, `ProjTransformError`, `ProjError`, `ProjOperationError`.
 
 ### `betterForLast`
 

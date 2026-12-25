@@ -1293,17 +1293,25 @@ proc betterIn*(t: Transformer, x, y: openArray[float]): seq[Operation] =
   ## `betterIn` for the bounding box, in longitude and latitude, of the
   ## points (`x[i]`, `y[i]`) given in the source CRS (not across the
   ## antimeridian). Ask before `transform` changes the arrays in place, or
-  ## `betterForLast` after it.
-  ## Points that are no place there (see `betterAt`) are left out; empty
-  ## arrays give an empty list. A geocentric source is judged with Z = 0, on
-  ## the equator: use `betterAt` or a box. Raises `ProjTransformError` when
-  ## points were given and none is a place, `ValueError` when `x` and `y`
-  ## differ in length, and what `candidates` raises when the full search runs.
+  ## `betterForLast` after it. Points that are no place there (see `betterAt`)
+  ## are left out; empty arrays give an empty list.
+  ##
+  ## Raises `ProjTransformError` when points were given and none is a place, as
+  ## with a geocentric source, where X and Y without Z are none: use `betterAt`,
+  ## a box or `betterForLast`. Raises `ValueError` when `x` and `y` differ in
+  ## length, and what `candidates` raises when the full search runs.
   if x.len != y.len:
     raise newException(
       ValueError, "coordinate arrays of different lengths: " & $x.len & ", " & $y.len
     )
   discard t.ctxChecked
+  if t.geocentric[0] and x.len > 0:
+    raise (ref ProjTransformError)(
+      msg:
+        "betterIn: X and Y without Z are no place in the geocentric source CRS: " &
+        "use betterAt with X, Y and Z, betterIn with a box in degrees, or " &
+        "betterForLast after the transform"
+    )
   var box = LonLatBox(west: Inf, south: Inf, east: -Inf, north: -Inf)
   for i in 0 ..< x.len:
     var c: PJ_COORD
