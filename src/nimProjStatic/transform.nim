@@ -587,8 +587,11 @@ proc completeSearch(
   when defined(nimProjStaticRunner):
     if failFullSearches > 0:
       dec failFullSearches
-      raise (ref ProjOperationError)(
-        msg: "cannot list the operations: " & "failure injected by the test"
+      raise failure(
+        ProjOperationError,
+        "cannot list the operations",
+        c,
+        proj_context_errno(c.handle),
       )
   var known: seq[Operation]
   let found = searchOperations(
@@ -887,6 +890,7 @@ proc complete(t: Transformer) =
   # from is from then. Checks the transformer and the thread every time.
   let c = t.ctxChecked
   if not t.st.complete:
+    c.clearLog()
     c.withGridDirs(t.gridDirCount):
       completeSearch(c, t.st, t.normal[0], t.normal[1], t.area, t.allowBallpark)
     c.clearLog()
@@ -1402,7 +1406,6 @@ proc onePoint(
 proc transformPoint(t: Transformer, p: Coord, dir: static PJ_DIRECTION): Coord =
   let ctx = t.ctxChecked
   ctx.clearLog()
-  proj_errno_reset(t.h.pj)
   var c: PJ_COORD
   c.v = [p.x, p.y, p.z, p.t]
   var o = Outcome(operation: -1)
@@ -1515,7 +1518,6 @@ proc transformArrays(
     raise newException(ValueError, "coordinate arrays of different lengths: " & lens)
   let ctx = t.ctxChecked
   ctx.clearLog()
-  proj_errno_reset(t.h.pj)
   result = Outcome(operation: -1)
   var last = -1
   for i in 0 ..< x.len:
@@ -1530,7 +1532,6 @@ proc transformArrays(
     if nu >= 0:
       used[i] = int16(last)
   ctx.clearLog() # each failed point is logged; the outcome counts them
-  proj_errno_reset(t.h.pj)
   t.st.last = result
   t.st.lastIndex = last
 

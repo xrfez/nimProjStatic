@@ -7,8 +7,9 @@
 ## `ellipsoid` or `toProjString` not raising on PROJ's nil; `toProjJson`
 ## ignoring `multiline`; `deprecated` giving only PROJ's flag of the object,
 ## asking the database without a code, giving false for a code it does not
-## hold, leaving PROJ's error number on the context after one, or reading a
-## bound CRS instead of its base; `unbound` stopping after one shift.
+## hold, or reading a bound CRS instead of its base; `clearLog` leaving PROJ's
+## error number after a lookup that found nothing; `unbound` stopping after one
+## shift.
 
 import std/[json, monotimes, options, strutils, times, typedthreads, unittest]
 import nimProjStatic

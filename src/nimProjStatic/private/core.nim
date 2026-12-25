@@ -33,6 +33,7 @@ type
 
   CtxObj = object
     h: ptr PJ_CONTEXT
+    anyObject: ptr PJ # of this context: PROJ resets its error number only through one
     log: string # PROJ's error messages since the last clearLog
     gridDirs: seq[string] # absolute, in search order
     realDirs: seq[string] # the same with every link resolved
@@ -72,6 +73,8 @@ type
     r: ref CrsObj
 
 proc `=destroy`(c: CtxObj) =
+  if c.anyObject != nil:
+    proj_destroy(c.anyObject) # before its context
   if c.h != nil:
     proj_context_destroy(c.h)
   `=destroy`(c.log)
@@ -479,8 +482,10 @@ proc handle*(c: CtxRef): ptr PJ_CONTEXT {.inline.} =
   c.h
 
 proc clearLog*(c: CtxRef) {.inline.} =
-  ## Forgets PROJ's logged messages (after a call that succeeded).
+  ## Forgets PROJ's logged messages and its error number: before a call whose
+  ## failure is to show its own reason, and after one that succeeded.
   c.log.setLen 0
+  proj_errno_reset(c.anyObject)
 
 template track*(c: CtxRef, body: untyped) =
   ## Runs `body` (a call of proj_trans) with PROJ telling which of its
@@ -565,6 +570,12 @@ proc newContextState*(): CtxRef =
   )
   if proj_context_set_fileapi(result.h, addr api, addr result[]) == 0:
     raise (ref ProjError)(msg: "PROJ refused the file access callbacks")
+  # A coordinate system: PROJ makes one without opening its database, whose path
+  # is not set yet.
+  result.anyObject =
+    proj_create_ellipsoidal_2D_cs(result.h, PJ_ELLPS2D_LONGITUDE_LATITUDE, nil, 0)
+  if result.anyObject == nil:
+    raise (ref ProjError)(msg: "PROJ could not create an object in a new context")
   # PROJ's own folder for downloaded grids: set, so that PROJ does not look
   # for one ($HOME, XDG_DATA_HOME, PROJ_USER_WRITABLE_DIRECTORY); never
   # created or read (the file callbacks refuse it).

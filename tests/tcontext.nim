@@ -1,6 +1,47 @@
+# What a context holds: its folders, its life, and PROJ's log and error number,
+# which belong to one call: a failure never shows those of an earlier one.
+#
+# Seen to fail: "a failure shows nothing of an earlier one" with the reset of
+# PROJ's error number removed from `clearLog`, and with `clearLog` removed from
+# `complete` (a report's full search).
+
 import std/[os, options, unittest]
 import nimProjStatic
+import nimProjStatic/private/[abiidentify, core] # the injected failures
 import fixtures
+
+const engineering = """ENGCRS["site", EDATUM["peg"], CS[Cartesian,2], AXIS["x",east],
+  AXIS["y",north], LENGTHUNIT["metre",1]]"""
+
+const unknownCode = """GEOGCRS["mine", DATUM["d", ELLIPSOID["e",6378137,298.257223563]],
+  CS[ellipsoidal,2], AXIS["longitude",east], AXIS["latitude",north],
+  ANGLEUNIT["degree",0.0174532925199433], ID["EPSG",999999]]"""
+
+type Failure = tuple[code: int, msg: string]
+
+template checkOwnReason(what: string, setup, call: untyped) =
+  ## `call`, which fails, gives the same number and message on a context where
+  ## another call failed after `setup`, and a lookup that `deprecated` made found
+  ## nothing (PROJ logs that, and no error is raised), as on one without both.
+  block:
+    proc failureOf(afterAnother: bool): Failure =
+      let ctx {.inject.} = newProjContext()
+      let unknown = ctx.newCrs(unknownCode)
+      setup
+      if afterAnother:
+        expect ProjDefinitionError:
+          discard ctx.newCrs("garbage text")
+        check not unknown.deprecated
+      result = (-1, "")
+      try:
+        call
+      except ProjError as e:
+        result = (e.code, e.msg)
+
+    let alone = failureOf(afterAnother = false)
+    checkpoint what & ", alone: " & $alone
+    check alone.code != -1
+    check failureOf(afterAnother = true) == alone
 
 proc makeTransformer(): Transformer =
   # The context ends here; the transformer must keep PROJ's context alive.
@@ -62,6 +103,55 @@ suite "context":
     list.add ctx.newTransformer("EPSG:4326", "EPSG:32614")
     list.add ctx.newTransformer("EPSG:4326", "EPSG:32615")
     check list[1].target.id == "EPSG:32615"
+
+  test "a failure shows nothing of an earlier one":
+    checkOwnReason "newCrs":
+      discard
+    do:
+      discard ctx.newCrs("EPSG:99999999")
+    checkOwnReason "newTransformer":
+      let site = ctx.newCrs(engineering)
+      let wgs84 = ctx.newCrs("EPSG:4326")
+    do:
+      discard newTransformer(site, wgs84, allowOtherAxes = true)
+    checkOwnReason "transform":
+      let t = ctx.newTransformer("EPSG:4326", "EPSG:32614")
+    do:
+      discard t.transform(Coord(x: 1e6, y: 1e6))
+    checkOwnReason "transform with no operation for the point":
+      let t = ctx.newTransformer("EPSG:4267", "EPSG:4269", onlyBest = true)
+    do:
+      discard t.transform(Coord(x: -99.0, y: 30.0))
+    checkOwnReason "ellipsoid":
+      let height = ctx.newCrs("EPSG:5703")
+    do:
+      discard height.ellipsoid
+    checkOwnReason "toWkt":
+      let c = ctx.newCrs("EPSG:4979")
+    do:
+      discard c.toWkt(wkt1Gdal)
+    checkOwnReason "toProjString":
+      let site = ctx.newCrs(engineering)
+    do:
+      discard site.toProjString
+    checkOwnReason "scaleFactors":
+      let utm = ctx.newCrs("EPSG:32614")
+    do:
+      discard utm.scaleFactors(1000, 0)
+    when defined(nimProjStaticRunner):
+      checkOwnReason "getEpsgMatches":
+        let utm = ctx.newCrs("+proj=utm +zone=14 +datum=WGS84 +type=crs")
+      do:
+        failIdentifyRead = true
+        try:
+          discard utm.getEpsgMatches
+        finally:
+          failIdentifyRead = false
+      checkOwnReason "candidates":
+        let t = ctx.newTransformer("EPSG:4267", "EPSG:4269")
+      do:
+        failFullSearches = 1
+        discard t.candidates
 
   test "an empty or moved-from object is a Defect to use, even with -d:danger":
     var t: Transformer

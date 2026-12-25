@@ -315,7 +315,6 @@ proc deprecated*(c: Crs): bool =
   result = proj_is_deprecated(base.pj) != 0
   let auth = proj_get_id_auth_name(base.pj, 0)
   let code = proj_get_id_code(base.pj, 0)
-  # A lookup that finds nothing leaves PROJ's error number, which a later error shows.
   if auth != nil and code != nil:
     let entry = proj_create_from_database(
       ctx.handle, auth, code, PJ_CATEGORY_CRS, 0, nil.ConstCStringArray
@@ -323,8 +322,6 @@ proc deprecated*(c: Crs): bool =
     if entry != nil:
       result = proj_is_deprecated(entry) != 0
       proj_destroy(entry)
-    else:
-      proj_errno_reset(base.pj)
 
 proc ellipsoid*(c: Crs): Ellipsoid =
   ## The ellipsoid of `c`: that of its geodetic CRS (a projected CRS's base, a
