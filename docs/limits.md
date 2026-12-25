@@ -87,7 +87,7 @@ them. An `AssertionDefect` is a programming error and is not caught by `Catchabl
 | `ProjThreadError` | `a PROJ object made on thread …` | an object used on another thread | one context per thread |
 | `ProjError` | `cannot write '…' as …` | this WKT dialect cannot hold the CRS | use `wkt2019` |
 | `ProjError` | `cannot list the CRS of '…'` | `crsCatalog` or `findCrs` could not read the database | read PROJ's reason |
-| `ProjError` | `cannot take '…' apart` | `scaleFactors` got no horizontal part of a compound CRS, or no CRS out of a bound one, from PROJ | read PROJ's reason |
+| `ProjError` | `cannot take '…' apart` | `scaleFactors`, `geodesic` or `geodesicPoint` got no horizontal part of a compound CRS, or no CRS out of a bound one, from PROJ | read PROJ's reason |
 | `ProjError` | `PROJ could not create a context`, `PROJ refused the file access callbacks`, `cannot open the embedded PROJ database`, `PROJ could not allocate the CRS list parameters` | PROJ failed to set itself up | check free memory; with your own SQLite, check [that SQLite](native-build.md#the-programs-own-sqlite) |
 | `ProjError` | `the SQLite linked into this program …` | with `-d:nimProjStaticExternalSqlite`, your SQLite does not suit PROJ | build it thread-safe, 3.11 or newer |
 | `ValueError` | `grid directory does not exist: …` | the folder named is not there | name an existing folder |
@@ -95,6 +95,8 @@ them. An `AssertionDefect` is a programming error and is not caught by `Catchabl
 | `ValueError` | `newTransformer: the two CRS come from different contexts` | the two CRS were made by two contexts | make both with one context |
 | `ValueError` | `scaleFactors needs a projected CRS` | the CRS is geographic, geocentric, vertical or of another kind without a map | pass the CRS the map's x and y are in, such as a UTM zone |
 | `ValueError` | `scaleFactors needs a finite longitude and a latitude from -90 to 90` | NaN, infinity or a latitude beyond a pole went in | check the input, longitude first |
+| `ValueError` | `geodesic needs a geographic CRS`, `geodesicPoint needs a geographic CRS` | the CRS is projected, geocentric, vertical or a derived geographic one (a rotated pole) | transform the points to a geographic CRS first; a distance from x and y is a map distance |
+| `ValueError` | `… needs a finite longitude and a latitude from -90 to 90`, `geodesicPoint needs a finite azimuth and distance` | NaN, infinity or a latitude beyond a pole went in | check the input, longitude first |
 | `ValueError` | `coordinate arrays of different lengths: …` | `x`, `y`, `z`, `epochs` or `used` differ in length | give arrays of one length |
 | `ValueError` | `findCrs needs words or a place` | the words are blank and no place was given | give words, a place or both |
 | `ValueError` | `findCrs: not a longitude and latitude: (…)` | the place is NaN or infinite, or its latitude is beyond 90 | give degrees, `x` longitude and `y` latitude |

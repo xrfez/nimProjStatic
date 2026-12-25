@@ -41,6 +41,7 @@ task docs, "Generate the HTML documentation into htmldocs/":
     "src/nimProjStatic/crs.nim", "src/nimProjStatic/catalog.nim",
     "src/nimProjStatic/transform.nim", "src/nimProjStatic/errors.nim",
     "src/nimProjStatic/identify.nim", "src/nimProjStatic/factors.nim",
+    "src/nimProjStatic/geodesic.nim",
   ]:
     selfExec "doc --skipParentCfg --path:src --index:on --outdir:htmldocs " & m
   selfExec "buildIndex -o:htmldocs/theindex.html htmldocs"

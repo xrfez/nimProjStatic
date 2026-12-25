@@ -14,6 +14,8 @@ never reads a `proj.db` from the disk.
   the better operations a missing grid keeps out, where they would apply.
 * `factors`: `scaleFactors`, the scale and convergence of a projected CRS
   at a place.
+* `geodesic`: `geodesic` and `geodesicPoint`, distance and direction on the
+  ellipsoid.
 * `errors`: `ProjError` and its subtypes.
 
 See the [README](../README.md) for examples. Regenerate this page with `nim apidoc`.
@@ -555,6 +557,77 @@ differ, near a pole, and everywhere in a CRS whose projection method PROJ
 does not have (EPSG:22300).
 
 Raises `ProjThreadError`, `ValueError`, `ProjError`, `ProjTransformError`.
+
+## nimProjStatic/geodesic
+
+Distance and direction on the ellipsoid of a geographic CRS: the geodesic,
+the shortest line on the ellipsoid between two points.
+
+### `Geodesic`
+
+```nim fragment
+Geodesic = object
+  distance*: float           ## metres on the ellipsoid
+  azimuth1*: float ## degrees clockwise from true north at the first point, the direction of
+                   ## travel there, from -180 to 180
+  azimuth2*: float ## the same at the second point, still the direction of travel: the way
+                   ## back from it is `azimuth2 + 180`
+```
+
+The geodesic from a first point to a second.
+
+### `geodesic`
+
+```nim fragment
+proc geodesic(c: Crs; a, b: Coord): Geodesic
+```
+
+The distance from `a` to `b` on the ellipsoid of the geographic CRS `c`
+(a compound CRS: of its horizontal part), and the direction of the
+geodesic at both ends.
+
+`x` is the longitude and `y` the latitude, in degrees, on the CRS's own
+datum and from its own prime meridian, longitude first whatever the CRS's
+axis order (also where the CRS states grads). `z` and `t` are not read.
+Any finite longitude is taken, and the line may cross the antimeridian.
+
+The distance is on the ellipsoid, not at the height of the points, and it
+is not the distance on a map (`scaleFactors` relates the two).
+
+From a point to itself the distance is 0 and both azimuths are 180 (at a
+pole given with two longitudes, other values): none says anything about a
+direction. Between opposite points (and nearly opposite ones on
+the equator) there are several shortest lines: the distance is right, and
+the azimuths are those of one of them. At a pole an azimuth counts from
+the meridian of the longitude given there.
+
+Raises `ValueError` when `c` is not a geographic CRS (a projected,
+geocentric or vertical one, or a derived one such as a rotated pole), when
+a longitude or latitude is NaN or infinite, and when a latitude is beyond
+90 or -90.
+
+Raises `ProjThreadError`, `ValueError`, `ProjError`.
+
+### `geodesicPoint`
+
+```nim fragment
+proc geodesicPoint(c: Crs; a: Coord; azimuth, distance: float): Coord
+```
+
+The point `distance` metres from `a` along the geodesic that leaves `a` at
+`azimuth`, degrees clockwise from true north, on the ellipsoid of the
+geographic CRS `c` (a compound CRS: of its horizontal part).
+
+`a` and the result are longitude `x` and latitude `y` in degrees, as in
+`geodesic`. The result's longitude is from -180 to 180, and its `z` and
+`t` are those of `a`. A negative distance goes the opposite way. A
+distance longer than the way around goes around; its rounding is about
+1e-16 of it. At a pole the azimuth counts from the meridian of `a.x`.
+
+Raises `ValueError` when `c` is not a geographic CRS, as `geodesic`; when
+a number is NaN or infinite; and when `a.y` is beyond 90 or -90.
+
+Raises `ProjThreadError`, `ValueError`, `ProjError`.
 
 ## nimProjStatic/identify
 

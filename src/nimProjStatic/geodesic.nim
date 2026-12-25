@@ -1,0 +1,131 @@
+## Distance and direction on the ellipsoid of a geographic CRS: the geodesic,
+## the shortest line on the ellipsoid between two points.
+
+import std/math
+import private/[abi, abigeodesy, core]
+import errors, crs, transform
+
+type Geodesic* = object ## The geodesic from a first point to a second.
+  distance*: float ## metres on the ellipsoid
+  azimuth1*: float
+    ## degrees clockwise from true north at the first point, the direction of
+    ## travel there, from -180 to 180
+  azimuth2*: float
+    ## the same at the second point, still the direction of travel: the way
+    ## back from it is `azimuth2 + 180`
+
+proc checkGeographic(ctx: CtxRef, pj: ptr PJ, c: Crs, what: string) =
+  # pj is c or the part of c looked at so far. The geodesic functions need no
+  # part taken out: PROJ gives a CRS the ellipsoid of the geodetic CRS in it.
+  let kind = proj_get_type(pj)
+  if kind == PJ_TYPE_COMPOUND_CRS or kind == PJ_TYPE_BOUND_CRS:
+    let part =
+      if kind == PJ_TYPE_COMPOUND_CRS:
+        proj_crs_get_sub_crs(ctx.handle, pj, 0)
+      else:
+        proj_get_source_crs(ctx.handle, pj)
+    if part == nil:
+      raise failure(
+        ProjError,
+        "cannot take '" & c.name & "' apart",
+        ctx,
+        proj_context_errno(ctx.handle),
+      )
+    try:
+      checkGeographic(ctx, part, c, what)
+    finally:
+      proj_destroy(part)
+  elif (kind != PJ_TYPE_GEOGRAPHIC_2D_CRS and kind != PJ_TYPE_GEOGRAPHIC_3D_CRS) or
+      proj_is_derived_crs(ctx.handle, pj) != 0:
+    # A derived one (a rotated pole) counts its angles on a turned ellipsoid,
+    # where the ellipsoid's distances are not those.
+    raise newException(
+      ValueError,
+      what & " needs a geographic CRS, and '" & $c &
+        "' is not one: transform the points to a geographic CRS first, such as " &
+        "the one on its datum (a distance from x and y is a map distance: " &
+        "see scaleFactors)",
+    )
+
+proc checkPoint(p: Coord, what: string) =
+  # NaN fails both comparisons.
+  if not (abs(p.y) <= 90 and abs(p.x) < Inf):
+    raise newException(
+      ValueError,
+      what & " needs a finite longitude and a latitude from -90 to 90 in degrees, " &
+        "not longitude " & $p.x & ", latitude " & $p.y,
+    )
+
+func radians(p: Coord): PJ_COORD =
+  # The remainder is exact: a large longitude loses nothing on the way.
+  result.v = [degToRad(p.x mod 360.0), degToRad(p.y), 0.0, 0.0]
+
+proc geodesic*(c: Crs, a, b: Coord): Geodesic =
+  ## The distance from `a` to `b` on the ellipsoid of the geographic CRS `c`
+  ## (a compound CRS: of its horizontal part), and the direction of the
+  ## geodesic at both ends.
+  ##
+  ## `x` is the longitude and `y` the latitude, in degrees, on the CRS's own
+  ## datum and from its own prime meridian, longitude first whatever the CRS's
+  ## axis order (also where the CRS states grads). `z` and `t` are not read.
+  ## Any finite longitude is taken, and the line may cross the antimeridian.
+  ##
+  ## The distance is on the ellipsoid, not at the height of the points, and it
+  ## is not the distance on a map (`scaleFactors` relates the two).
+  ##
+  ## From a point to itself the distance is 0 and both azimuths are 180 (at a
+  ## pole given with two longitudes, other values): none says anything about a
+  ## direction. Between opposite points (and nearly opposite ones on
+  ## the equator) there are several shortest lines: the distance is right, and
+  ## the azimuths are those of one of them. At a pole an azimuth counts from
+  ## the meridian of the longitude given there.
+  ##
+  ## Raises `ValueError` when `c` is not a geographic CRS (a projected,
+  ## geocentric or vertical one, or a derived one such as a rotated pole), when
+  ## a longitude or latitude is NaN or infinite, and when a latitude is beyond
+  ## 90 or -90.
+  runnableExamples:
+    import nimProjStatic
+    let ctx = newProjContext()
+    let g = ctx.newCrs("EPSG:4326").geodesic(Coord(x: 2, y: 49), Coord(x: 2, y: 50))
+    doAssert abs(g.distance - 111_219.409) < 0.001 and g.azimuth1 == 0
+  let ctx = c.ctxOf
+  checkPoint(a, "geodesic")
+  checkPoint(b, "geodesic")
+  ctx.clearLog()
+  checkGeographic(ctx, c.pj, c, "geodesic")
+  let r = proj_geod(c.pj, a.radians, b.radians)
+  ctx.clearLog()
+  result = Geodesic(distance: r.v[0], azimuth1: r.v[1], azimuth2: r.v[2])
+
+proc geodesicPoint*(c: Crs, a: Coord, azimuth, distance: float): Coord =
+  ## The point `distance` metres from `a` along the geodesic that leaves `a` at
+  ## `azimuth`, degrees clockwise from true north, on the ellipsoid of the
+  ## geographic CRS `c` (a compound CRS: of its horizontal part).
+  ##
+  ## `a` and the result are longitude `x` and latitude `y` in degrees, as in
+  ## `geodesic`. The result's longitude is from -180 to 180, and its `z` and
+  ## `t` are those of `a`. A negative distance goes the opposite way. A
+  ## distance longer than the way around goes around; its rounding is about
+  ## 1e-16 of it. At a pole the azimuth counts from the meridian of `a.x`.
+  ##
+  ## Raises `ValueError` when `c` is not a geographic CRS, as `geodesic`; when
+  ## a number is NaN or infinite; and when `a.y` is beyond 90 or -90.
+  runnableExamples:
+    import nimProjStatic
+    let ctx = newProjContext()
+    let p = ctx.newCrs("EPSG:4326").geodesicPoint(Coord(x: 2, y: 49), 0, 111_219.409)
+    doAssert abs(p.x - 2) < 1e-9 and abs(p.y - 50) < 1e-8
+  let ctx = c.ctxOf
+  checkPoint(a, "geodesicPoint")
+  if not (abs(azimuth) < Inf and abs(distance) < Inf):
+    raise newException(
+      ValueError,
+      "geodesicPoint needs a finite azimuth and distance, not azimuth " & $azimuth &
+        ", distance " & $distance,
+    )
+  ctx.clearLog()
+  checkGeographic(ctx, c.pj, c, "geodesicPoint")
+  let r = proj_geod_direct(c.pj, a.radians, degToRad(azimuth mod 360.0), distance)
+  ctx.clearLog()
+  result = Coord(x: radToDeg(r.v[0]), y: radToDeg(r.v[1]), z: a.z, t: a.t)

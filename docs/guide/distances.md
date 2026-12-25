@@ -1,10 +1,70 @@
-# Distance on the map to distance on the ground
+# Distances and directions
+
+Two questions: how far is it on the ellipsoid, between places given as longitude and latitude
+(`geodesic`, `geodesicPoint`), and how does a distance on a map compare with that
+(`scaleFactors`).
+
+## How far, and in which direction
+
+```nim
+import nimProjStatic
+
+let ctx = newProjContext()
+let wgs84 = ctx.newCrs("EPSG:4326")
+
+# x is longitude, y latitude, in degrees, whatever the CRS's axis order.
+let austin = Coord(x: -97.74, y: 30.27)
+let london = Coord(x: -0.13, y: 51.51)
+let g = wgs84.geodesic(austin, london)
+
+echo g.distance / 1000, " km"
+echo "leaving Austin towards ", g.azimuth1, " degrees from true north"
+echo "arriving in London towards ", g.azimuth2
+
+doAssert abs(g.distance - 7_926_729.0) < 1.0
+doAssert g.azimuth1 > 0 and g.azimuth1 < 90 # north-east
+doAssert g.azimuth2 > 90 and g.azimuth2 < 180 # south-east
+```
+
+This is the geodesic, the shortest line on the ellipsoid: it leaves to the north-east and
+arrives heading south-east. Both azimuths are the direction of travel; the way back from London
+starts at `azimuth2 + 180`.
+
+## The point so far in that direction
+
+```nim
+import nimProjStatic
+
+let ctx = newProjContext()
+let wgs84 = ctx.newCrs("EPSG:4326")
+
+# 10 km from the place, due east (azimuth 90 degrees).
+let start = Coord(x: -97.74, y: 30.27)
+let p = wgs84.geodesicPoint(start, 90.0, 10_000.0)
+echo p.x, " ", p.y
+
+doAssert abs(wgs84.geodesic(start, p).distance - 10_000.0) < 0.001
+doAssert p.x > start.x and abs(p.y - start.y) < 0.001
+```
+
+What to know about both:
+
+- **A geographic CRS is needed** (2D, 3D, or a compound CRS over one). With points in a map's x
+  and y, transform them to a geographic CRS first; anything else raises `ValueError`, as do a NaN
+  or infinite number and a latitude beyond 90 degrees.
+- **On the ellipsoid, not at height**, and not the distance on a map.
+- **Longitude counts from the CRS's prime meridian** (Paris in EPSG:4807), in degrees also where
+  the CRS states grads.
+- **The same point twice** gives distance 0, and azimuths that say nothing. Between **opposite
+  points** several lines are equally short; the azimuths are those of one of them.
+
+## Distance on the map to distance on the ground
 
 The distance between two points of a projected CRS is a distance on its map. On the ground it
 is a little longer or shorter: `scaleFactors` says by how much, at a place. It also says how far
 grid north (+y) is turned from true north.
 
-## The example
+### The example
 
 ```nim
 import std/math
@@ -33,7 +93,7 @@ It prints a scale of 0.999956: 1000 ft on this map are 1000.044 ft on the ellips
 convergence is 1.356 degrees, so a line with a grid azimuth of 90 degrees has a true azimuth of
 91.356 degrees (true azimuth = grid azimuth + convergence).
 
-## What the numbers are
+### What the numbers are
 
 | Field | Meaning |
 |---|---|
@@ -46,13 +106,14 @@ convergence is 1.356 degrees, so a line with a grid azimuth of 90 degrees has a 
 Lambert conformal). In others (an equal-area one such as EPSG:3035) they differ, and the scale
 of a line depends on its direction: these two numbers alone do not give it.
 
-## What can go wrong
+### What can go wrong
 
 - **The height is not in it.** A factor is between the map and the ellipsoid. A distance
   measured on ground high above the ellipsoid is longer than the ellipsoid distance, by about
   1 part in 6400 per kilometre of height; correct for that yourself.
 - **The factor changes from place to place.** Take it where the line is (its midpoint for a
-  short line). This package has no distance on the ellipsoid for long lines.
+  short line). For a long one, transform its ends to a geographic CRS and ask `geodesic` (the
+  geodesic is not the straight line of the map).
 - **Longitude from another meridian.** `lon` counts from the CRS's prime meridian. In
   EPSG:27572 (NTF (Paris)) 0 is Paris, 2.33722917 degrees east of Greenwich: take that off a
   Greenwich longitude. `lon` and `lat` are degrees although that CRS states grads.

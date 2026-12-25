@@ -12,6 +12,8 @@
 ##   the better operations a missing grid keeps out, where they would apply.
 ## * `factors`: `scaleFactors`, the scale and convergence of a projected CRS
 ##   at a place.
+## * `geodesic`: `geodesic` and `geodesicPoint`, distance and direction on the
+##   ellipsoid.
 ## * `errors`: `ProjError` and its subtypes.
 runnableExamples:
   let ctx = newProjContext()
@@ -20,6 +22,7 @@ runnableExamples:
   doAssert abs(p.x - 452_019.44) < 0.01
   doAssert t.lastOutcome.isClean and t.isBestAnywhere
 
-import nimProjStatic/[catalog, context, crs, errors, factors, identify, transform]
+import
+  nimProjStatic/[catalog, context, crs, errors, factors, geodesic, identify, transform]
 
-export catalog, context, crs, errors, factors, identify, transform
+export catalog, context, crs, errors, factors, geodesic, identify, transform
