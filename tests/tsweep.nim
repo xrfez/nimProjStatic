@@ -1,8 +1,12 @@
 # Every point's operation, as reported, is the one PROJ itself says it used
 # (proj_trans_get_last_used_operation on an identical transformation), over
 # random points mixed with points that fail, in both directions, with and
-# without ballparks. Forward points are taken in the source's coordinates of a
-# case's place, inverse points in the target's.
+# without ballparks. PROJ fails at NAD27 to NAD83 points without ballparks (with
+# and without grids) and at Texas points with grids (with and without
+# ballparks). It fails at no Texas point without grids, at no NAD27 point with
+# ballparks, and at no EPSG:9518 point (its one operation is a ballpark one), so
+# those groups are counted but not floored. Forward points are taken in the
+# source's coordinates of a case's place, inverse points in the target's.
 #
 # The accuracy a call reports (its worst, and how many points went by an
 # operation that states none) is compared with that of the operations PROJ says
@@ -33,6 +37,10 @@
 # direction not counted.
 # Also seen failing with grid-enabled strict inverse longitudes near -184
 # shifted by 360, and with the suggestion cutoff raised to 10_000 or removed.
+# Also seen failing with every projected box's eastern bound 30e6 too far out
+# (104 mismatches), and with the stated accuracy of every operation below 1 m
+# raised by 0.5 m (2005 points; without the per-point accuracy check only the
+# four calls whose worst is below 1 m fail).
 
 import std/[math, options, random, unittest]
 import nimProjStatic
@@ -57,10 +65,10 @@ const
   # Texas Central in US feet: NAD27 (EPSG:32039) and NAD83 (EPSG:2277) have the
   # same projection origin, but false easting and northing of 2_000_000 and 0
   # against 2_296_583.333 and 9_842_500 (the EPSG registry's parameters). The
-  # box goes past the operations' areas in the west, south and north, so that
-  # points lie beyond those bounds; beyond the eastern one (13e6 in NAD27) lie
-  # the points at x = 1e30.
-  Texas27: Box = (-9e6, 12e6, -6e6, 12e6)
+  # box goes past the operations' areas on every side, so that points lie
+  # beyond those bounds: the outermost eastern bound is 13e6 in NAD27, and the
+  # box reaches 16e6.
+  Texas27: Box = (-9e6, 16e6, -6e6, 12e6)
   Texas83: Box = (
     Texas27.x0 + 296_583.333,
     Texas27.x1 + 296_583.333,
@@ -160,7 +168,8 @@ suite "operations against PROJ's own answer":
   test "random points, failures among them":
     var r = initRand(20261129)
     var checked, nonFinite, replayCount = 0
-    var failedBoth: array[cases.len, array[2, int]] # case, direction
+    var failedBoth: array[2, array[cases.len, array[2, array[2, int]]]]
+      # grid setting, case, ballparks (0: without), direction
     var refused: array[2, array[cases.len, array[2, int]]]
       # grid setting, case, direction
     var accepted, acceptedSuggestions: typeof(refused) # without ballparks
@@ -215,7 +224,7 @@ suite "operations against PROJ's own answer":
                   mismatches.add c.source & " " & $dir & " a result for " & $x0[k] & ", " &
                     $y0[k]
               elif not ok:
-                inc failedBoth[caseIndex][side]
+                inc failedBoth[gridIndex][caseIndex][ord(allowBallpark)][side]
                 if used[k] != -1:
                   mismatches.add c.source & " " & $dir & " PROJ failed, not here"
               elif used[k] == -1:
@@ -252,7 +261,8 @@ suite "operations against PROJ's own answer":
                   if c.geographic and abs(x0[k] + 184) <= 0.25:
                     inc wrapped[gridIndex][side]
                 if t.candidates[used[k]].name != name or p.v[0] != xs[k] or
-                    p.v[1] != ys[k]:
+                    p.v[1] != ys[k] or
+                    t.candidates[used[k]].accuracy.get(-1.0) != accuracy:
                   mismatches.add c.source & " " & $dir & " at " & $x0[k] & ", " & $y0[k] &
                     ": " & t.candidates[used[k]].name & " / " & name
             if outcome.worstAccuracy.get(-1.0) != worst or
@@ -281,10 +291,14 @@ suite "operations against PROJ's own answer":
     check checked > 10_000
     check nonFinite > 1_000
     for side in 0 .. 1:
-      check failedBoth[0][side] > 40 # NAD27/NAD83
+      for gridIndex in 0 .. 1:
+        check failedBoth[gridIndex][0][0][side] > 20 # NAD27/NAD83 without ballparks
       # Most of these lie so far out that the projection or the grid fails.
-      check failedBoth[1][side] > 200 # Texas
-      # EPSG:9518's ballpark operation gives a result for every finite point.
+      check failedBoth[1][1][0][side] > 200 # Texas with grids, without ballparks
+      check failedBoth[1][1][1][side] > 15 # Texas with grids, with ballparks
+      # Zero by PROJ's nature, not floored: no Texas point without grids, no
+      # NAD27 point with ballparks, and no EPSG:9518 point, whose ballpark
+      # operation gives a result for every finite point.
     # EPSG:9518 has only a ballpark operation: without ballparks there is no
     # transformer, so no refusal.
     for side in 0 .. 1:
