@@ -191,9 +191,9 @@ func safeRest(rest: openArray[char]): bool =
       start = i + 1
 
 func belowGridDir(c: CtxObj, name: string): bool =
-  # name is a file below one of the grid directories, and not a proj.ini
-  # (PROJ's settings come from the library only).
-  for dir in c.gridDirs:
+  # name is a file below one of the grid directories searched, and not a
+  # proj.ini (PROJ's settings come from the library only).
+  for dir in c.gridDirs.toOpenArray(0, c.searched - 1):
     var n = dir.len
     if n > 0 and dir[n - 1] notin dirSeparators:
       if name.len > n and name[n] in dirSeparators:

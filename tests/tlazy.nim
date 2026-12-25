@@ -6,8 +6,9 @@
 # folders; and with one part removed at a time in private/core: all folders put
 # back after the search (at all, and when it raises), only the searched folders
 # as search paths (a folder below one already named), their number in the check
-# of where a file really lies (a link into a later folder), the database opened
-# again, and nothing done when no folder was added.
+# of where a file really lies (a link into a later folder), and in that of the
+# path it is asked for by (a link in a later folder), the database opened again,
+# and nothing done when no folder was added.
 
 import std/[options, os, tempfiles, unittest]
 import nimProjStatic
@@ -285,6 +286,30 @@ suite "a grid folder added after the transformer was made":
         check not old.conusOf.available
         check ctx.nad83.conusOf.path == link
         removeFile(link)
+
+  test "a path in a later folder stays missing where it leads to an earlier one":
+    # A PROJ string names a link in the later folder, or a file below it when
+    # the folder itself is the link.
+    when defined(posix):
+      let first = tmp / "first"
+      copyFile(gridDir / conus, first / "whole.tif")
+      createSymlink(first / "whole.tif", tmp / "second" / "link.tif")
+      createSymlink(first, tmp / "third")
+      for path in [tmp / "second" / "link.tif", tmp / "third" / "whole.tif"]:
+        checkpoint path
+        proc byPath(ctx: ProjContext): Transformer =
+          ctx.newTransformer(
+            "+proj=longlat +ellps=clrk66 +nadgrids=" & path & " +type=crs", "EPSG:26714"
+          )
+
+        var ctx = newProjContext([first])
+        let before = ctx.byPath.candidates
+        let old = ctx.byPath
+        ctx.addGridDirectory(path.parentDir)
+        let same = old.candidates == before
+        check same
+        let changed = ctx.byPath.candidates != before # finds it
+        check changed
 
   test "a folder added below one already named is not searched":
     # The grid lies there all along, inside the first folder: only the added
