@@ -3,7 +3,10 @@
 ## Restoring the forward scan lets the bare entries steal adjacent comments.
 ## Deferring cleanup after the copy leaks the directory when the manifest is missing.
 ## A Nim without `jsondoc --raw`, which tools/apidoc.nim needs (2.2.0), skips the
-## file and says so. Seen to skip with the probe asking for a switch no Nim has.
+## file and says so, unless it is the Nim ci.yml names (`NIM_VERSION`): then the test
+## fails. Seen to skip with the probe asking for a switch no Nim has. Seen to fail with
+## the probe forced to that branch under the Nim ci.yml names, and to skip when that
+## check is removed.
 
 import std/unittest
 
@@ -14,12 +17,25 @@ when defined(linux):
 
   let repo = testsDir.parentDir
 
+  proc ciNim(root: string): string =
+    ## The Nim version CI uses: `NIM_VERSION` in the top-level `env:` of ci.yml.
+    var inEnv = false
+    for line in lines(root / ".github" / "workflows" / "ci.yml"):
+      if not line.startsWith(" "):
+        inEnv = line == "env:"
+      elif inEnv and line.strip.startsWith("NIM_VERSION:"):
+        result = line.split(':', 1)[1].strip(chars = {' ', '\'', '"'})
+    doAssert result.len > 0, "ci.yml has no NIM_VERSION in its top-level env:"
+
   # --version ends the run at once, after the switches before it were read.
   let probe = execCmdEx(
     quoteShell(getCurrentCompilerExe()) &
       " jsondoc --skipParentCfg --skipUserCfg --raw --version"
   )
   if "invalid command line option: '--raw'" in probe.output:
+    # A Nim CI runs must not skip unseen: its job would pass without a test.
+    doAssert NimVersion != ciNim(repo),
+      "Nim " & NimVersion & " has no `jsondoc --raw`, and CI tests with it"
     echo "apidoc not tested: Nim ", NimVersion, " has no `jsondoc --raw`"
     quit(QuitSuccess)
 

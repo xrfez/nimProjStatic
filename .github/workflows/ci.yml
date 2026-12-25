@@ -100,7 +100,7 @@ jobs:
       - name: Run the test suite with the oldest Nim
         run: nim test
 
-  # The same suite on Linux aarch64. No format guard: nph has no Arm binary, and
+  # The same suite on Linux aarch64. No format guard: nph has no working Arm binary, and
   # tests/tformat.nim says it checks on x86-64 only.
   linux-arm:
     if: ${{ !github.event.repository.private }}   # free on public repositories only

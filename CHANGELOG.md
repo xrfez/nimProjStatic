@@ -48,7 +48,8 @@
 - With `NIMPROJSTATIC_BUILD_ROOT` set, the command that "no native PROJ build" tells you to run
   sets it too, so it builds where the compile looks.
 - A compile with another memory manager than arc, atomicArc or orc (such as `--mm:refc`) stops
-  with a message that says so, not with a `=destroy` signature error.
+  with a message that says so, not with a `=destroy` signature error, and before the native
+  PROJ build is looked for (a first compile no longer builds PROJ before it stops).
 
 ## 0.2.0
 

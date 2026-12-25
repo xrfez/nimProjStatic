@@ -2,6 +2,16 @@
 # link to the static PROJ built by native/build.sh. Names follow proj.h.
 # Not part of the public API: the modules beside this one wrap it.
 
+when not defined(gcDestructors): # arc, atomicArc and orc define it
+  # First, before the native build below is looked for: on a first compile that
+  # build takes minutes, and the other memory managers would only fail after it.
+  {.
+    fatal:
+      "nimProjStatic: compile with --mm:orc (the default since Nim 2.0) or --mm:arc. " &
+      "This compile has another memory manager, set by --mm or --gc on the command " &
+      "line or in a nim.cfg"
+  .}
+
 import std/os
 import ./nativebuild
 when not checkOnly:
