@@ -127,9 +127,13 @@ proc resolveNative*(script, target, version: string): tuple[dir, error: string] 
     if completeIn(nimProjStaticDir, script, target):
       return (nimProjStaticDir, "")
   let build = scriptCommand(script, " --quiet", target, nimProjStaticDir)
+  var byHand = scriptCommand(script, "", target, nimProjStaticDir)
+  # Without DIR the script builds under the root, which the shell may not have
+  # (config.nims can set it for the compiler alone).
+  if buildRoot.len > 0 and nimProjStaticDir.len == 0:
+    byHand = "NIMPROJSTATIC_BUILD_ROOT=" & quoteShell(buildRoot) & " " & byHand
   let hint =
-    "run `" & scriptCommand(script, "", target, nimProjStaticDir) & "` once (see " &
-    NativeBuildGuide &
+    "run `" & byHand & "` once (see " & NativeBuildGuide &
     "#running-it-yourself), or compile without -d:nimProjStaticNoAutoBuild"
   var (output, code) =
     gorgeEx(scriptCommand(script, " --where", target, nimProjStaticDir))

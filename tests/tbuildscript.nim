@@ -653,3 +653,70 @@ esac
           check "is a relative path" notin output
       finally:
         removeDir(tmp)
+
+    # Seen to fail with the root left out of the hint.
+    # Seen to fail with `buildRoot.len > 0` removed from the hint: an empty root
+    # was written into the command.
+    # Seen to fail with `nimProjStaticDir.len == 0` removed: the command given
+    # with a DIR named the root too.
+    test "the hint of no native PROJ build names the build root":
+      let tmp = createTempDir("nimProjStatic-", "-hint")
+      try:
+        # A copy of the package, which holds no build.
+        let
+          pkg = tmp / "package"
+          copiedScript = pkg / "nimProjStatic" / "native" / "build.sh"
+          program = tmp / "p.nim"
+          root = tmp / "build root"
+          dir = tmp / "out" / target
+        createDir(copiedScript.parentDir)
+        copyFile(script, copiedScript)
+        writeFile(pkg / "nimProjStatic.nimble", "")
+        writeFile(
+          program,
+          "import nimProjStatic/private/nativebuild\n" & "const native = resolveNative(" &
+            copiedScript.escape & ", " & target.escape & ", \"9.9.0\")\n" &
+            "{.error: native.error.}\n",
+        )
+        proc compile(cache, buildRoot, flags: string): string =
+          "NIMPROJSTATIC_BUILD_ROOT=" & quoteShell(buildRoot) & " " &
+            quoteShell(getCurrentCompilerExe()) &
+            " c --compileOnly --skipParentCfg --hints:off " &
+            "-d:nimProjStaticNoAutoBuild --nimcache:" & quoteShell(tmp / cache) &
+            " --path:" & quoteShell(testsDir.parentDir / "src") & flags & " " &
+            quoteShell(program)
+
+        let
+          byHand = "sh " & quoteShell(copiedScript) & " " & target
+          hints = [
+            "run `NIMPROJSTATIC_BUILD_ROOT=" & quoteShell(root) & " " & byHand & "` once",
+            "run `" & byHand & "` once",
+            "run `" & byHand & " " & quoteShell(dir) & "` once",
+          ]
+          results = sideBySide(
+            [
+              compile("set", root, ""),
+              compile("empty", "", ""),
+              compile("dir", root, " -d:nimProjStaticDir=" & quoteShell(dir)),
+            ],
+            tmp,
+          )
+        for i, (output, code) in results:
+          checkpoint output
+          check code != 0
+          check "no native PROJ build" in output
+          check hints[i] in output
+
+        # Copied into a shell, the command looks where the compile looked (with
+        # --where added, so that nothing is built).
+        let command = results[0][0].split('`')[1]
+        let (where, code) = execCmdEx(
+          command.replace(
+            quoteShell(copiedScript), quoteShell(copiedScript) & " --where"
+          )
+        )
+        checkpoint where
+        check code == 0
+        check where.value("nimProjStatic-dir:") == root / target
+      finally:
+        removeDir(tmp)
