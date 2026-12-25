@@ -1313,9 +1313,13 @@ Raises `ProjThreadError`, `ProjError`, `ProjOperationError`.
 proc betterAt(t: Transformer; p: Coord): seq[Operation]
 ```
 
-`betterIn` for the point `p`, given in the source CRS. Raises
-`ProjTransformError` when `p` has no longitude and latitude, and what
-`candidates` raises when the full search runs.
+`betterIn` for the point `p`, given in the source CRS, as it is before
+`transform`. Raises `ProjTransformError` when `p` is no place there (no
+longitude and latitude, or a latitude beyond 90), as the result of the
+transform often is, and what `candidates` raises when the full search
+runs. With a projected source CRS, degrees passed by mistake are a place
+near its false origin, and are not noticed. Ask `isBestAnywhere` first: it
+needs no point.
 
 Raises `ProjThreadError`, `ProjTransformError`, `ProjError`, `ProjOperationError`.
 
@@ -1327,11 +1331,14 @@ proc betterIn(t: Transformer; x, y: openArray[float]): seq[Operation]
 
 `betterIn` for the bounding box, in longitude and latitude, of the
 points (`x[i]`, `y[i]`) given in the source CRS (not across the
-antimeridian; points without a longitude and latitude are left out).
-Raises `ValueError` when `x` and `y` differ in length, and what
-`candidates` raises when the full search runs.
+antimeridian). Ask before `transform` changes the arrays in place.
+Points that are no place there (see `betterAt`) are left out; empty
+arrays give an empty list. A geocentric source is judged with Z = 0, on
+the equator: use `betterAt` or a box. Raises `ProjTransformError` when
+points were given and none is a place, `ValueError` when `x` and `y`
+differ in length, and what `candidates` raises when the full search runs.
 
-Raises `ValueError`, `ProjThreadError`, `ProjError`, `ProjOperationError`.
+Raises `ValueError`, `ProjThreadError`, `ProjError`, `ProjOperationError`, `ProjTransformError`.
 
 ### `transform`
 

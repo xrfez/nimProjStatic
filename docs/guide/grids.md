@@ -64,10 +64,12 @@ The repository has that file in `tests/data/grids/`. Its path on your machine is
 
 ## Step by step
 
-1. **Find the name.** `betterAt(point)`, `betterIn(box)` and `betterAnywhere` list the
-   operations that a missing grid keeps out. `missingGrids` gives each file's name and, when
-   PROJ knows it, its download address. [The accuracy report](../accuracy.md) says what
-   "better" means.
+1. **Find the name.** Ask `isBestAnywhere` first. It needs no point, and when it is true no
+   missing grid would give a better result. Otherwise `betterAt(point)`, `betterIn(box)`,
+   `betterIn(xs, ys)` and `betterAnywhere` list the operations that a missing grid keeps out.
+   Points are given in the source CRS: ask before `transform(xs, ys)` changes the arrays in
+   place. `missingGrids` gives each file's name and, when PROJ knows it, its download address.
+   [The accuracy report](../accuracy.md) says what "better" means.
 2. **Get the file** yourself from that address. Keep its name.
 3. **Name the folder:** `newProjContext(["/home/me/grids"])`, or `ctx.addGridDirectory(dir)`
    on a `var` context. Only these folders are searched.
@@ -121,6 +123,8 @@ check cannot see.
   files and how many more there are, and every damaged one.
 - The result did not change: the transformer was made before the folder was added.
 - A link in a grid folder points outside every grid folder: PROJ does not see the file.
+- `betterAt` or `betterIn` raises `no longitude and latitude for (…)`: it got the result of the
+  transform. Give the point as it was before.
 - `betterAnywhere` still lists grids: without an `area` it judges the whole world. Ask
   `betterAt` or `betterIn` for the place of the work.
 

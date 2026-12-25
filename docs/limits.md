@@ -38,9 +38,18 @@
   A flagged point ends `isClean` only when it is further outside than the area is wide or high
   (`farOutsideCrs`). For a system of a whole continent that margin is wide: Berlin with latitude
   and longitude swapped (x 52.5, y 13.4) stays clean from ETRS89 (EPSG:4258) to EPSG:3035
-  (Europe), while `outsideCrs` counts it and `furthestOutsideCrs` gives about 2650 km. Look at
-  these two when the order of the coordinates is in doubt.
+  (Europe), while `outsideCrs` counts it and `furthestOutsideCrs` gives about 2650 km. So do
+  swapped coordinates in a zone where longitude and latitude are similar numbers (UTM zone 37N,
+  EPSG:32637: x 45, y 38 for a place at 38 E 45 N). Look at these two when the order of the
+  coordinates is in doubt.
   See [how CRS areas are checked](accuracy.md#per-call-the-outcome).
+- **A place given in the wrong CRS.** `betterAt(p)` and `betterIn(xs, ys)` take points in the
+  source CRS and refuse what is no place there. They cannot notice numbers that are a place, but
+  another one. With a projected source, degrees passed by mistake lie beside its false origin:
+  the list is empty, or tells of that place (x -99, y 30 from EPSG:26714, NAD27 / UTM zone 14N,
+  is on the equator, and the list is empty). With a source in degrees, a longitude of any size is
+  taken round the world. `betterIn(xs, ys)` with a geocentric source has no Z and judges on the
+  equator: use `betterAt` or a box. `isBestAnywhere` needs no point.
 - **Codes.** A CRS without an identifier is never given one. `getEpsgMatches`
   [suggests EPSG codes](guide/find-a-crs.md#a-crs-without-a-code) for you to check.
 - **Database.** PROJ 9.9.0 with EPSG dataset v13.102, fixed when you compile. A newer code
@@ -94,7 +103,7 @@ them. An `AssertionDefect` is a programming error and is not caught by `Catchabl
 | `ProjTransformError` | `cannot transform (…)`, then `outside the area of use` | refused by `allowBallpark = false` or `refuseOutsideArea` | check the point and its x, y order, or relax the option |
 | `ProjTransformError` | `cannot transform (…)`, then PROJ's reason and the grid files the operation read | outside the projection or a grid, a grid with wrong bytes inside, or a missing or damaged grid with `onlyBest` | Check the point and add any missing grid. If a named file may be damaged, compare its size with the published size and fetch it again. |
 | `ProjTransformError` | `no scale factors in '…'` | `scaleFactors` at a place where the projection has no value (PROJ's reason follows); within 128 m of a place where the map ends, is cut or has a join, or where the scale changes too fast (`the map ends, is cut or is not smooth there`); nearer to a pole than 0.0029 degrees, 320 m (`nearer to a pole`); or a CRS whose projection method PROJ does not have (`PROJ cannot compute its projection method`), at every place | check the longitude and latitude; ask a little to the side of a cut, a join or a pole; for the last, use another CRS |
-| `ProjTransformError` | `no longitude and latitude for (…)` | `betterAt` got a point it cannot place | give a point in the source CRS |
+| `ProjTransformError` | `no longitude and latitude for (…)` | `betterAt` got a point that is no place in the source CRS (such as the result of the transform), or `betterIn(xs, ys)` only such points | give the points in the source CRS, as they are before the transform |
 | `ProjThreadError` | `a PROJ object made on thread …` | an object used on another thread | one context per thread |
 | `ProjError` | `cannot write '…' as …` | this WKT dialect cannot hold the CRS, or PROJ has no PROJ string for it | use `wkt2019` or `toProjJson` |
 | `ProjError` | `'…' has no ellipsoid` | `ellipsoid` of a vertical or engineering CRS | ask a horizontal CRS |

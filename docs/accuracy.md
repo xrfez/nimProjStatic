@@ -106,8 +106,8 @@ points and names the NADCON5 grid.
 
 | | |
 |---|---|
-| `betterAt(p)` | better at the point `p` (given in the source CRS) |
-| `betterIn(box)`, `betterIn(xs, ys)` | better somewhere in a box in degrees, or in the bounding box of points |
+| `betterAt(p)` | better at the point `p`, given in the source CRS, as before the transform |
+| `betterIn(box)`, `betterIn(xs, ys)` | better somewhere in a box in degrees, or in the bounding box of points given in the source CRS |
 | `betterAnywhere` | better somewhere in the transformer's `area`, or anywhere in the world when none was given |
 | `isBestAnywhere` | `betterAnywhere` is empty |
 | `missingGrids(ops)`, `missingGridsAnywhere` | the grids those need, each once: its name, where to get it, and for a file that is there but was refused, `damaged` and its `path` |
@@ -115,6 +115,15 @@ points and names the NADCON5 grid.
 Without an `area`, "anywhere" is the world: NAD27 to NAD83 with the CONUS grid present still
 lists the Alaska and Canada operations, which says nothing about work in Texas. Ask
 `betterIn` or `betterAt` for the place of the work, or make the transformer with an `area`.
+
+Ask `isBestAnywhere` first: it needs no point, and when it is true there is nothing more to
+ask. `betterAt(p)` and `betterIn(xs, ys)` need the points as they are before the transform.
+`transform(xs, ys)` changes the arrays in place, so ask before it, or keep a copy. An empty
+list means that nothing better was found, so what is no place raises `ProjTransformError`
+instead: for `betterAt` a point without a longitude and latitude, or with a latitude beyond 90;
+for `betterIn(xs, ys)` points of which none is a place. Points that are no place among others
+are left out, and empty arrays give an empty list.
+[What is not noticed](limits.md#what-it-cannot-do).
 
 ## How the candidates are found
 

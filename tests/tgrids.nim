@@ -1,6 +1,10 @@
 # The reason this package exists: a better operation that PROJ cannot run for
 # want of a grid is reported, never silently replaced, and only where it
 # would be better.
+#
+# No place: seen to fail with each part of `place`'s condition removed (the
+# finite longitude, the latitude within 90, its tolerance), with betterAt's
+# raise removed, and with betterIn's (an empty list came back).
 
 import std/[math, options, strutils, unittest]
 import nimProjStatic
@@ -178,3 +182,100 @@ suite "grids":
     check t.isBestAnywhere
     check t.candidates.len >= 1
     check t.candidates[0].grids.len == 0
+
+suite "better: what is no place is refused, never \"nothing better\"":
+  let ctx = newProjContext()
+  const sourceCrs = "give points in the source CRS, as they are before the transform"
+
+  proc refusal(t: Transformer, p: Coord): string =
+    # betterAt's ProjTransformError, "" when it answers.
+    result = ""
+    try:
+      discard t.betterAt(p)
+    except ProjTransformError as e:
+      result = e.msg
+
+  proc refusal(t: Transformer, x, y: openArray[float]): string =
+    result = ""
+    try:
+      discard t.betterIn(x, y)
+    except ProjTransformError as e:
+      result = e.msg
+
+  test "the result passed for the point":
+    # A geographic and a compound source, on their own data: two operations
+    # and more are better in Texas.
+    for (source, target) in [
+      ("EPSG:4267", "EPSG:26914"), ("EPSG:4267+EPSG:5703", "EPSG:4269+EPSG:5703")
+    ]:
+      checkpoint source
+      let t = ctx.newTransformer(source, target)
+      check t.betterAt(Coord(x: -99.0, y: 30.0)).len >= 2
+      let utm = ctx.newTransformer("EPSG:4267", "EPSG:26914")
+      let p = utm.transform(Coord(x: -99.0, y: 30.0))
+      check t.refusal(p) ==
+        "no longitude and latitude for (" & $p.x & ", " & $p.y & "): " & sourceCrs
+      check t.refusal([p.x], [p.y]) == t.refusal(p)
+      # The same arrays, before and after the transform in place.
+      var xs = [-99.0, -98.0, -97.5]
+      var ys = [30.0, 31.0, 29.5]
+      check t.betterIn(xs, ys).len >= 2
+      check utm.transform(xs, ys).failed == 0
+      check t.refusal(xs, ys) ==
+        "no longitude and latitude for (" & $xs[0] & ", " & $ys[0] &
+        ") and 2 more, all the points given: " & sourceCrs
+
+  test "NaN, infinity and a latitude beyond a pole, in degrees":
+    let t = ctx.newTransformer("EPSG:4267", "EPSG:26914")
+    for (x, y) in [
+      (NaN, 30.0),
+      (Inf, 30.0),
+      (-Inf, 30.0),
+      (-99.0, NaN),
+      (-99.0, Inf),
+      (-99.0, 90.001),
+      (-99.0, -90.001),
+    ]:
+      checkpoint $x & ", " & $y
+      check "no longitude and latitude for (" in t.refusal(Coord(x: x, y: y))
+      check "no longitude and latitude for (" in t.refusal([x], [y])
+      # Among others it is left out.
+      check t.betterIn([x, -99.0], [y, 30.0]).len == 2
+      check t.betterIn([-99.0, x], [30.0, y]).len == 2
+    # The poles are places, and so is a longitude past the antimeridian.
+    for y in [90.0, -90.0]:
+      check t.refusal(Coord(x: -99.0, y: y)) == ""
+      check t.refusal([-99.0], [y]) == ""
+    check t.betterAt(Coord(x: 261.0, y: 30.0)).len == 2
+
+  test "a pole in grads is a place":
+    let t = ctx.newTransformer("EPSG:4807", "EPSG:4326", allowOtherAxes = true)
+    for y in [100.0, -100.0]:
+      check t.refusal(Coord(x: 0.0, y: y)) == ""
+
+  test "a projected source":
+    let t = ctx.newTransformer(nad27, nad83)
+    check t.betterAt(point).len == 2
+    check t.betterIn([point.x], [point.y]).len == 2
+    check "no longitude and latitude for (nan, 1.0)" in t.refusal(Coord(x: NaN, y: 1.0))
+    # What a transform leaves for points that failed.
+    check "no longitude and latitude for (inf, inf) and 1 more" in
+      t.refusal([Inf, Inf], [Inf, Inf])
+    check t.betterIn([Inf, point.x], [Inf, point.y]).len == 2
+
+  test "a geocentric source":
+    let t = ctx.newTransformer("EPSG:4978", "EPSG:4267")
+    let p = ctx.newTransformer("EPSG:4979", "EPSG:4978").transform(
+        Coord(x: -99.0, y: 30.0, z: 0.0)
+      )
+    check t.betterAt(p).len == 2
+    check "no longitude and latitude for (inf, 0.0)" in t.refusal(Coord(x: Inf, y: 0.0))
+    check "no longitude and latitude for (inf, 0.0)" in t.refusal([Inf], [0.0])
+    check t.refusal([Inf, p.x], [0.0, p.y]) == ""
+
+  test "no points: nothing to refuse":
+    let t = ctx.newTransformer("EPSG:4267", "EPSG:26914")
+    let none = newSeq[float]()
+    check t.betterIn(none, none).len == 0
+    expect ValueError:
+      discard t.betterIn([-99.0], none)

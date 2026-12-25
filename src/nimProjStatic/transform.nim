@@ -1206,29 +1206,54 @@ proc inArea(t: Transformer, i, side: int, c: PJ_COORD): bool {.inline.} =
       t.boxOf(i, side).contains(c.v[0], c.v[1]) or
       (t.degrees[side] and t.boxOf(i, side).contains(normalLon(c.v[0]), c.v[1]))
 
+proc place(t: Transformer, c: PJ_COORD, lon, lat: var float): bool =
+  # `lonLat` of the source point c, for a report about a place. False also when
+  # PROJ was not asked (a source in degrees) and the numbers are no place: NaN,
+  # infinity or a latitude beyond a pole, as in a result passed for its point.
+  # 100 grads can come out a rounding above 90 degrees: that is the pole.
+  result = false
+  if t.lonLat(0, c, lon, lat):
+    result = finite(lon) and abs(lat) <= 90 + areaTolerance # (NaN is not)
+
+func noPlace(x, y: float, others = 0): ref ProjTransformError =
+  # For the point (x, y), and as many others.
+  var points = "(" & $x & ", " & $y & ")"
+  if others > 0:
+    points.add " and " & $others & " more, all the points given"
+  (ref ProjTransformError)(
+    msg:
+      "no longitude and latitude for " & points &
+      ": give points in the source CRS, as they are before the transform"
+  )
+
 proc betterAt*(t: Transformer, p: Coord): seq[Operation] =
-  ## `betterIn` for the point `p`, given in the source CRS. Raises
-  ## `ProjTransformError` when `p` has no longitude and latitude, and what
-  ## `candidates` raises when the full search runs.
+  ## `betterIn` for the point `p`, given in the source CRS, as it is before
+  ## `transform`. Raises `ProjTransformError` when `p` is no place there (no
+  ## longitude and latitude, or a latitude beyond 90), as the result of the
+  ## transform often is, and what `candidates` raises when the full search
+  ## runs. With a projected source CRS, degrees passed by mistake are a place
+  ## near its false origin, and are not noticed. Ask `isBestAnywhere` first: it
+  ## needs no point.
   var c: PJ_COORD
   c.v = [p.x, p.y, p.z, p.t]
   discard t.ctxChecked
   var lon, lat: float
-  if not t.lonLat(0, c, lon, lat):
-    t.h.ctx.clearLog()
-    raise (ref ProjTransformError)(
-      msg: "no longitude and latitude for (" & $p.x & ", " & $p.y & ")"
-    )
+  let placed = t.place(c, lon, lat)
   t.h.ctx.clearLog()
+  if not placed:
+    raise noPlace(p.x, p.y)
   t.complete()
   betterIn(t.st.ops, LonLatBox(west: lon, south: lat, east: lon, north: lat))
 
 proc betterIn*(t: Transformer, x, y: openArray[float]): seq[Operation] =
   ## `betterIn` for the bounding box, in longitude and latitude, of the
   ## points (`x[i]`, `y[i]`) given in the source CRS (not across the
-  ## antimeridian; points without a longitude and latitude are left out).
-  ## Raises `ValueError` when `x` and `y` differ in length, and what
-  ## `candidates` raises when the full search runs.
+  ## antimeridian). Ask before `transform` changes the arrays in place.
+  ## Points that are no place there (see `betterAt`) are left out; empty
+  ## arrays give an empty list. A geocentric source is judged with Z = 0, on
+  ## the equator: use `betterAt` or a box. Raises `ProjTransformError` when
+  ## points were given and none is a place, `ValueError` when `x` and `y`
+  ## differ in length, and what `candidates` raises when the full search runs.
   if x.len != y.len:
     raise newException(
       ValueError, "coordinate arrays of different lengths: " & $x.len & ", " & $y.len
@@ -1239,7 +1264,7 @@ proc betterIn*(t: Transformer, x, y: openArray[float]): seq[Operation] =
     var c: PJ_COORD
     c.v = [x[i], y[i], 0.0, NoEpoch]
     var lon, lat: float
-    if t.lonLat(0, c, lon, lat):
+    if t.place(c, lon, lat):
       box = LonLatBox(
         west: min(box.west, lon),
         south: min(box.south, lat),
@@ -1250,6 +1275,8 @@ proc betterIn*(t: Transformer, x, y: openArray[float]): seq[Operation] =
   if box.west <= box.east:
     t.complete()
     result = betterIn(t.st.ops, box)
+  elif x.len > 0:
+    raise noPlace(x[0], y[0], x.len - 1)
 
 # --------------------------------------------------------- transforming --
 
