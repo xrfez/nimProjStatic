@@ -1,3 +1,4 @@
+## Runs alone: it prints how long a full listing takes.
 import std/[monotimes, options, strutils, times, typedthreads, unittest]
 import nimProjStatic
 
