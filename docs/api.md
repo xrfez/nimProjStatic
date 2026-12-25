@@ -12,6 +12,8 @@ never reads a `proj.db` from the disk.
   east and y north (a CRS for which that would be false is refused unless
   asked for); per call, how the points were transformed (`Outcome`); and
   the better operations a missing grid keeps out, where they would apply.
+* `factors`: `scaleFactors`, the scale and convergence of a projected CRS
+  at a place.
 * `errors`: `ProjError` and its subtypes.
 
 See the [README](../README.md) for examples. Regenerate this page with `nim apidoc`.
@@ -471,6 +473,88 @@ A transformer refused because a CRS's coordinates, put in this
 package's order, would not be east, north (and up) in degrees or the
 CRS's own linear unit: a south- or west-oriented projected CRS, or a
 geographic CRS in grads. See `newTransformer`'s `allowOtherAxes`.
+
+## nimProjStatic/factors
+
+Distance on the map to distance on the ground: the scale and the meridian
+convergence of a projected CRS at a place.
+
+### `ScaleFactors`
+
+```nim fragment
+ScaleFactors = object
+  meridional*: float         ## scale along the meridian, 1.0 = true scale
+  parallel*: float           ## scale along the parallel, 1.0 = true scale
+  areal*: float              ## scale of areas, 1.0 = true scale
+  convergence*: float ## degrees, grid north from true north, positive when grid north is east of
+                      ## (clockwise from) true north
+```
+
+A projected CRS's map at one place.
+
+### `scaleFactors`
+
+```nim fragment
+proc scaleFactors(c: Crs; lon, lat: float): ScaleFactors
+```
+
+The scale and the meridian convergence of the projected CRS `c` at a
+place (a compound CRS: of its horizontal part).
+
+`lon` and `lat` are degrees on the CRS's own datum, east and north
+positive, longitude first whatever the CRS's axis order. `lat` is the
+geodetic (planetographic) latitude, also for a CRS of another planet
+whose base counts a planetocentric one. The longitude counts from the
+CRS's own prime meridian, which is not always Greenwich: in EPSG:27572
+(and every CRS on NTF (Paris)) 0 is the meridian of Paris, 2.33722917
+degrees east of Greenwich, and although the CRS states that meridian in
+grads, `lon` and `lat` here are degrees.
+
+A scale factor is map distance over distance on the ellipsoid; height is
+not in it. The CRS's unit is not in it either: in a CRS in US survey
+feet (EPSG:2277) a factor is near 1, both distances in one unit. For a
+conformal projection (UTM, Lambert conformal) `meridional` and
+`parallel` are equal.
+
+The convergence is the direction of grid north (+y of a map with x east
+and y north) clockwise from true north, so that true azimuth = grid
+azimuth + convergence: in UTM north of the equator it is positive east of
+the central meridian (+1.0 degree at 97 W, 30 N in EPSG:32614, central
+meridian 99 W) and negative west of it. A south- or west-oriented CRS is
+measured as the same projection with x east and y north.
+
+The distance on the ellipsoid is always on the CRS's own, also where the
+projection's formulas are those of a sphere: the equal-area EPSG:3975 has
+an `areal` of 1.0045 at the equator, for that sphere is not the ellipsoid.
+
+Outside the CRS's area of use the values are right but the scale can be
+far from 1.
+
+The values are measured twice, from places 64 m to each side and from
+places 128 m to each side (on the Earth), and given only where the two
+agree within 1e-6. So there is no value, but a `ProjTransformError`,
+within 128 m of a place where the map ends, is cut or is not smooth: 180
+degrees from the central meridian of a Mercator (EPSG:3857 at longitude
+180; 179.99 has a value), 90 degrees from it on the equator in a
+transverse Mercator, on the edge of a zone in a grid of zones
+(EPSG:32600), on the joins of a projection that PROJ computes from a table
+(Robinson, ESRI:54030: every 5 degrees of latitude), and where the scale
+changes too fast (a Mercator above 89.4 degrees). Nor is there a value
+nearer to a pole than 0.0029 degrees (320 m on the Earth), in any
+projection.
+
+Every call takes the CRS apart anew, which takes much longer than a
+transformed point: for a dense grid of places, measure at some and
+interpolate.
+
+Raises `ValueError` when `c` is not a projected CRS, when `lon` or `lat`
+is NaN or infinite, and when `lat` is beyond 90 or -90;
+`ProjTransformError` where the projection has no value (a longitude
+beyond 10 radians, 573 degrees, is one), where the two measurements
+differ, near a pole, and everywhere in a CRS whose projection method PROJ
+does not have (EPSG:22300).
+
+Raises `ProjThreadError`, `ValueError`, `ProjError`, `ProjTransformError`.
 
 ## nimProjStatic/identify
 
