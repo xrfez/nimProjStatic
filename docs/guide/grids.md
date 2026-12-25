@@ -65,10 +65,11 @@ The repository has that file in `tests/data/grids/`. Its path on your machine is
 ## Step by step
 
 1. **Find the name.** Ask `isBestAnywhere` first. It needs no point, and when it is true no
-   missing grid would give a better result. Otherwise `betterAt(point)`, `betterIn(box)`,
-   `betterIn(xs, ys)` and `betterAnywhere` list the operations that a missing grid keeps out.
-   Points are given in the source CRS: ask before `transform(xs, ys)` changes the arrays in
-   place. `missingGrids` gives each file's name and, when PROJ knows it, its download address.
+   missing grid would give a better result. Otherwise ask `betterForLast` after the transform:
+   it lists the operations that a missing grid keeps out for the points just transformed, also
+   when the arrays were changed in place ([below](#after-a-survey)). For another place there are
+   `betterAt(point)`, `betterIn(box)` and `betterIn(xs, ys)`, with points in the source CRS, as
+   they are before the transform, and `betterAnywhere`. `missingGrids` gives each file's name and, when PROJ knows it, its download address.
    [The accuracy report](../accuracy.md) says what "better" means.
 2. **Get the file** yourself from that address. Keep its name.
 3. **Name the folder:** `newProjContext(["/home/me/grids"])`, or `ctx.addGridDirectory(dir)`
@@ -77,6 +78,27 @@ The repository has that file in `tests/data/grids/`. Its path on your machine is
    and its reports do not count grids from folders added since.
 5. **Check that it was used:** `lastUsedOperation.get.grids` has the path of each grid, and
    `lastOutcome.worstAccuracy` the stated accuracy.
+
+## After a survey
+
+`transform(xs, ys)` writes the result over the points. `betterForLast` still knows where they
+were:
+
+```nim
+import nimProjStatic
+
+let ctx = newProjContext()
+let t = ctx.newTransformer("EPSG:32039", "EPSG:2277")
+var xs = [2_100_000.0, 2_200_000.0, 2_150_000.0]
+var ys = [500_000.0, 600_000.0, 550_000.0]
+doAssert t.transform(xs, ys).failed == 0
+for g in t.betterForLast.missingGrids:
+  echo "missing: ", g.name
+doAssert t.betterForLast.missingGrids.len > 0
+```
+
+It answers for one box round all the points of the last call, so points far apart can bring in
+grids for places between them.
 
 ## `onlyBest`
 
@@ -124,8 +146,9 @@ check cannot see.
 - The result did not change: the transformer was made before the folder was added.
 - A link in a grid folder points outside every grid folder: PROJ does not see the file.
 - `betterAt` or `betterIn` raises `no longitude and latitude for (…)`: it got the result of the
-  transform. Give the point as it was before.
+  transform. Give the point as it was before, or ask `betterForLast`.
 - `betterAnywhere` still lists grids: without an `area` it judges the whole world. Ask
-  `betterAt` or `betterIn` for the place of the work.
+  `betterForLast`, or `betterAt` or `betterIn` for the place of the work.
+- `betterForLast` raises `no call before it, or the last one had no points`: transform first.
 
 The messages are in [the error table](../limits.md#errors).

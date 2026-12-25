@@ -9,11 +9,65 @@ type LonLatBox* = object
   ## antimeridian.
   west*, south*, east*, north*: float
 
+type InputBox* = object
+  # The box of the points of one transform call, x, y, z as they came in; empty
+  # until a point is in it. z counts for a geocentric CRS only.
+  low*: array[3, float] = [Inf, Inf, Inf]
+  high*: array[3, float] = [-Inf, -Inf, -Inf]
+
+template extend(low, high: var float, v: float) =
+  # At most two comparisons. Not for an empty range.
+  if v < low:
+    low = v
+  elif v > high:
+    high = v
+
+template addTransformed*(b: var InputBox, x, y, z: float, maxY: float, hasZ: bool) =
+  # Adds a point PROJ transformed (so its numbers are finite) to b, which is not
+  # empty, unless y is beyond maxY: a latitude that is no place. y first: within
+  # the y of b it need not be held against maxY.
+  if y < b.low[1]:
+    if y >= -maxY:
+      b.low[1] = y
+      extend(b.low[0], b.high[0], x)
+  elif y > b.high[1]:
+    if y <= maxY:
+      b.high[1] = y
+      extend(b.low[0], b.high[0], x)
+  else:
+    extend(b.low[0], b.high[0], x)
+  if hasZ:
+    extend(b.low[2], b.high[2], z)
+
+func isEmpty*(b: InputBox): bool =
+  # True also for the box of one point with a NaN.
+  not (b.low[0] <= b.high[0] and b.low[1] <= b.high[1] and b.low[2] <= b.high[2])
+
+func contains*(b: InputBox, p: array[3, float]): bool =
+  result = true
+  for i in 0 .. 2:
+    if not (b.low[i] <= p[i] and p[i] <= b.high[i]):
+      result = false
+
+func add*(b: var InputBox, p: array[3, float]) =
+  for i in 0 .. 2:
+    b.low[i] = min(b.low[i], p[i])
+    b.high[i] = max(b.high[i], p[i])
+
 func normalLon*(lon: float): float =
   # The same place in -180..180; a value already there is kept.
   result = lon
   if result > 180 or result < -180:
     result = floorMod(result + 180, 360) - 180
+
+func wrapped*(west, south, east, north: float): LonLatBox =
+  # The box from west to east, which may be any longitudes with west <= east;
+  # all longitudes when they go round the world, or so nearly that wrapping them
+  # could make one of the two.
+  result = LonLatBox(west: -180, south: south, east: 180, north: north)
+  if east - west < 360 - edgeTolerance:
+    result.west = normalLon(west)
+    result.east = normalLon(east)
 
 func parts*(b: LonLatBox): (LonLatBox, Option[LonLatBox]) =
   # b as one or two boxes that do not cross the antimeridian.

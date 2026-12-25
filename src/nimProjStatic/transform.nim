@@ -30,9 +30,9 @@
 ##   time-dependent one without an epoch, kept their height untransformed,
 ##   or used an operation of unknown accuracy, and the worst stated accuracy
 ##   used; the array forms can also give the operation used for each point;
-## * `candidates` lists the operations PROJ chooses from, and `betterIn`,
-##   `betterAt` and `betterAnywhere` the ones it cannot run for a missing grid
-##   that would be strictly more accurate at a place.
+## * `candidates` lists the operations PROJ chooses from, and `betterForLast`,
+##   `betterIn`, `betterAt` and `betterAnywhere` the ones it cannot run for a
+##   missing grid that would be strictly more accurate at a place.
 
 import std/[math, options, sequtils, strutils]
 import private/[abi, box, core]
@@ -104,8 +104,9 @@ type
     outsideCrs*: int
       ## outside every area of use the source or the target CRS
       ## states (a compound CRS: its horizontal part; a bound CRS:
-      ## its base), once per point, including points refused by
-      ## `refuseOutsideArea`. Not judged: a CRS that states no area, or
+      ## its base), once per point, including points refused for it by
+      ## `refuseOutsideArea`; a point refused for the operation's
+      ## area is not judged here. Not judged: a CRS that states no area, or
       ## the world, and, with neither side in degrees from
       ## Greenwich, one not projected with axes east, north.
     farOutsideCrs*: int
@@ -146,6 +147,9 @@ type
     current: int # the candidate PROJ is on (-1 before the first point)
     lastIndex: int # the operation of the last point; -1: none or failed
     last: Outcome
+    lastSide: int # the last call's points came in on: 0 source, 1 target
+    lastBox: InputBox # their box: those that are a place
+    lastPlace: array[3, float] # one of them, when the call was of arrays
     refusedSource: bool # which CRS caused the most recent CRS refusal
     lonLat: array[2, OpHandle] # source, target -> longitude, latitude
     lonLatMade: array[2, bool]
@@ -905,8 +909,8 @@ proc candidates*(t: Transformer): lent seq[Operation] =
   ##    found when the transformer is made;
   ## 2. then those of its search with every grid it knows of counted as
   ##    present, in its ranking, less those already listed: the full search,
-  ##    run the first time a report needs it (this call, `betterAt`,
-  ##    `betterIn`, `betterAnywhere`, `isBestAnywhere`,
+  ##    run the first time a report needs it (this call, `betterForLast`,
+  ##    `betterAt`, `betterIn`, `betterAnywhere`, `isBestAnywhere`,
   ##    `missingGridsAnywhere`), or when the transformer is made with
   ##    `onlyBest` (PROJ then chooses from it). From EPSG:4979 (WGS 84, 3D)
   ##    to EPSG:9518 (WGS 84 + EGM2008 height) it takes 3.6 s (release build,
@@ -941,7 +945,7 @@ proc betterAnywhere*(t: Transformer): lent seq[Operation] =
   ## would replace no operation at all there, a ballpark or one outside its
   ## area). Without an `area`, "somewhere" is anywhere in the world: a
   ## missing Alaska grid is listed for a transformer used in Texas. Use
-  ## `betterIn` or `betterAt` for the place of the work. Ballpark operations
+  ## `betterForLast`, `betterIn` or `betterAt` for the place of the work. Ballpark operations
   ## are never listed; equal stated accuracy is not better. Runs the full
   ## search if it has not run (see `candidates`).
   t.complete()
@@ -1246,13 +1250,13 @@ proc inArea(t: Transformer, i, side: int, c: PJ_COORD): bool {.inline.} =
       t.boxOf(i, side).contains(c.v[0], c.v[1]) or
       (t.degrees[side] and t.boxOf(i, side).contains(normalLon(c.v[0]), c.v[1]))
 
-proc place(t: Transformer, c: PJ_COORD, lon, lat: var float): bool =
-  # `lonLat` of the source point c, for a report about a place. False also when
-  # PROJ was not asked (a source in degrees) and the numbers are no place: NaN,
+proc place(t: Transformer, side: int, c: PJ_COORD, lon, lat: var float): bool =
+  # `lonLat` of the point c, for a report about a place. False also when PROJ
+  # was not asked (a side in degrees) and the numbers are no place: NaN,
   # infinity or a latitude beyond a pole, as in a result passed for its point.
   # 100 grads can come out a rounding above 90 degrees: that is the pole.
   result = false
-  if t.lonLat(0, c, lon, lat):
+  if t.lonLat(side, c, lon, lat):
     result = finite(lon) and abs(lat) <= 90 + areaTolerance # (NaN is not)
 
 func noPlace(x, y: float, others = 0): ref ProjTransformError =
@@ -1273,12 +1277,12 @@ proc betterAt*(t: Transformer, p: Coord): seq[Operation] =
   ## transform often is, and what `candidates` raises when the full search
   ## runs. With a projected source CRS, degrees passed by mistake are a place
   ## near its false origin, and are not noticed. Ask `isBestAnywhere` first: it
-  ## needs no point.
+  ## needs no point. After a transform, `betterForLast` needs none either.
   var c: PJ_COORD
   c.v = [p.x, p.y, p.z, p.t]
   discard t.ctxChecked
   var lon, lat: float
-  let placed = t.place(c, lon, lat)
+  let placed = t.place(0, c, lon, lat)
   t.h.ctx.clearLog()
   if not placed:
     raise noPlace(p.x, p.y)
@@ -1288,7 +1292,8 @@ proc betterAt*(t: Transformer, p: Coord): seq[Operation] =
 proc betterIn*(t: Transformer, x, y: openArray[float]): seq[Operation] =
   ## `betterIn` for the bounding box, in longitude and latitude, of the
   ## points (`x[i]`, `y[i]`) given in the source CRS (not across the
-  ## antimeridian). Ask before `transform` changes the arrays in place.
+  ## antimeridian). Ask before `transform` changes the arrays in place, or
+  ## `betterForLast` after it.
   ## Points that are no place there (see `betterAt`) are left out; empty
   ## arrays give an empty list. A geocentric source is judged with Z = 0, on
   ## the equator: use `betterAt` or a box. Raises `ProjTransformError` when
@@ -1304,7 +1309,7 @@ proc betterIn*(t: Transformer, x, y: openArray[float]): seq[Operation] =
     var c: PJ_COORD
     c.v = [x[i], y[i], 0.0, NoEpoch]
     var lon, lat: float
-    if t.place(c, lon, lat):
+    if t.place(0, c, lon, lat):
       box = LonLatBox(
         west: min(box.west, lon),
         south: min(box.south, lat),
@@ -1318,22 +1323,234 @@ proc betterIn*(t: Transformer, x, y: openArray[float]): seq[Operation] =
   elif x.len > 0:
     raise noPlace(x[0], y[0], x.len - 1)
 
+# ------------------------------------------- the points of the last call --
+
+proc coord(t: Transformer, side: int, p: array[3, float]): PJ_COORD =
+  # The place p. A height moves no longitude and latitude: a NaN there does not
+  # make p no place.
+  result.v = [p[0], p[1], (if t.geocentric[side]: p[2] else: 0.0), NoEpoch]
+
+proc remember(
+    t: Transformer,
+    side: int,
+    x, y, z: float,
+    transformed: bool,
+    box: var InputBox,
+    place: var array[3, float],
+) {.noinline.} =
+  # Adds a point to box as `addTransformed` does (y is within its maxY), but to
+  # an empty one too, and one that PROJ did not transform when it is a place: a
+  # point that failed or was refused for want of a grid is the one a reader asks
+  # about, while NaN, infinity or a latitude of 200 is nowhere. PROJ is asked
+  # only for a point outside box.
+  let p = [x, y, (if t.geocentric[side]: z else: 0.0)]
+  if not box.contains(p):
+    var lon, lat: float
+    if transformed or t.place(side, t.coord(side, p), lon, lat):
+      if box.isEmpty:
+        place = p
+      box.add p
+
+proc geocentricBox(t: Transformer, side: int, b: InputBox): LonLatBox =
+  # Longitude is the direction of x, y: its extremes are at corners. Latitude
+  # grows with z, and falls or grows with the distance from the axis: its
+  # extremes are at the ends of both, but near the Earth's centre, where PROJ's
+  # latitude jumps: the world then.
+  const nearCentre = 1e6 # metres
+  template nearest(i: int): float =
+    clamp(0.0, b.low[i], b.high[i])
+
+  template furthest(i: int): float =
+    max(abs(b.low[i]), abs(b.high[i]))
+
+  let near = hypot(nearest(0), nearest(1))
+  let far = hypot(furthest(0), furthest(1))
+  result = world
+  if hypot(near, nearest(2)) > nearCentre:
+    var lat = [Inf, -Inf]
+    for distance in [near, far]:
+      for z in [b.low[2], b.high[2]]:
+        var unused, here: float
+        # (PROJ has a latitude for every finite X, Y, Z)
+        discard t.lonLat(side, t.coord(side, [distance, 0.0, z]), unused, here)
+        lat = [min(lat[0], here), max(lat[1], here)]
+    var lon = [-180.0, 180.0]
+    if near > 0:
+      let middle =
+        radToDeg(arctan2((b.low[1] + b.high[1]) / 2, (b.low[0] + b.high[0]) / 2))
+      lon = [middle, middle]
+      for x in [b.low[0], b.high[0]]:
+        for y in [b.low[1], b.high[1]]:
+          let here = middle + normalLon(radToDeg(arctan2(y, x)) - middle)
+          lon = [min(lon[0], here), max(lon[1], here)]
+    result = wrapped(
+      lon[0] - areaTolerance,
+      max(lat[0] - areaTolerance, -90),
+      lon[1] + areaTolerance,
+      min(lat[1] + areaTolerance, 90),
+    )
+
+proc sampledBox(
+    t: Transformer, side: int, b: InputBox, place: array[3, float]
+): Option[LonLatBox] =
+  # From points along the edges of b, in the CRS of side: longitude and latitude
+  # have their extremes there, but for a pole within. Between two points a curve
+  # leaves the line by an eighth of the second difference: a whole one is added
+  # (beside a pole it is as large as the turn, so all longitudes come out).
+  # The world when a point of an edge is off the map: PROJ has no longitude and
+  # latitude for it, or one that lies elsewhere on the map (Hammer beyond its
+  # ellipse). None when `place` has none either (PROJ turns numbers from one map
+  # to another without asking where they are, when the maps differ in nothing but
+  # the datum).
+  const steps = 20
+  let slack =
+    1e-6 * (b.high[0] - b.low[0] + b.high[1] - b.low[1]) +
+    1e-9 * (abs(b.low[0]) + abs(b.high[0]) + abs(b.low[1]) + abs(b.high[1]))
+  let corners = [
+    (b.low[0], b.low[1]),
+    (b.high[0], b.low[1]),
+    (b.high[0], b.high[1]),
+    (b.low[0], b.high[1]),
+    (b.low[0], b.low[1]),
+  ]
+  var placed, missed = false
+  var west, east, lonBend, latBend = 0.0
+  var south = Inf
+  var north = -Inf
+  var start, lon = 0.0 # of the first point; of this one, on from there
+  for edge in 0 .. 3:
+    let (x0, y0) = corners[edge]
+    let (x1, y1) = corners[edge + 1]
+    var before: array[2, array[2, float]] # the last two of this edge
+    for i in 0 .. steps:
+      let f = i / steps
+      let c = t.coord(side, [x0 * (1 - f) + x1 * f, y0 * (1 - f) + y1 * f, 0.0])
+      var here, lat: float
+      var onMap = t.place(side, c, here, lat)
+      if onMap:
+        let back =
+          proj_trans(t.lonLatOpOf(side), PJ_INV, t.coord(side, [here, lat, 0.0]))
+        onMap = abs(back.v[0] - c.v[0]) + abs(back.v[1] - c.v[1]) <= slack
+      if onMap:
+        if not placed:
+          placed = true
+          start = here
+        lon += normalLon(here - start - lon)
+        west = min(west, lon)
+        east = max(east, lon)
+        south = min(south, lat)
+        north = max(north, lat)
+        if i >= 2:
+          lonBend = max(lonBend, abs(lon - 2 * before[1][0] + before[0][0]))
+          latBend = max(latBend, abs(lat - 2 * before[1][1] + before[0][1]))
+        before = [before[1], [lon, lat]]
+      else:
+        missed = true
+  if missed:
+    var unused: float
+    if placed or t.place(side, t.coord(side, place), unused, unused):
+      result = some(world)
+    else:
+      result = none(LonLatBox)
+  else:
+    south -= latBend + areaTolerance
+    north += latBend + areaTolerance
+    west -= lonBend + areaTolerance
+    east += lonBend + areaTolerance
+    for pole in [-90.0, 90.0]:
+      let r = proj_trans(t.lonLatOpOf(side), PJ_INV, t.coord(side, [0.0, pole, 0.0]))
+      if b.low[0] <= r.v[0] and r.v[0] <= b.high[0] and b.low[1] <= r.v[1] and
+          r.v[1] <= b.high[1]:
+        south = min(south, pole)
+        north = max(north, pole)
+        west = -180
+        east = 180
+    result = some(wrapped(start + west, max(south, -90), start + east, min(north, 90)))
+
+proc lastLonLatBox(t: Transformer): Option[LonLatBox] =
+  # A box in longitude and latitude that holds every point of the last call that
+  # is a place; none when none is.
+  let side = t.st.lastSide
+  var b = t.st.lastBox
+  if not t.geocentric[side]:
+    b.low[2] = 0
+    b.high[2] = 0
+  result = none(LonLatBox)
+  if not b.isEmpty:
+    if b.low == b.high:
+      var lon, lat: float
+      if t.place(side, t.coord(side, b.low), lon, lat):
+        result = some(LonLatBox(west: lon, south: lat, east: lon, north: lat))
+    elif t.degrees[side]:
+      result = some(wrapped(b.low[0], b.low[1], b.high[0], b.high[1]))
+    elif t.geocentric[side]:
+      result = some(t.geocentricBox(side, b))
+    else:
+      result = t.sampledBox(side, b, t.st.lastPlace)
+
+proc betterForLast*(t: Transformer): seq[Operation] =
+  ## `betterIn` for the points of the last call of `transform` or `inverse`: the
+  ## operations a missing grid keeps out that would have been more accurate
+  ## somewhere among them. It needs no point, so it can be asked after arrays
+  ## were changed in place and after `inverse`, where `betterAt` cannot.
+  ##
+  ## The points count that are a place in the CRS they came in, also those that
+  ## failed or were refused. NaN, infinity and a latitude beyond 90 are left
+  ## out, and so is a geocentric X, Y from arrays without z.
+  ##
+  ## It judges one box in longitude and latitude that holds all of them, so
+  ## points far apart can list operations for places between them. The list may
+  ## hold more than the points need, never less. Where the box in the CRS of the
+  ## points goes beyond the edge of the map, it judges the whole world.
+  ##
+  ## Raises `ProjTransformError` when no point was transformed yet, when the last
+  ## call had none, and when none of them is a place, and what `candidates`
+  ## raises when the full search runs.
+  runnableExamples:
+    import nimProjStatic
+    let ctx = newProjContext()
+    let t = ctx.newTransformer("EPSG:32039", "EPSG:2277") # Texas, NAD27 -> NAD83
+    var xs = [2_100_000.0, 2_200_000.0]
+    var ys = [500_000.0, 600_000.0]
+    discard t.transform(xs, ys) # in place: xs and ys are no longer NAD27
+    doAssert t.betterForLast.missingGrids.len > 0 # no us_noaa_conus.tif
+  discard t.ctxChecked
+  let points = t.st.last.points
+  if points == 0:
+    raise (ref ProjTransformError)(
+      msg: "betterForLast: no call before it, or the last one had no points"
+    )
+  let box = t.lastLonLatBox
+  t.h.ctx.clearLog()
+  if box.isNone:
+    raise (ref ProjTransformError)(
+      msg:
+        "betterForLast: no longitude and latitude for any of the points of the " &
+        "last call (" & $points & "): NaN, infinity, a latitude beyond 90, outside " &
+        "the map, or geocentric X and Y without Z"
+    )
+  t.complete()
+  betterIn(t.st.ops, box.get)
+
 # --------------------------------------------------------- transforming --
 
-proc identify(t: Transformer): int =
+proc noteSwitch(t: Transformer) {.noinline.} =
+  let c = t.h.ctx
+  let st = t.st
+  st.current = -2 # not among the candidates (never seen)
+  for i, op in st.ops:
+    if op.name == c.opName:
+      st.current = i
+      break
+
+proc identify(t: Transformer): int {.inline.} =
   # The candidate PROJ used for the point it just transformed: the one it
   # last said it switched to (`track`), or the only one it has.
   result = t.fixed
   if result < 0:
-    let c = t.h.ctx
-    let st = t.st
-    if c.opChanged:
-      st.current = -2 # not among the candidates (never seen)
-      for i, op in st.ops:
-        if op.name == c.opName:
-          st.current = i
-          break
-    result = st.current
+    if t.h.ctx.opChanged:
+      t.noteSwitch()
+    result = t.st.current
 
 proc onePoint(
     t: Transformer,
@@ -1412,6 +1629,8 @@ proc transformPoint(t: Transformer, p: Coord, dir: static PJ_DIRECTION): Coord =
   let used = t.onePoint(dir, c, true, o)
   t.st.last = o
   t.st.lastIndex = used
+  t.st.lastSide = ord(dir == PJ_INV)
+  t.st.lastBox = InputBox(low: [p.x, p.y, p.z], high: [p.x, p.y, p.z])
   if o.failed > 0:
     let what =
       "cannot transform (" & $p.x & ", " & $p.y & ", " & $p.z & ")" &
@@ -1520,11 +1739,28 @@ proc transformArrays(
   ctx.clearLog()
   result = Outcome(operation: -1)
   var last = -1
+  const side = ord(dir == PJ_INV)
+  let maxY =
+    if t.degrees[side]:
+      90 + areaTolerance
+    else:
+      Inf
+  let geocentric = t.geocentric[side]
+  var box = InputBox()
+  var place = [0.0, 0.0, 0.0]
+  var known = high(int) # `last` from here on is added at once: none yet
   for i in 0 ..< x.len:
     var c: PJ_COORD
     c.v = [x[i], y[i], (if nz >= 0: z[i] else: 0.0), (if nt >= 0: times[i]
       else: epoch)]
     last = t.onePoint(dir, c, nz >= 0, result)
+    if last >= known:
+      box.addTransformed(x[i], y[i], z[i], maxY, geocentric)
+    elif abs(y[i]) <= maxY and (nz >= 0 or not geocentric):
+      # A latitude beyond 90, a NaN, and X, Y without Z are no place.
+      t.remember(side, x[i], y[i], (if nz >= 0: z[i] else: 0.0), last != -1, box, place)
+      if not box.isEmpty:
+        known = 0
     x[i] = c.v[0]
     y[i] = c.v[1]
     if nz >= 0:
@@ -1534,6 +1770,9 @@ proc transformArrays(
   ctx.clearLog() # each failed point is logged; the outcome counts them
   t.st.last = result
   t.st.lastIndex = last
+  t.st.lastSide = side
+  t.st.lastBox = box
+  t.st.lastPlace = place
 
 template zPtr(z: openArray[float]): ptr UncheckedArray[float] =
   (if z.len > 0: cast[ptr UncheckedArray[float]](addr z[0]) else: nil)

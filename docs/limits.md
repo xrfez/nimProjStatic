@@ -54,7 +54,8 @@
   the list is empty, or tells of that place (x -99, y 30 from EPSG:26714, NAD27 / UTM zone 14N,
   is on the equator, and the list is empty). With a source in degrees, a longitude of any size is
   taken round the world. `betterIn(xs, ys)` with a geocentric source has no Z and judges on the
-  equator: use `betterAt` or a box. `isBestAnywhere` needs no point.
+  equator: use `betterAt` or a box. After a transform, ask `betterForLast`: it takes no point, so
+  none can be given in the wrong CRS. `isBestAnywhere` needs no point either.
 - **Codes.** A CRS without an identifier is never given one. `getEpsgMatches`
   [suggests EPSG codes](guide/find-a-crs.md#a-crs-without-a-code) for you to check.
 - **Database.** PROJ 9.9.0 with EPSG dataset v13.102, fixed when you compile. A newer code
@@ -109,6 +110,8 @@ them. An `AssertionDefect` is a programming error and is not caught by `Catchabl
 | `ProjTransformError` | `cannot transform (…)`, then PROJ's reason and the grid files the operation read | outside the projection or a grid, a grid with wrong bytes inside, or a missing or damaged grid with `onlyBest` | Check the point and add any missing grid. If a named file may be damaged, compare its size with the published size and fetch it again. |
 | `ProjTransformError` | `no scale factors in '…'` | `scaleFactors` at a place where the projection has no value (PROJ's reason follows); within 128 m of a place where the map ends, is cut or has a join, or where the scale changes too fast (`the map ends, is cut or is not smooth there`); nearer to a pole than 0.0029 degrees, 320 m (`nearer to a pole`); or a CRS whose projection method PROJ does not have (`PROJ cannot compute its projection method`), at every place | check the longitude and latitude; ask a little to the side of a cut, a join or a pole; for the last, use another CRS |
 | `ProjTransformError` | `no longitude and latitude for (…)` | `betterAt` got a point that is no place in the source CRS (such as the result of the transform), or `betterIn(xs, ys)` only such points | give the points in the source CRS, as they are before the transform |
+| `ProjTransformError` | `betterForLast: no call before it, …` | nothing was transformed yet, or the last call got empty arrays | ask after a `transform` or `inverse` of points |
+| `ProjTransformError` | `betterForLast: no longitude and latitude for any of the points …` | every point of the last call was NaN, infinite, beyond a pole or off the map, or was geocentric and came without z | check the input; give geocentric arrays with `zs` |
 | `ProjThreadError` | `a PROJ object made on thread …` | an object used on another thread | one context per thread |
 | `ProjError` | `cannot write '…' as …` | this WKT dialect cannot hold the CRS, or PROJ has no PROJ string for it | use `wkt2019` or `toProjJson` |
 | `ProjError` | `'…' has no ellipsoid` | `ellipsoid` of a vertical or engineering CRS | ask a horizontal CRS |
@@ -183,7 +186,7 @@ let p = Coord(x: -99.0, y: 30.0)
 discard nad.transform(p)
 doAssert nad.lastOutcome.isClean # clean does not mean best
 doAssert not nad.isBestAnywhere # ask this
-doAssert nad.betterAt(p).missingGrids.len > 0 # which grids: p is in the source CRS
+doAssert nad.betterForLast.missingGrids.len > 0 # which grids, for the points just transformed
 
 # A transformer used on another thread. Wrong: passing t to the thread.
 proc work() {.thread.} =

@@ -17,7 +17,9 @@
 ## diagnostic lost the CRS name and code. Always naming the target picked
 ## WGS 84 in reversed transformers. Always appending the code added empty
 ## parentheses to the bound CRS name. Skipping strict operation-area refusal
-## counted the point outside the CRS instead.
+## counted the point outside the CRS instead. Taking the operation only from the
+## first point of an array (`o.points == 1`) gave -1 and mixed after a refused
+## one.
 ##
 ## Seen to fail for the margin, each with one thing broken: `isClean` asking
 ## `outsideCrs` (95.5 W not clean), or neither count (Europe clean); no limit
@@ -171,6 +173,18 @@ suite "CRS area":
     let strict = ctx.newTransformer("EPSG:4326", "EPSG:32614", refuseOutsideArea = true)
     checkArrays(transform, strict, texas, europe, true)
     checkArrays(inverse, strict, projectedTexas, projectedEurope, true)
+
+    # A refused point before the first good one: the operation is the good ones'.
+    template checkRefusedFirst(call: untyped, inside, outside: Coord) =
+      var xs = [outside.x, inside.x, outside.x, inside.x]
+      var ys = [outside.y, inside.y, outside.y, inside.y]
+      var used: array[4, int16]
+      let o = call(strict, xs, ys, used)
+      check o.failed == 2 and o.operation == 0 and not o.mixed
+      check used == [-1'i16, 0, -1, 0]
+
+    checkRefusedFirst(transform, texas, europe)
+    checkRefusedFirst(inverse, projectedTexas, projectedEurope)
 
   test "antimeridian and wrapped longitude":
     let t = ctx.newTransformer("EPSG:4326", "EPSG:3832")

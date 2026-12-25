@@ -30,21 +30,21 @@ Every array transform returns an `Outcome`; a point transform records one (`last
 | `points`, `failed` | in the call; not transformed (+Inf or NaN out, or an exception) |
 | `ballpark` | transformed by a ballpark operation |
 | `outsideArea` | outside the stated area of use of the operation used; refused, and failed too, with `allowBallpark = false` where that was PROJ's last resort, or with `refuseOutsideArea` |
-| `outsideCrs` | outside every area of use that the source or target CRS states, including points refused by `refuseOutsideArea` |
+| `outsideCrs` | outside every area of use that the source or target CRS states, including points refused for it by `refuseOutsideArea`; a point refused for the operation's area is not judged here |
 | `farOutsideCrs` | of `outsideCrs`, those further outside than the area is wide (west, east) or high (south, north) |
 | `furthestOutsideCrs` | not a count: about how many metres outside its CRS's area the furthest point of `outsideCrs` is; 0 when none is outside |
 | `noEpoch` | through a time-dependent operation, with no epoch given (`Coord.t`, `epoch`, `epochs`) |
 | `heightUntransformed` | with a height out that is the height in (`Transformer.heightUntransformed`) |
 | `unknownAccuracy` | through an operation whose accuracy is not stated |
 | `worstAccuracy` | the worst stated accuracy, in metres, of the operations used |
-| `operation`, `mixed` | the index in `candidates` of the operation every point used, or `mixed` |
+| `operation`, `mixed` | not counts: the index in `candidates` of the operation every transformed point used; -1 when none was transformed or they used more than one (`mixed`); -2 for an operation not among the candidates (not seen) |
 
 `isClean` is true when no point failed and the counts from `ballpark` to `unknownAccuracy` are
 0, except `outsideCrs`: a point a little outside the area of its CRS is clean. The array forms
 with a `used` array give the operation of each point (an index in `candidates`, -1 for a point
 that failed or was refused, -2 for an operation not among the candidates, which is not seen:
-PROJ chooses from the same search); `lastUsedOperation` is the last point's (none when it
-failed).
+PROJ chooses from the same search): `t.candidates[used[i]]` is point i's when `used[i]` is not
+negative. `lastUsedOperation` is the last point's (none when it failed).
 
 The operation used is the one PROJ itself reports switching to (at its debug log level,
 whenever it changes, also on a point that then fails), so it costs nothing per point: a
@@ -68,7 +68,8 @@ no area, or the world, and, with neither side in degrees from Greenwich, one not
 with axes east, north. `refuseOutsideArea = true` refuses a point flagged by `outsideCrs`.
 A point call raises `ProjTransformError` naming the CRS and gives its code when available.
 An array call writes +Inf and `used[i] = -1` when `used` is supplied, and counts the point
-in both `failed` and `outsideCrs`. Operation-area refusals are counted in `outsideArea`.
+in both `failed` and `outsideCrs`. Operation-area refusals are counted in `outsideArea`; they
+come first, and such a point is not held against the areas of the two CRS.
 `allowBallpark = false` alone still accepts points flagged by `outsideCrs`.
 
 A survey that runs over the edge of its UTM zone is normal work, and its coordinates are good
@@ -106,6 +107,7 @@ points and names the NADCON5 grid.
 
 | | |
 |---|---|
+| `betterForLast` | better somewhere in the box of the points of the last `transform` or `inverse` |
 | `betterAt(p)` | better at the point `p`, given in the source CRS, as before the transform |
 | `betterIn(box)`, `betterIn(xs, ys)` | better somewhere in a box in degrees, or in the bounding box of points given in the source CRS |
 | `betterAnywhere` | better somewhere in the transformer's `area`, or anywhere in the world when none was given |
@@ -114,10 +116,21 @@ points and names the NADCON5 grid.
 
 Without an `area`, "anywhere" is the world: NAD27 to NAD83 with the CONUS grid present still
 lists the Alaska and Canada operations, which says nothing about work in Texas. Ask
-`betterIn` or `betterAt` for the place of the work, or make the transformer with an `area`.
+`betterForLast`, `betterIn` or `betterAt` for the place of the work, or make the transformer with an `area`.
 
 Ask `isBestAnywhere` first: it needs no point, and when it is true there is nothing more to
-ask. `betterAt(p)` and `betterIn(xs, ys)` need the points as they are before the transform.
+ask. After a transform, `betterForLast` needs no point either: each call remembers the box of
+the points it was given, in the CRS they came in, so it can be asked after a survey was
+transformed in place and after `inverse`. Points that failed or were refused are in the box when
+they are a place: one refused for want of a grid (`onlyBest`) is the one to ask about. NaN,
+infinity, a latitude beyond 90, numbers off the map, and a geocentric X, Y from arrays without z
+are left out; when nothing is left, or nothing was transformed yet, it raises
+`ProjTransformError`. It judges one box in longitude and latitude that holds all the points. The
+list never lacks an operation that `betterAt` gives for one of them, but it can hold more: for
+places between points far apart, or between longitudes written as 179 and -179. When the box in
+the CRS of the points goes beyond the edge of the map, the whole world is judged.
+
+`betterAt(p)` and `betterIn(xs, ys)` need the points as they are before the transform.
 `transform(xs, ys)` changes the arrays in place, so ask before it, or keep a copy. An empty
 list means that nothing better was found, so what is no place raises `ProjTransformError`
 instead: for `betterAt` a point without a longitude and latitude, or with a latitude beyond 90;
@@ -139,7 +152,8 @@ The same search `proj_create_crs_to_crs` makes, run twice through `proj_create_o
    download grids, and what it chooses from with `onlyBest`; the best operations, whether
    their grids are here or not. This is the **full search**. Its operations not already
    listed are appended, in PROJ's ranking, the first time a report needs them (`candidates`,
-   `betterAt`, `betterIn`, `betterAnywhere`, `isBestAnywhere`, `missingGridsAnywhere`), or
+   `betterForLast`, `betterAt`, `betterIn`, `betterAnywhere`, `isBestAnywhere`,
+   `missingGridsAnywhere`), or
    when the transformer is made with `onlyBest`. It only appends: an index handed out by a
    transform (`used`, `Outcome.operation`) names the same operation before and after, and
    transforms give the same results before and after it. If it fails, the call that needed

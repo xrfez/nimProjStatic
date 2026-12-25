@@ -903,9 +903,9 @@ operation's reference epoch). Here:
   time-dependent one without an epoch, kept their height untransformed,
   or used an operation of unknown accuracy, and the worst stated accuracy
   used; the array forms can also give the operation used for each point;
-* `candidates` lists the operations PROJ chooses from, and `betterIn`,
-  `betterAt` and `betterAnywhere` the ones it cannot run for a missing grid
-  that would be strictly more accurate at a place.
+* `candidates` lists the operations PROJ chooses from, and `betterForLast`,
+  `betterIn`, `betterAt` and `betterAnywhere` the ones it cannot run for a
+  missing grid that would be strictly more accurate at a place.
 
 ### `LonLatBox`
 
@@ -990,8 +990,9 @@ Outcome = object
                              ## operation as its last resort, `refuseOutsideArea`)
   outsideCrs*: int ## outside every area of use the source or the target CRS
                    ## states (a compound CRS: its horizontal part; a bound CRS:
-                   ## its base), once per point, including points refused by
-                   ## `refuseOutsideArea`. Not judged: a CRS that states no area, or
+                   ## its base), once per point, including points refused for it by
+                   ## `refuseOutsideArea`; a point refused for the operation's
+                   ## area is not judged here. Not judged: a CRS that states no area, or
                    ## the world, and, with neither side in degrees from
                    ## Greenwich, one not projected with axes east, north.
   farOutsideCrs*: int ## of `outsideCrs`, those too far outside for `isClean`:
@@ -1216,8 +1217,8 @@ area of interest, if one was given), including those it cannot run
    found when the transformer is made;
 2. then those of its search with every grid it knows of counted as
    present, in its ranking, less those already listed: the full search,
-   run the first time a report needs it (this call, `betterAt`,
-   `betterIn`, `betterAnywhere`, `isBestAnywhere`,
+   run the first time a report needs it (this call, `betterForLast`,
+   `betterAt`, `betterIn`, `betterAnywhere`, `isBestAnywhere`,
    `missingGridsAnywhere`), or when the transformer is made with
    `onlyBest` (PROJ then chooses from it). From EPSG:4979 (WGS 84, 3D)
    to EPSG:9518 (WGS 84 + EGM2008 height) it takes 3.6 s (release build,
@@ -1257,7 +1258,7 @@ transformer's `area` than every operation it can run there (or that
 would replace no operation at all there, a ballpark or one outside its
 area). Without an `area`, "somewhere" is anywhere in the world: a
 missing Alaska grid is listed for a transformer used in Texas. Use
-`betterIn` or `betterAt` for the place of the work. Ballpark operations
+`betterForLast`, `betterIn` or `betterAt` for the place of the work. Ballpark operations
 are never listed; equal stated accuracy is not better. Runs the full
 search if it has not run (see `candidates`).
 
@@ -1321,7 +1322,7 @@ longitude and latitude, or a latitude beyond 90), as the result of the
 transform often is, and what `candidates` raises when the full search
 runs. With a projected source CRS, degrees passed by mistake are a place
 near its false origin, and are not noticed. Ask `isBestAnywhere` first: it
-needs no point.
+needs no point. After a transform, `betterForLast` needs none either.
 
 Raises `ProjThreadError`, `ProjTransformError`, `ProjError`, `ProjOperationError`.
 
@@ -1333,7 +1334,8 @@ proc betterIn(t: Transformer; x, y: openArray[float]): seq[Operation]
 
 `betterIn` for the bounding box, in longitude and latitude, of the
 points (`x[i]`, `y[i]`) given in the source CRS (not across the
-antimeridian). Ask before `transform` changes the arrays in place.
+antimeridian). Ask before `transform` changes the arrays in place, or
+`betterForLast` after it.
 Points that are no place there (see `betterAt`) are left out; empty
 arrays give an empty list. A geocentric source is judged with Z = 0, on
 the equator: use `betterAt` or a box. Raises `ProjTransformError` when
@@ -1341,6 +1343,32 @@ points were given and none is a place, `ValueError` when `x` and `y`
 differ in length, and what `candidates` raises when the full search runs.
 
 Raises `ValueError`, `ProjThreadError`, `ProjError`, `ProjOperationError`, `ProjTransformError`.
+
+### `betterForLast`
+
+```nim fragment
+proc betterForLast(t: Transformer): seq[Operation]
+```
+
+`betterIn` for the points of the last call of `transform` or `inverse`: the
+operations a missing grid keeps out that would have been more accurate
+somewhere among them. It needs no point, so it can be asked after arrays
+were changed in place and after `inverse`, where `betterAt` cannot.
+
+The points count that are a place in the CRS they came in, also those that
+failed or were refused. NaN, infinity and a latitude beyond 90 are left
+out, and so is a geocentric X, Y from arrays without z.
+
+It judges one box in longitude and latitude that holds all of them, so
+points far apart can list operations for places between them. The list may
+hold more than the points need, never less. Where the box in the CRS of the
+points goes beyond the edge of the map, it judges the whole world.
+
+Raises `ProjTransformError` when no point was transformed yet, when the last
+call had none, and when none of them is a place, and what `candidates`
+raises when the full search runs.
+
+Raises `ProjThreadError`, `ProjTransformError`, `ProjError`, `ProjOperationError`.
 
 ### `transform`
 
