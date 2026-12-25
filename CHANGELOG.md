@@ -37,10 +37,6 @@
   they gave an empty list, which reads as "nothing better".
 - Breaking: `betterIn(x, y)` with a geocentric source raises `ProjTransformError`: X and Y
   without Z are no place. Before, it judged them on the equator, wherever they were.
-- Breaking: a transformer whose PROJ string requires a grid that is not there yet
-  (`+nadgrids=us_noaa_conus.tif`) stays without it: make a new one after `addGridDirectory`.
-  Before, adding the folder ahead of the first point was enough; now that point fails with
-  `ProjTransformError`.
 - Breaking: a program that asks `isClean` gets another answer for points far outside a CRS's own
   area: clean in 0.2.0, they are not now. `Outcome.outsideCrs` counts points outside every area
   that the source or the target CRS states. `Outcome.farOutsideCrs` counts those of them that
