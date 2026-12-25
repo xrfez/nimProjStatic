@@ -994,6 +994,14 @@ Outcome = object
                    ## `refuseOutsideArea`. Not judged: a CRS that states no area, or
                    ## the world, and, with neither side in degrees from
                    ## Greenwich, one not projected with axes east, north.
+  farOutsideCrs*: int ## of `outsideCrs`, those too far outside for `isClean`:
+                      ## further west or east than the area is wide, or further
+                      ## south or north than it is high, in degrees, from every
+                      ## area that CRS states
+  furthestOutsideCrs*: float ## about how far outside (metres) the furthest point of
+                             ## `outsideCrs` is: to the nearest edge of its CRS's nearest
+                             ## area, on a sphere of the Earth's size (within 1 %);
+                             ## 0 when no point is outside
   noEpoch*: int ## by a time-dependent operation, without an epoch: at the
                 ## operation's reference epoch
   heightUntransformed*: int  ## a height out that is the height in, not a
@@ -1012,8 +1020,8 @@ Outcome = object
 What happened to the points of one transform call. The counts are of
 points and overlap (a point can be both `ballpark` and
 `heightUntransformed`). A failed point counts in `failed` and, when
-refused for its area, in `outsideArea` or `outsideCrs`. `isClean` says
-whether anything is to be told.
+refused for its area, in `outsideArea` or `outsideCrs`. `isClean` judges
+them together.
 
 A point outside the area of use of every other operation PROJ can run
 gets a ballpark operation, whose area is the world, when there is one
@@ -1522,8 +1530,9 @@ func isClean(o: Outcome): bool
 
 No point failed, and none went through a ballpark operation, an
 operation outside its area of use, a time-dependent one without an
-epoch, or one of unknown accuracy. No point was flagged by `outsideCrs`
-or had an untransformed height. Projected bounding boxes approximate
-the CRS areas of use.
+epoch, or one of unknown accuracy. No point had an untransformed height
+or was far outside the source's or the target's own area
+(`farOutsideCrs`). A point a little outside is clean: `outsideCrs`
+counts it, `furthestOutsideCrs` tells how far.
 
 Raises nothing.

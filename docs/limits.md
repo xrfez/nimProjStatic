@@ -35,6 +35,11 @@
   operation has a worldwide area. `refuseOutsideArea = true` refuses flagged points in either
   CRS as well as points outside the operation's area. Only `refuseOutsideArea` enables refusal
   for a CRS's own area.
+  A flagged point ends `isClean` only when it is further outside than the area is wide or high
+  (`farOutsideCrs`). For a system of a whole continent that margin is wide: Berlin with latitude
+  and longitude swapped (x 52.5, y 13.4) stays clean from ETRS89 (EPSG:4258) to EPSG:3035
+  (Europe), while `outsideCrs` counts it and `furthestOutsideCrs` gives about 2650 km. Look at
+  these two when the order of the coordinates is in doubt.
   See [how CRS areas are checked](accuracy.md#per-call-the-outcome).
 - **Codes.** A CRS without an identifier is never given one. `getEpsgMatches`
   [suggests EPSG codes](guide/find-a-crs.md#a-crs-without-a-code) for you to check.

@@ -85,8 +85,8 @@ type
     ## What happened to the points of one transform call. The counts are of
     ## points and overlap (a point can be both `ballpark` and
     ## `heightUntransformed`). A failed point counts in `failed` and, when
-    ## refused for its area, in `outsideArea` or `outsideCrs`. `isClean` says
-    ## whether anything is to be told.
+    ## refused for its area, in `outsideArea` or `outsideCrs`. `isClean` judges
+    ## them together.
     ##
     ## A point outside the area of use of every other operation PROJ can run
     ## gets a ballpark operation, whose area is the world, when there is one
@@ -108,6 +108,16 @@ type
       ## `refuseOutsideArea`. Not judged: a CRS that states no area, or
       ## the world, and, with neither side in degrees from
       ## Greenwich, one not projected with axes east, north.
+    farOutsideCrs*: int
+      ## of `outsideCrs`, those too far outside for `isClean`:
+      ## further west or east than the area is wide, or further
+      ## south or north than it is high, in degrees, from every
+      ## area that CRS states
+    furthestOutsideCrs*: float
+      ## about how far outside (metres) the furthest point of
+      ## `outsideCrs` is: to the nearest edge of its CRS's nearest
+      ## area, on a sphere of the Earth's size (within 1 %);
+      ## 0 when no point is outside
     noEpoch*: int
       ## by a time-dependent operation, without an epoch: at the
       ## operation's reference epoch
@@ -165,7 +175,8 @@ type
 
   CrsArea = object
     kind: CrsAreaKind
-    geographic, projected: seq[CrsBox] # one for each area the CRS states
+    stated: seq[LonLatBox] # the areas the CRS states
+    geographic, projected: seq[CrsBox] # one for each of them
 
   Transformer* = object
     ## Transforms coordinates from one CRS to another, through the operation
@@ -1094,6 +1105,7 @@ proc makeCrsAreas(t: Transformer) {.noinline.} =
               axes[0].direction == "east" and axes[1].direction == "north":
             made[side].kind = projectedArea
         if made[side].kind != unchecked:
+          made[side].stated = areas
           for a in areas:
             var b = t.boxOf(a, side, true)
             for k in 0 ..< b.n:
@@ -1152,6 +1164,32 @@ template outsideCrs(
       not t.st.crsAreas[side].geographic.coversDegrees(output.v[0], output.v[1])
   of projectedArea:
     t.outsideProjected(side, if side == inputSide: input else: output)
+
+proc farOutside(
+    t: Transformer, side, inputSide: int, input, output: PJ_COORD, o: var Outcome
+): bool {.noinline.} =
+  # For a point that `outsideCrs` found outside the CRS of side: whether it is
+  # beyond the margin of every area. Records its distance in o.
+  template a(): untyped =
+    t.st.crsAreas[side]
+
+  let pointSide =
+    case a.kind
+    of sourceDegrees: 0
+    of targetDegrees: 1
+    of unmade, unchecked, projectedArea: side
+  let point = if pointSide == inputSide: input else: output
+  var lon = point.v[0]
+  var lat = point.v[1]
+  if a.kind == projectedArea:
+    discard t.lonLat(side, point, lon, lat) # it has one: `outsideProjected`
+  result = true
+  var nearest = Inf
+  for area in a.stated:
+    nearest = min(nearest, area.metresOutside(lon, lat))
+    if not area.farOutside(lon, lat):
+      result = false
+  o.furthestOutsideCrs = max(o.furthestOutsideCrs, nearest)
 
 proc inArea(t: Transformer, i, side: int, c: PJ_COORD): bool {.inline.} =
   # The point c, in the CRS of side, is within candidate i's area of use as
@@ -1268,8 +1306,13 @@ proc onePoint(
   if t.st.crsAreas[0].kind == unmade:
     t.makeCrsAreas()
   let outsideSource = t.outsideCrs(0, inputSide, input, c)
-  if outsideSource or t.outsideCrs(1, inputSide, input, c):
+  let outsideTarget = t.outsideCrs(1, inputSide, input, c)
+  if outsideSource or outsideTarget:
     inc o.outsideCrs
+    let farFromSource = outsideSource and t.farOutside(0, inputSide, input, c, o)
+    let farFromTarget = outsideTarget and t.farOutside(1, inputSide, input, c, o)
+    if farFromSource or farFromTarget:
+      inc o.farOutsideCrs
     if t.refuseOutside:
       t.st.refusedSource = outsideSource
       c.v = [Inf, Inf, Inf, input.v[3]]
@@ -1566,8 +1609,9 @@ proc inverse*(
 func isClean*(o: Outcome): bool =
   ## No point failed, and none went through a ballpark operation, an
   ## operation outside its area of use, a time-dependent one without an
-  ## epoch, or one of unknown accuracy. No point was flagged by `outsideCrs`
-  ## or had an untransformed height. Projected bounding boxes approximate
-  ## the CRS areas of use.
-  o.failed == 0 and o.ballpark == 0 and o.outsideArea == 0 and o.outsideCrs == 0 and
+  ## epoch, or one of unknown accuracy. No point had an untransformed height
+  ## or was far outside the source's or the target's own area
+  ## (`farOutsideCrs`). A point a little outside is clean: `outsideCrs`
+  ## counts it, `furthestOutsideCrs` tells how far.
+  o.failed == 0 and o.ballpark == 0 and o.outsideArea == 0 and o.farOutsideCrs == 0 and
     o.noEpoch == 0 and o.heightUntransformed == 0 and o.unknownAccuracy == 0

@@ -31,16 +31,20 @@ Every array transform returns an `Outcome`; a point transform records one (`last
 | `ballpark` | transformed by a ballpark operation |
 | `outsideArea` | outside the stated area of use of the operation used; refused, and failed too, with `allowBallpark = false` where that was PROJ's last resort, or with `refuseOutsideArea` |
 | `outsideCrs` | outside every area of use that the source or target CRS states, including points refused by `refuseOutsideArea` |
+| `farOutsideCrs` | of `outsideCrs`, those further outside than the area is wide (west, east) or high (south, north) |
+| `furthestOutsideCrs` | not a count: about how many metres outside its CRS's area the furthest point of `outsideCrs` is; 0 when none is outside |
 | `noEpoch` | through a time-dependent operation, with no epoch given (`Coord.t`, `epoch`, `epochs`) |
 | `heightUntransformed` | with a height out that is the height in (`Transformer.heightUntransformed`) |
 | `unknownAccuracy` | through an operation whose accuracy is not stated |
 | `worstAccuracy` | the worst stated accuracy, in metres, of the operations used |
 | `operation`, `mixed` | the index in `candidates` of the operation every point used, or `mixed` |
 
-`isClean` is true when there is nothing to tell. The array forms with a `used` array give the
-operation of each point (an index in `candidates`, -1 for a point that failed or was refused,
--2 for an operation not among the candidates, which is not seen: PROJ chooses from the same
-search); `lastUsedOperation` is the last point's (none when it failed).
+`isClean` is true when no point failed and the counts from `ballpark` to `unknownAccuracy` are
+0, except `outsideCrs`: a point a little outside the area of its CRS is clean. The array forms
+with a `used` array give the operation of each point (an index in `candidates`, -1 for a point
+that failed or was refused, -2 for an operation not among the candidates, which is not seen:
+PROJ chooses from the same search); `lastUsedOperation` is the last point's (none when it
+failed).
 
 The operation used is the one PROJ itself reports switching to (at its debug log level,
 whenever it changes, also on a point that then fails), so it costs nothing per point: a
@@ -66,6 +70,18 @@ A point call raises `ProjTransformError` naming the CRS and gives its code when 
 An array call writes +Inf and `used[i] = -1` when `used` is supplied, and counts the point
 in both `failed` and `outsideCrs`. Operation-area refusals are counted in `outsideArea`.
 `allowBallpark = false` alone still accepts points flagged by `outsideCrs`.
+
+A survey that runs over the edge of its UTM zone is normal work, and its coordinates are good
+there. So `outsideCrs` counts from the edge, and `isClean` asks for `farOutsideCrs`: the points
+beyond a margin as wide as the area itself on the west and the east, and as high on the south
+and the north, in degrees. UTM zone 14N states 102 W to 96 W, so a point at 90.1 W is clean and
+one at 89.9 W is not. For a CRS that states several areas, a point within the margin of one of
+them is not far outside; with both CRS judged, far outside one of them is enough.
+`furthestOutsideCrs` is the distance to the nearest edge of the nearest area, on a sphere of the
+Earth's size (within 1 %); when a point is outside both CRS, the larger distance counts.
+`refuseOutsideArea = true` has no margin: it refuses from the edge, and a refused point counts
+in these two fields too. The margin cannot be set; to judge by another one, use
+`furthestOutsideCrs`. [What the margin does not see](limits.md#what-it-cannot-do).
 
 ## Per place: better operations a missing grid keeps out
 

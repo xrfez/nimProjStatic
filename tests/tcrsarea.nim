@@ -18,8 +18,18 @@
 ## WGS 84 in reversed transformers. Always appending the code added empty
 ## parentheses to the bound CRS name. Skipping strict operation-area refusal
 ## counted the point outside the CRS instead.
+##
+## Seen to fail for the margin, each with one thing broken: `isClean` asking
+## `outsideCrs` (95.5 W not clean), or neither count (Europe clean); no limit
+## on the width, or on the height; no tolerance at the margin's end; only the
+## first or the last area of a CRS deciding, or giving the distance; only the
+## source or the target counted; refusing only from the margin on; an area
+## across the antimeridian of negative width; the longitude gap taken one way
+## round only; the nearest edge sought at the corners only; projected
+## coordinates measured as degrees; the last point's distance kept instead of
+## the largest; a latitude of 100 taken for 80 across the pole, or for 90.
 
-import std/[options, strutils, unittest]
+import std/[math, options, strutils, unittest]
 import nimProjStatic
 import nimProjStatic/private/core # the count of areas made
 
@@ -28,6 +38,23 @@ const
   texas = Coord(x: -99.5, y: 30.5)
   europe = Coord(x: 10, y: 50)
   swappedParis = Coord(x: 48.85, y: 2.35)
+
+func besideMeridian(lat, gap: float): float =
+  # Metres on a sphere from latitude lat to a meridian gap degrees away.
+  6_371_008.8 * arcsin(cos(degToRad(lat)) * sin(degToRad(gap)))
+
+func alongMeridian(gap: float): float =
+  6_371_008.8 * degToRad(gap)
+
+func near(a, b: float): bool =
+  abs(a - b) <= 0.001 * b
+
+template checkOutside(o: Outcome, far: int, metres: float) =
+  # One point, outside: how many are far outside, and how far it is.
+  let got = o
+  checkpoint $got
+  check got.outsideCrs == 1 and got.farOutsideCrs == far
+  check got.furthestOutsideCrs.near(metres)
 
 suite "CRS area":
   test "point outcomes, including a projection far beyond its zone":
@@ -60,7 +87,17 @@ suite "CRS area":
       except ProjTransformError as e:
         check "outside the area of use of WGS 84 / UTM zone 14N (EPSG:32614)" in e.msg
         check "refused: refuseOutsideArea" in e.msg
-      check t.lastOutcome == Outcome(points: 1, failed: 1, outsideCrs: 1, operation: -1)
+      let metres = t.lastOutcome.furthestOutsideCrs
+      check metres > 0
+      check t.lastOutcome ==
+        Outcome(
+          points: 1,
+          failed: 1,
+          outsideCrs: 1,
+          farOutsideCrs: 1,
+          furthestOutsideCrs: metres,
+          operation: -1,
+        )
       check t.lastUsedOperation.isNone
 
     let forward =
@@ -71,6 +108,16 @@ suite "CRS area":
     checkRefusal(inverse, forward, projectedEurope)
     checkRefusal(transform, reversed, projectedEurope)
     checkRefusal(inverse, reversed, europe)
+    # A little outside is refused too, and is not far outside.
+    let nearEdge = Coord(x: -95.5, y: 30)
+    expect ProjTransformError:
+      discard forward.transform(nearEdge)
+    checkOutside(forward.lastOutcome, 0, besideMeridian(30, 0.5))
+    check forward.lastOutcome.failed == 1
+    expect ProjTransformError:
+      discard forward.inverse(loose.transform(nearEdge))
+    checkOutside(forward.lastOutcome, 0, besideMeridian(30, 0.5))
+    check forward.lastOutcome.failed == 1
     check forward.transform(texas) == projectedTexas
     check forward.lastOutcome.isClean
 
@@ -78,6 +125,8 @@ suite "CRS area":
     let t = ctx.newTransformer("EPSG:4326", "EPSG:32614")
     let projectedTexas = t.transform(texas)
     let projectedEurope = t.transform(europe)
+    let europeOutside = t.lastOutcome.furthestOutsideCrs
+    check europeOutside > 4_000_000
     template checkArrays(
         call: untyped, tr: Transformer, inside, outside: Coord, strict: bool
     ) =
@@ -102,7 +151,8 @@ suite "CRS area":
           else:
             call(tr, xs, ys, zs, epochs, used)
         check o.failed == (if strict: 3 else: 1)
-        check o.outsideCrs == 2
+        check o.outsideCrs == 2 and o.farOutsideCrs == 2
+        check o.furthestOutsideCrs.near(europeOutside)
         check o.outsideArea == 0
         check tr.lastOutcome == o
         if strict:
@@ -184,7 +234,9 @@ suite "CRS area":
       for p in @[inFirst] & inSecond & @[outside]:
         let q = t.transform(p)
         check t.lastOutcome.outsideCrs == int(p == outside)
-        check t.lastOutcome.isClean == (p != outside)
+        # Not far outside; for EPSG:2393 the operation's area ends too.
+        check t.lastOutcome.farOutsideCrs == 0
+        check t.lastOutcome.isClean or p == outside
         discard t.inverse(q)
         check t.lastOutcome.outsideCrs == int(p == outside)
         if p != outside:
@@ -341,3 +393,183 @@ suite "CRS area":
       discard t.transform(Coord(x: -94, y: 22))
     check t.lastOutcome.failed == 1 and t.lastOutcome.outsideArea == 1
     check t.lastOutcome.outsideCrs == 0
+
+  test "a point is far outside from the area's own width or height on":
+    # UTM zone 14N: 102 W to 96 W, 0 to 84 N. South and north of it the
+    # projection ends before the margin does.
+    let t = ctx.newTransformer("EPSG:4326", "EPSG:32614")
+    let reversed = ctx.newTransformer("EPSG:32614", "EPSG:4326")
+    for (x, y, far, metres) in [
+      (-95.5, 30.0, 0, besideMeridian(30, 0.5)),
+      (-90.1, 30.0, 0, besideMeridian(30, 5.9)),
+      (-89.9, 30.0, 1, besideMeridian(30, 6.1)),
+      (-102.5, 30.0, 0, besideMeridian(30, 0.5)),
+      (-107.9, 30.0, 0, besideMeridian(30, 5.9)),
+      (-108.1, 30.0, 1, besideMeridian(30, 6.1)),
+      (-99.0, -1.0, 0, alongMeridian(1)),
+      (-99.0, 85.0, 0, alongMeridian(1)),
+      (264.5, 30.0, 0, besideMeridian(30, 0.5)), # 95.5 W
+    ]:
+      let p = Coord(x: x, y: y)
+      let q = t.transform(p)
+      checkOutside(t.lastOutcome, far, metres)
+      check t.lastOutcome.isClean == (far == 0)
+      discard t.inverse(q)
+      checkOutside(t.lastOutcome, far, metres)
+      check t.lastOutcome.isClean == (far == 0)
+      discard reversed.transform(q)
+      checkOutside(reversed.lastOutcome, far, metres)
+      discard reversed.inverse(p)
+      checkOutside(reversed.lastOutcome, far, metres)
+    discard t.inverse(t.transform(swappedParis))
+    check t.lastOutcome.farOutsideCrs == 1 and not t.lastOutcome.isClean
+    check t.lastOutcome.furthestOutsideCrs > 10_000_000
+    discard t.transform(texas)
+    check t.lastOutcome.farOutsideCrs == 0 and t.lastOutcome.furthestOutsideCrs == 0
+
+  test "a height limits the margin too":
+    # NAD83 is 71.5 degrees high: 14.92 N to 86.46 N, 167.65 E to 40.73 W.
+    let t = ctx.newTransformer("EPSG:4326", "EPSG:4269")
+    discard t.transform(Coord(x: -99, y: -56))
+    checkOutside(t.lastOutcome, 0, alongMeridian(70.92))
+    discard t.transform(Coord(x: -99, y: -57))
+    checkOutside(t.lastOutcome, 1, alongMeridian(71.92))
+    for (beyond, far) in [(5e-10, 0), (1e-8, 1)]:
+      discard t.transform(Coord(x: -99, y: -56.62 - beyond))
+      check t.lastOutcome.farOutsideCrs == far
+    # A latitude beyond the pole is not taken for the place across it.
+    discard t.transform(Coord(x: 80, y: 100))
+    checkOutside(t.lastOutcome, 0, alongMeridian(13.54))
+
+  test "the end of the margin is within it, also back from the projection":
+    let t = ctx.newTransformer("EPSG:4326", "EPSG:32614")
+    var xs, ys: seq[float]
+    for i in 0 .. 800:
+      for lon in [-108.0, -90.0]:
+        xs.add lon
+        ys.add float(i) / 10
+    let forward = t.transform(xs, ys)
+    check forward.outsideCrs == xs.len and forward.farOutsideCrs == 0
+    let backward = t.inverse(xs, ys)
+    check backward.outsideCrs == xs.len and backward.farOutsideCrs == 0
+    # A rounding error beyond the end is on it, as at the area's edge.
+    for (beyond, far) in [(5e-10, 0), (1e-8, 1)]:
+      for lon in [-108.0 - beyond, -90.0 + beyond]:
+        discard t.transform(Coord(x: lon, y: 30))
+        check t.lastOutcome.farOutsideCrs == far
+
+  test "an array tells what its points tell one by one":
+    let inDegrees = ctx.newTransformer("EPSG:4326", "EPSG:32614")
+    let projected = ctx.newTransformer("EPSG:32614", "EPSG:3857")
+    var points: seq[Coord]
+    for lon in [-99.0, -95.5, -89.9, 10.0, -103.0, -100.0]:
+      for lat in [-20.0, 1.0, 30.5, 60.0]:
+        points.add Coord(x: lon, y: lat)
+    template checkSame(call: untyped, t: Transformer, input: seq[Coord]) =
+      var outside, far = 0
+      var furthest = 0.0
+      var xs, ys: seq[float]
+      for p in input:
+        discard call(t, p)
+        let o = t.lastOutcome
+        outside += o.outsideCrs
+        far += o.farOutsideCrs
+        furthest = max(furthest, o.furthestOutsideCrs)
+        xs.add p.x
+        ys.add p.y
+      let o = call(t, xs, ys)
+      check outside > far and far > 0 and furthest > 0
+      check o.outsideCrs == outside and o.farOutsideCrs == far
+      check o.furthestOutsideCrs == furthest
+
+    checkSame(transform, inDegrees, points)
+    var inUtm, inMercator: seq[Coord]
+    for p in points:
+      inUtm.add inDegrees.transform(p)
+      inMercator.add projected.transform(inUtm[^1])
+    checkSame(inverse, inDegrees, inUtm)
+    checkSame(transform, projected, inUtm)
+    checkSame(inverse, projected, inMercator)
+
+  test "the margin of an area across the antimeridian":
+    # Fiji: 176.81 E to 178.15 W, 5.04 degrees wide.
+    let t = ctx.newTransformer("EPSG:4720", "EPSG:3460")
+    for (x, far, gap) in [
+      (175.0, 0, 1.81),
+      (-177.0, 0, 1.15),
+      (183.0, 0, 1.15),
+      (171.0, 1, 5.81),
+      (-172.0, 1, 6.15),
+    ]:
+      let q = t.transform(Coord(x: x, y: -17))
+      checkOutside(t.lastOutcome, far, besideMeridian(-17, gap))
+      check t.lastOutcome.isClean == (far == 0)
+      discard t.inverse(q)
+      checkOutside(t.lastOutcome, far, besideMeridian(-17, gap))
+
+  test "a CRS that states several areas: the nearest one and its margin":
+    # EPSG:3021: 13.66 E to 17.73 E, and 10.93 E to 24.17 E.
+    let t = ctx.newTransformer("EPSG:4124", "EPSG:3021")
+    let projected = ctx.newTransformer("EPSG:3021", "EPSG:3857")
+    for (x, far, gap) in [(25.0, 0, 0.83), (37.0, 0, 12.83), (38.0, 1, 13.83)]:
+      let q = t.transform(Coord(x: x, y: 60))
+      checkOutside(t.lastOutcome, far, besideMeridian(60, gap))
+      discard t.inverse(q)
+      checkOutside(t.lastOutcome, far, besideMeridian(60, gap))
+      if x > 30: # 25 E is within the projected box
+        discard projected.transform(q)
+        checkOutside(projected.lastOutcome, far, besideMeridian(60, gap))
+    # EPSG:6316: 19.5 E to 22.51 E from 41.85 N to 46.19 N, and 20.45 E to
+    # 23.04 E from 40.85 N to 42.36 N. Each point is beyond the margin of one
+    # area and within that of the other: first the second one, then the first.
+    let balkans = ctx.newTransformer("EPSG:3906", "EPSG:6316")
+    for (p, gap) in [(Coord(x: 18, y: 45), 1.5), (Coord(x: 25.55, y: 41), 2.51)]:
+      let q = balkans.transform(p)
+      checkOutside(balkans.lastOutcome, 0, besideMeridian(p.y, gap))
+      check balkans.lastOutcome.isClean
+      discard balkans.inverse(q)
+      checkOutside(balkans.lastOutcome, 0, besideMeridian(p.y, gap))
+
+  test "two projected CRS: far outside one is far, the larger distance counts":
+    let inDegrees = ctx.newTransformer("EPSG:4326", "EPSG:32614")
+    let t = ctx.newTransformer("EPSG:32614", "EPSG:32615") # 15N: 96 W to 90 W
+    for (x, far, gap) in [
+      (-95.5, 0, 0.5), # outside the source only
+      (-96.5, 0, 0.5), # outside the target only
+      (-89.0, 1, 7.0), # far outside the source, 1 degree outside the target
+      (-103.0, 1, 7.0), # the other way round
+      (-80.0, 1, 16.0),
+    ]:
+      let q = t.transform(inDegrees.transform(Coord(x: x, y: 30)))
+      checkOutside(t.lastOutcome, far, besideMeridian(30, gap))
+      check t.lastOutcome.isClean == (far == 0)
+      discard t.inverse(q)
+      checkOutside(t.lastOutcome, far, besideMeridian(30, gap))
+
+  test "an area around the whole world, and one that is not judged":
+    let mercator = ctx.newTransformer("EPSG:4326", "EPSG:3857") # to 85.06 N
+    let q = mercator.transform(Coord(x: 10, y: 89))
+    checkOutside(mercator.lastOutcome, 0, alongMeridian(3.94))
+    check mercator.lastOutcome.isClean
+    discard mercator.inverse(q)
+    checkOutside(mercator.lastOutcome, 0, alongMeridian(3.94))
+    let world = ctx.newTransformer("EPSG:4326", "+proj=longlat +datum=WGS84 +type=crs")
+    discard world.transform(Coord(x: 10, y: 91))
+    check world.lastOutcome.farOutsideCrs == 0
+    check world.lastOutcome.furthestOutsideCrs == 0
+
+  test "swapped coordinates in a system of a continent are counted, and clean":
+    let t = ctx.newTransformer("EPSG:4258", "EPSG:3035")
+    let berlin = Coord(x: 52.5, y: 13.4)
+    let q = t.transform(berlin)
+    # The area of ETRS89 ends further north than that of EPSG:3035.
+    checkOutside(t.lastOutcome, 0, 2_652_000)
+    check t.lastOutcome.isClean
+    discard t.inverse(q)
+    checkOutside(t.lastOutcome, 0, 2_652_000)
+    check t.lastOutcome.isClean
+    # From WGS 84 the datum operation is a ballpark there, and that is not clean.
+    let fromWgs = ctx.newTransformer("EPSG:4326", "EPSG:3035")
+    discard fromWgs.transform(berlin)
+    checkOutside(fromWgs.lastOutcome, 0, 1_483_000)
+    check not fromWgs.lastOutcome.isClean

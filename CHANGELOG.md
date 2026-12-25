@@ -29,7 +29,10 @@
   folders of the moment the transformer was made, not the new ones. Before, it could say that
   nothing better exists while the transformer still worked without the grid.
 - `Outcome.outsideCrs` counts points outside every area that the source or the target CRS
-  states. A nonzero count makes `isClean` false.
+  states. `Outcome.farOutsideCrs` counts those of them that are further outside than the area is
+  wide (west, east) or high (south, north): a nonzero count makes `isClean` false, a point a
+  little over the edge does not. `Outcome.furthestOutsideCrs` gives about how many metres
+  outside the furthest point is.
 - `scaleFactors`: the scale (along the meridian, along the parallel, of areas) and the meridian
   convergence of a projected CRS at a place. Where it cannot measure them, as at a pole or a
   cut in the map, it raises `ProjTransformError`.

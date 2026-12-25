@@ -81,8 +81,10 @@ that fails comes out as +Inf (NaN stays NaN).
 
 ## Reading the Outcome
 
-`failed` counts the points that were not transformed. `isClean` is true when there is nothing
-to tell: no failure, no ballpark operation, no point outside the area of use, and so on.
+`failed` counts the points that were not transformed. `isClean` is true when no point
+failed, went through a ballpark operation or one outside its area of use, lies far outside the
+area of either CRS, and so on. A point a little outside the area of a CRS is clean:
+`outsideCrs` counts it, and `furthestOutsideCrs` tells how far out the furthest one is.
 `worstAccuracy` is the worst stated accuracy, in metres, of the operations used.
 [The accuracy report](../accuracy.md) explains every field, what the report costs, and how to
 ask whether a better operation exists.

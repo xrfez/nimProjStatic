@@ -1,6 +1,8 @@
 import std/[math, options]
 
-const edgeTolerance = 1e-9 # degrees
+const
+  edgeTolerance = 1e-9 # degrees
+  earthRadius = 6_371_008.8 # metres, the mean radius
 
 type LonLatBox* = object
   ## An area in degrees of longitude and latitude. `west > east` crosses the
@@ -67,3 +69,43 @@ func holds*(a: LonLatBox, lon, lat: float): bool =
         x + 360
     result =
       result or a1.within(other, lat) or (a2.isSome and a2.get.within(other, lat))
+
+func width(a: LonLatBox): float =
+  # In degrees, west to east.
+  if a.west <= a.east:
+    a.east - a.west
+  else:
+    a.east - a.west + 360
+
+func degreesOutside(a: LonLatBox, lon, lat: float): tuple[lon, lat: float] =
+  # How far the point is west or east of a, the shorter way round, and how far
+  # south or north of it; 0 for within.
+  let fromWest = floorMod(lon - a.west, 360)
+  result = (0.0, max(0.0, max(a.south - lat, lat - a.north)))
+  if fromWest > a.width:
+    result.lon = min(fromWest - a.width, 360 - fromWest)
+
+func farOutside*(a: LonLatBox, lon, lat: float): bool =
+  # The point is further west or east of a than a is wide, or further south or
+  # north of it than a is high, in degrees.
+  let gap = a.degreesOutside(lon, lat)
+  gap.lon > a.width + edgeTolerance or gap.lat > a.north - a.south + edgeTolerance
+
+func metresOutside*(a: LonLatBox, lon, lat: float): float =
+  # The distance from a point outside a to its nearest edge, on a sphere: at
+  # most 0.6 % off the ellipsoid's. A latitude beyond a pole, which is no
+  # place, adds its excess to the pole's distance.
+  let gap = degToRad(a.degreesOutside(lon, lat).lon)
+  let p = degToRad(clamp(lat, -90.0, 90.0))
+  let south = degToRad(a.south)
+  let north = degToRad(a.north)
+  template haversine(edgeLat: float): float =
+    # to edgeLat on the meridian of a that is nearest to the point
+    sin((p - edgeLat) / 2) ^ 2 + cos(p) * cos(edgeLat) * sin(gap / 2) ^ 2
+
+  var least = min(haversine(south), haversine(north))
+  # A west or east edge can be nearest between its corners.
+  let closest = arctan2(sin(p), cos(p) * cos(gap))
+  if south < closest and closest < north:
+    least = min(least, haversine(closest))
+  earthRadius * (2 * arcsin(sqrt(least)) + degToRad(max(0.0, abs(lat) - 90)))
