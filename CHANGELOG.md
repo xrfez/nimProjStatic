@@ -13,6 +13,21 @@
   `ProjDefinitionError` lists up to five candidates with their codes.
 - Breaking: a relative `-d:nimProjStaticDir` and, in a compile, a relative
   `NIMPROJSTATIC_BUILD_ROOT` are refused with a message that shows how to write an absolute path.
+- Breaking: a damaged grid file (empty, not a TIFF under a `.tif` name, or a GeoTIFF cut short) is
+  refused when opened. A good copy in a later grid folder is used; otherwise the grid counts as
+  missing for `onlyBest` and in every report, and `GridUse` has the new field `damaged`, with
+  `path`. Before, PROJ took a coarser operation (NAD27 to NAD83 at 30° N, 98° W in Texas: 2.6 m
+  off) and `betterAt` named nothing better. Where the damaged grid's operation was the only one,
+  the point failed with `ProjTransformError`; now it goes through a ballpark, so a height can come
+  out unchanged, and `isClean` is false. To get an error instead, pass `onlyBest = true` (the
+  point fails) or `allowBallpark = false` (`newTransformer` raises `ProjOperationError`). Wrong
+  bytes in a file of the right length are not noticed (docs/limits.md).
+- Breaking: `candidates`, `betterAt`, `betterIn`, `betterAnywhere`, `isBestAnywhere` and
+  `missingGridsAnywhere` can now also raise `ProjError` itself, not only its subtypes. A
+  `{.raises.}` list that names only the subtypes no longer compiles: write `ProjError`, which
+  covers them. The cause: a report first asked for after `addGridDirectory` counts the grid
+  folders of the moment the transformer was made, not the new ones. Before, it could say that
+  nothing better exists while the transformer still worked without the grid.
 - `Outcome.outsideCrs` counts points outside every area that the source or the target CRS
   states. A nonzero count makes `isClean` false.
 - `scaleFactors`: the scale (along the meridian, along the parallel, of areas) and the meridian
@@ -23,20 +38,10 @@
 - `findCrs`: the CRS whose name holds the given words, whose area of use holds a place, or both.
 - `getEpsgMatches`: suggests EPSG codes for a CRS that carries none, with PROJ's confidence. It
   chooses nothing.
-- A damaged grid file (empty, not a TIFF under a `.tif` name, or a GeoTIFF cut short) is refused
-  when opened. A good copy in a later grid folder is used; otherwise the grid counts as missing
-  for `onlyBest` and in every report, and `GridUse` has the new field `damaged`, with `path`.
-  Before, PROJ quietly took a coarser operation (2.6 m off for NAD27 to NAD83 in Texas) and the
-  reports said that nothing better existed. Wrong bytes in a file of the right length are not
-  noticed (docs/limits.md).
 - A transformer that cannot be made for want of grids names them in its error: at most five
   missing files, every damaged one. The error of a failed point names the grid files it found.
 - Nothing is printed to stderr for a damaged GeoTIFF grid: importing `nimProjStatic` switches
   off libtiff's process-wide error and warning handlers.
-- A report first asked for after `addGridDirectory` (`candidates`, `betterAt` and the like)
-  counts the grid folders of the moment the transformer was made, not the new ones: before, it
-  could say that nothing better exists while the transformer still worked without the grid. It
-  can now also raise `ProjError`.
 - With `NIMPROJSTATIC_BUILD_ROOT` set, the command that "no native PROJ build" tells you to run
   sets it too, so it builds where the compile looks.
 
