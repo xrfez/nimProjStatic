@@ -305,7 +305,15 @@ proc main() =
   when not defined(windows):
     onSignal(SIGINT, SIGTERM):
       stopSignal = sig
-    if signal(SIGHUP, SIG_IGN) != SIG_IGN: # else nohup's setting, which stays
+    # Asked without setting a handler. signal() returns nothing in Nim 2.2, and
+    # std/posix's sigaction() cannot be given no new action.
+    proc query(
+      sig: cint, act: ptr Sigaction, old: var Sigaction
+    ): cint {.importc: "sigaction", header: "<signal.h>".}
+
+    var hup: Sigaction
+    discard query(SIGHUP, nil, hup) # cannot fail for SIGHUP
+    if hup.sa_handler != SIG_IGN: # else nohup's setting, which stays
       onSignal(SIGHUP):
         stopSignal = sig
   var

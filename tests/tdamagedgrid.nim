@@ -483,7 +483,8 @@ proc checkNamed(tmp: string) =
       var ways = @[
         # The name, the file it stands for, whether that one is damaged.
         (file, used / file, not (inFirst or inSecond)),
-        ("sub/" & file, used / "sub/" & file, not (inFirst or inSecond)),
+        # PROJ keeps a name as it is written: its "/" stays on Windows too.
+        ("sub/" & file, used & DirSep & "sub/" & file, not (inFirst or inSecond)),
         (first / file, first / file, not inFirst),
         (second / file, second / file, not inSecond),
         ("./" & file, "", false),
