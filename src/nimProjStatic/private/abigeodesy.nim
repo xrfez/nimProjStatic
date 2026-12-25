@@ -17,10 +17,6 @@ proc proj_create_cartesian_2D_cs*(
   unitConvFactor: cdouble,
 ): ptr PJ {.importc, cdecl, header: "proj.h".}
 
-proc proj_crs_get_coordoperation*(
-  ctx: ptr PJ_CONTEXT, crs: ptr PJ
-): ptr PJ {.importc, cdecl, header: "proj.h".}
-
 proc proj_create_projected_crs*(
   ctx: ptr PJ_CONTEXT,
   crsName: cstring,
