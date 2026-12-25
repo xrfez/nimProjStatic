@@ -10,6 +10,11 @@
 - Breaking: `newCrs` and the text form of `newTransformer` refuse text that matches only part
   of the CRS name PROJ found (such as "Pulkovo") and has no exact match. The
   `ProjDefinitionError` lists up to five candidates with their codes.
+- Breaking: a relative `-d:nimProjStaticDir` and, in a compile, a relative
+  `NIMPROJSTATIC_BUILD_ROOT` are refused with a message that shows how to write an absolute path.
+- `findCrs`: the CRS whose name holds the given words, whose area of use holds a place, or both.
+- `getEpsgMatches`: suggests EPSG codes for a CRS that carries none, with PROJ's confidence. It
+  chooses nothing.
 - A damaged grid file (empty, not a TIFF under a `.tif` name, or a GeoTIFF cut short) is refused
   when opened. A good copy in a later grid folder is used; otherwise the grid counts as missing
   for `onlyBest` and in every report, and `GridUse` has the new field `damaged`, with `path`.

@@ -12,6 +12,9 @@
   A CRS and a transformer stay valid after their `ProjContext` is gone.
 - **No download.** Network code is not compiled in. A missing grid is
   [reported](guide/grids.md), never fetched.
+- **No PROJ pipelines.** A transformer goes from one CRS to another, and PROJ chooses the
+  operation. An operation given by its own string (`+proj=pipeline …`) or code is refused
+  (`ProjDefinitionError`).
 - **Heights.** A height is transformed only when the source CRS has a third coordinate. From a
   CRS without heights into one with them, z comes out as it went in, and
   `Outcome.heightUntransformed` counts the point. The arrays without `zs` use z = 0 and give

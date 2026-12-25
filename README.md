@@ -11,17 +11,17 @@ let t = ctx.newTransformer("EPSG:4326", "EPSG:32614") # WGS 84 -> UTM zone 14N
 let p = t.transform(Coord(x: -99.5, y: 30.5)) # longitude, latitude
 echo p.x, " ", p.y # 452019.4386299148 3374297.773488278
 doAssert abs(p.x - 452_019.44) < 0.01
-doAssert t.lastOutcome.isClean
+doAssert t.lastOutcome.isClean # no warning; betterAt tells whether a better result exists
 ```
 
 | Task | Call |
 |---|---|
 | convert points or arrays between two systems | [`newTransformer`](docs/api.md#newtransformer-1), [`transform`](docs/api.md#transform), [`inverse`](docs/api.md#inverse) |
-| know how good the result is | [`lastOutcome`](docs/api.md#lastoutcome), [`isClean`](docs/api.md#isclean) |
+| know how good the result is | [`lastOutcome`](docs/api.md#lastoutcome): its [`worstAccuracy`](docs/api.md#outcome) in metres; [`isClean`](docs/api.md#isclean) means no warning, not the best result (`betterAt` tells that) |
 | see which grid file would make it better, and where | [`betterAt`](docs/api.md#betterat), [`missingGrids`](docs/api.md#missinggrids) |
 | find a system by its name or place | [`findCrs`](docs/api.md#findcrs) |
-| get suggested EPSG codes for a file's WKT | [`getEpsgMatches`](docs/api.md#getepsgmatches) |
-| read what a system is | [`name`](docs/api.md#name), [`id`](docs/api.md#id-1), [`axes`](docs/api.md#axes), [`toWkt`](docs/api.md#towkt) |
+| get suggested EPSG codes for a file's WKT | [`newCrs`](docs/api.md#newcrs), then [`getEpsgMatches`](docs/api.md#getepsgmatches) |
+| read what a system is, given as a code, a name, WKT or a PROJ string (with `+type=crs`) | [`newCrs`](docs/api.md#newcrs), then [`name`](docs/api.md#name), [`id`](docs/api.md#id-1), [`axes`](docs/api.md#axes), [`toWkt`](docs/api.md#towkt) |
 
 Why this one:
 
