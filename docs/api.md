@@ -191,7 +191,8 @@ proc addGridDirectory(ctx: var ProjContext; dir: string)
 
 Adds `dir` to the directories searched for grid files, after those
 already there. Transformers made afterwards can use its grids; a
-`Transformer` made before keeps the operations it chose. Raises
+`Transformer` made before keeps the operations it chose, and its reports
+(`candidates`, `betterAt`) do not count the grids of `dir`. Raises
 `ValueError` if `dir` does not exist, and `OSError` when the current
 directory cannot be read.
 
@@ -881,11 +882,16 @@ area of interest, if one was given), including those it cannot run
    to EPSG:9518 (WGS 84 + EGM2008 height) it takes 3.6 s (release build,
    EPSG v13.102).
 
+Whenever the full search runs, it looks for grids in the directories the
+context had when the transformer was made, not in those added since
+(`addGridDirectory`).
+
 The full search only appends: an index in this list (`used`,
 `Outcome.operation`) means the same operation before and after it, and
 every operation a transform uses is in the first part. Raises
-`ProjOperationError` when the full search fails; the next call that
-needs it tries again.
+`ProjOperationError` when the full search fails, and `ProjError` when the
+embedded database cannot be opened again (after `addGridDirectory`); the
+next call that needs the search tries again.
 
 For each point PROJ takes, among the operations it runs whose area of
 use (a bounding box, in the source CRS) holds the point, the one with
@@ -896,7 +902,7 @@ better holds the point. When no area holds it (no ballpark), PROJ uses
 the first operation that needs no grid, wherever that is meant for.
 `Outcome` reports which, per call or per point.
 
-Raises `ProjThreadError`, `ProjOperationError`.
+Raises `ProjThreadError`, `ProjError`, `ProjOperationError`.
 
 ### `betterAnywhere`
 
@@ -914,7 +920,7 @@ missing Alaska grid is listed for a transformer used in Texas. Use
 are never listed; equal stated accuracy is not better. Runs the full
 search if it has not run (see `candidates`).
 
-Raises `ProjThreadError`, `ProjOperationError`.
+Raises `ProjThreadError`, `ProjError`, `ProjOperationError`.
 
 ### `isBestAnywhere`
 
@@ -926,7 +932,7 @@ True when `betterAnywhere` is empty: no operation skipped for a missing
 grid would be more accurate anywhere in the transformer's `area` (the
 world when none was given).
 
-Raises `ProjThreadError`, `ProjOperationError`.
+Raises `ProjThreadError`, `ProjError`, `ProjOperationError`.
 
 ### `missingGrids`
 
@@ -948,7 +954,7 @@ proc missingGridsAnywhere(t: Transformer): seq[GridUse]
 
 `missingGrids` of `betterAnywhere`.
 
-Raises `ProjThreadError`, `ProjOperationError`.
+Raises `ProjThreadError`, `ProjError`, `ProjOperationError`.
 
 ### `betterIn`
 
@@ -960,7 +966,7 @@ The operations PROJ cannot run for a missing grid that would be
 strictly more accurate somewhere in `place` than every operation it can
 run there: `betterAnywhere` judged for `place`.
 
-Raises `ProjThreadError`, `ProjOperationError`.
+Raises `ProjThreadError`, `ProjError`, `ProjOperationError`.
 
 ### `betterAt`
 
@@ -969,9 +975,10 @@ proc betterAt(t: Transformer; p: Coord): seq[Operation]
 ```
 
 `betterIn` for the point `p`, given in the source CRS. Raises
-`ProjTransformError` when `p` has no longitude and latitude.
+`ProjTransformError` when `p` has no longitude and latitude, and what
+`candidates` raises when the full search runs.
 
-Raises `ProjThreadError`, `ProjTransformError`, `ProjOperationError`.
+Raises `ProjThreadError`, `ProjTransformError`, `ProjError`, `ProjOperationError`.
 
 ### `betterIn`
 
@@ -982,9 +989,10 @@ proc betterIn(t: Transformer; x, y: openArray[float]): seq[Operation]
 `betterIn` for the bounding box, in longitude and latitude, of the
 points (`x[i]`, `y[i]`) given in the source CRS (not across the
 antimeridian; points without a longitude and latitude are left out).
-Raises `ValueError` when `x` and `y` differ in length.
+Raises `ValueError` when `x` and `y` differ in length, and what
+`candidates` raises when the full search runs.
 
-Raises `ValueError`, `ProjThreadError`, `ProjOperationError`.
+Raises `ValueError`, `ProjThreadError`, `ProjError`, `ProjOperationError`.
 
 ### `transform`
 

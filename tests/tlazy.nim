@@ -1,7 +1,15 @@
 # The full operation search (every grid PROJ knows of counted as present)
-# runs only when a report needs it, and changes nothing a transform does.
+# runs only when a report needs it, and changes nothing a transform does. It
+# sees the grid folders the context had when the transformer was made.
+#
+# Seen to fail: every report of the second suite, with the search in all
+# folders; and with one part removed at a time in private/core: all folders put
+# back after the search (at all, and when it raises), only the searched folders
+# as search paths (a folder below one already named), their number in the check
+# of where a file really lies (a link into a later folder), the database opened
+# again, and nothing done when no folder was added.
 
-import std/[options, unittest]
+import std/[options, os, tempfiles, unittest]
 import nimProjStatic
 import nimProjStatic/private/core # the count of full searches
 import fixtures
@@ -136,3 +144,206 @@ suite "the full search on demand":
       var ys2 = [30.0, 50.0]
       var used2: array[2, int16]
       check t.transform(xs2, ys2, used2) == o and used2 == used
+
+const conus = "us_noaa_conus.tif"
+let place = Coord(x: -98.0, y: 30.0)
+const texas = LonLatBox(west: -100, south: 29, east: -97, north: 32)
+
+type Report = enum
+  candidatesReport
+  betterAnywhereReport
+  isBestAnywhereReport
+  missingGridsReport
+  betterInBoxReport
+  betterInArraysReport
+  betterAtReport
+
+proc reported(t: Transformer, report: Report): (seq[Operation], seq[GridUse], bool) =
+  # What `report` says; the parts it does not have stay empty.
+  case report
+  of candidatesReport:
+    result[0] = t.candidates
+  of betterAnywhereReport:
+    result[0] = t.betterAnywhere
+  of isBestAnywhereReport:
+    result[2] = t.isBestAnywhere
+  of missingGridsReport:
+    result[1] = t.missingGridsAnywhere
+  of betterInBoxReport:
+    result[0] = t.betterIn(texas)
+  of betterInArraysReport:
+    result[0] = t.betterIn([place.x, -99.0], [place.y, 31.0])
+  of betterAtReport:
+    result[0] = t.betterAt(place)
+
+proc nad83(ctx: ProjContext, area = none(LonLatBox)): Transformer =
+  ctx.newTransformer("EPSG:4267", "EPSG:4269", area)
+
+proc conusOf(t: Transformer): GridUse =
+  # The conterminous-US grid as `candidates` lists it.
+  result = GridUse()
+  for op in t.candidates:
+    for g in op.grids:
+      if g.name == conus:
+        return g
+
+suite "a grid folder added after the transformer was made":
+  setup:
+    let tmp = createTempDir("nimproj", "_lazy")
+    createDir(tmp / "first")
+    createDir(tmp / "second")
+  teardown:
+    removeDir(tmp)
+
+  test "each report is the one asked for before the folder was added":
+    for damaged in [false, true]:
+      if damaged:
+        writeFile(tmp / "first" / conus, "")
+      for report in Report:
+        checkpoint $report & ", damaged: " & $damaged
+        # In the world as a whole Alaska's grid is always missing.
+        let area =
+          if report == isBestAnywhereReport:
+            some(texas)
+          else:
+            none(LonLatBox)
+        var ctx = newProjContext([tmp / "first"])
+        let before = ctx.nad83(area).reported(report)
+        let t = ctx.nad83(area)
+        ctx.addGridDirectory(gridDir)
+        let same = t.reported(report) == before # (a failed check prints less)
+        check same
+        # That report is not the one of a transformer made now.
+        let changed = ctx.nad83(area).reported(report) != before
+        check changed
+      let t = newProjContext([tmp / "first"]).nad83
+      check t.betterAt(place).len == 4
+      check t.conusOf.damaged == damaged
+
+  test "a newer transformer uses the grid, before and after the old one's report":
+    var ctx = newProjContext()
+    let old = ctx.nad83
+    let coarse = old.transform(place)
+    ctx.addGridDirectory(gridDir)
+    let folders = ctx.gridDirectories
+    let newer = ctx.nad83
+    # Not used before the report: PROJ opens a grid at the first point.
+    let waiting = ctx.nad83
+    let fine = newer.transform(place)
+    check fine != coarse
+    check newer.isBestAnywhere == false # Alaska's grid
+    check newer.betterAt(place).len == 0
+    check old.betterAt(place).len == 4
+    check ctx.gridDirectories == folders and folders == @[gridDir]
+    check old.transform(place) == coarse
+    for t in [addr newer, addr waiting]:
+      check t[].transform(place) == fine
+      check t[].lastUsedOperation.get.grids[0].path == gridDir / conus
+      check t[].betterAt(place).len == 0
+    let made = ctx.nad83
+    check made.transform(place) == fine
+    check made.betterAt(place).len == 0
+
+  test "the record of damaged files is that of all folders again":
+    writeFile(tmp / "second" / conus, "")
+    var ctx = newProjContext([tmp / "first"])
+    let old = ctx.nad83
+    ctx.addGridDirectory(tmp / "second")
+    let newer = ctx.nad83
+    let missing = old.conusOf
+    check missing.name == conus and not missing.damaged and missing.path == ""
+    check newer.conusOf.damaged
+    check newer.conusOf.path == tmp / "second" / conus
+    check ctx.state.damagedFiles == @[tmp / "second" / conus]
+
+  test "a failed search leaves all folders in use":
+    when defined(nimProjStaticRunner):
+      var ctx = newProjContext()
+      let old = ctx.nad83
+      ctx.addGridDirectory(gridDir)
+      failFullSearches = 1
+      expect ProjOperationError:
+        discard old.candidates
+      let newer = ctx.nad83
+      discard newer.transform(place)
+      check newer.lastUsedOperation.get.grids.len == 1
+      check newer.betterAt(place).len == 0
+      check old.betterAt(place).len == 4 # tried again, in its own folders
+
+  test "a file only the later folder makes readable stays missing":
+    # Links, from either folder into the other.
+    when defined(posix):
+      let (first, second) = (tmp / "first", tmp / "second")
+      copyFile(gridDir / conus, first / "whole.tif")
+      copyFile(gridDir / conus, second / "whole.tif")
+      for (link, file) in [(second / conus, first), (first / conus, second)]:
+        checkpoint link
+        createSymlink(file / "whole.tif", link)
+        var ctx = newProjContext([first])
+        let old = ctx.nad83
+        ctx.addGridDirectory(second)
+        check not old.conusOf.available
+        check ctx.nad83.conusOf.path == link
+        removeFile(link)
+
+  test "a folder added below one already named is not searched":
+    # The grid lies there all along, inside the first folder: only the added
+    # folder's own search path makes PROJ find it by name.
+    createDir(tmp / "first" / "sub")
+    for damaged in [false, true]:
+      if damaged:
+        writeFile(tmp / "first" / "sub" / conus, "")
+      else:
+        copyFile(gridDir / conus, tmp / "first" / "sub" / conus)
+      for report in Report:
+        checkpoint $report & ", damaged: " & $damaged
+        let area =
+          if report == isBestAnywhereReport:
+            some(texas)
+          else:
+            none(LonLatBox)
+        var ctx = newProjContext([tmp / "first"])
+        let before = ctx.nad83(area).reported(report)
+        let t = ctx.nad83(area)
+        ctx.addGridDirectory(tmp / "first" / "sub")
+        let same = t.reported(report) == before
+        check same
+        # To a transformer made now an empty file is a missing grid: whether
+        # it is the best stays the same.
+        if not (damaged and report == isBestAnywhereReport):
+          let changed = ctx.nad83(area).reported(report) != before
+          check changed
+      var ctx = newProjContext([tmp / "first"])
+      let old = ctx.nad83
+      ctx.addGridDirectory(tmp / "first" / "sub")
+      check old.betterAt(place).len == 4
+      check not old.conusOf.damaged
+
+  test "a grid asked for by its old name is looked for again":
+    # PROJ remembers where it found such a file apart from its database.
+    proc byOldName(ctx: ProjContext): Transformer =
+      ctx.newTransformer(
+        "+proj=longlat +ellps=clrk66 +nadgrids=conus +type=crs",
+        "EPSG:26714",
+        some(texas),
+      )
+
+    var ctx = newProjContext()
+    let before = ctx.byOldName.candidates
+    let old = ctx.byOldName
+    ctx.addGridDirectory(gridDir)
+    let now = ctx.byOldName.candidates # finds it
+    let changed = now != before
+    check changed
+    let same = old.candidates == before
+    check same
+    let again = ctx.byOldName.candidates == now
+    check again
+
+  test "with no folder added a report asks PROJ for no grid again":
+    writeFile(tmp / "first" / conus, "")
+    let ctx = newProjContext([tmp / "first"])
+    let (a, b) = (ctx.nad83, ctx.nad83)
+    check a.conusOf.damaged
+    removeFile(tmp / "first" / conus)
+    check b.conusOf.damaged # PROJ remembers what it found

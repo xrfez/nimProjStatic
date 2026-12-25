@@ -183,6 +183,7 @@ type
     refuseOutside: bool # refuseOutsideArea
     areaJudged: bool # PROJ chooses among operations by area
     fixed: int # the only operation PROJ can use, else -1
+    gridDirCount: int # how many the context had: those the full search sees
     st: ref TransformState
 
 proc `=destroy`(h: OpHandle) =
@@ -704,6 +705,7 @@ proc newTransformer*(
     refuseOutside: refuseOutsideArea,
     areaJudged: areaJudged,
     fixed: fixed,
+    gridDirCount: c.gridDirs.len,
     st: st,
   )
 
@@ -788,11 +790,13 @@ proc heightUntransformed*(t: Transformer): bool {.inline.} =
   t.up[1] and not t.third[0]
 
 proc complete(t: Transformer) =
-  # Runs the full search the first time a report needs it; checks the
-  # transformer and the thread every time.
+  # Runs the full search the first time a report needs it, in the grid
+  # directories of the moment the transformer was made: what PROJ chooses
+  # from is from then. Checks the transformer and the thread every time.
   let c = t.ctxChecked
   if not t.st.complete:
-    completeSearch(c, t.st, t.normal[0], t.normal[1], t.area, t.allowBallpark)
+    c.withGridDirs(t.gridDirCount):
+      completeSearch(c, t.st, t.normal[0], t.normal[1], t.area, t.allowBallpark)
     c.clearLog()
 
 proc candidates*(t: Transformer): lent seq[Operation] =
@@ -812,11 +816,16 @@ proc candidates*(t: Transformer): lent seq[Operation] =
   ##    to EPSG:9518 (WGS 84 + EGM2008 height) it takes 3.6 s (release build,
   ##    EPSG v13.102).
   ##
+  ## Whenever the full search runs, it looks for grids in the directories the
+  ## context had when the transformer was made, not in those added since
+  ## (`addGridDirectory`).
+  ##
   ## The full search only appends: an index in this list (`used`,
   ## `Outcome.operation`) means the same operation before and after it, and
   ## every operation a transform uses is in the first part. Raises
-  ## `ProjOperationError` when the full search fails; the next call that
-  ## needs it tries again.
+  ## `ProjOperationError` when the full search fails, and `ProjError` when the
+  ## embedded database cannot be opened again (after `addGridDirectory`); the
+  ## next call that needs the search tries again.
   ##
   ## For each point PROJ takes, among the operations it runs whose area of
   ## use (a bounding box, in the source CRS) holds the point, the one with
@@ -1116,7 +1125,8 @@ proc inArea(t: Transformer, i, side: int, c: PJ_COORD): bool {.inline.} =
 
 proc betterAt*(t: Transformer, p: Coord): seq[Operation] =
   ## `betterIn` for the point `p`, given in the source CRS. Raises
-  ## `ProjTransformError` when `p` has no longitude and latitude.
+  ## `ProjTransformError` when `p` has no longitude and latitude, and what
+  ## `candidates` raises when the full search runs.
   var c: PJ_COORD
   c.v = [p.x, p.y, p.z, p.t]
   discard t.ctxChecked
@@ -1134,7 +1144,8 @@ proc betterIn*(t: Transformer, x, y: openArray[float]): seq[Operation] =
   ## `betterIn` for the bounding box, in longitude and latitude, of the
   ## points (`x[i]`, `y[i]`) given in the source CRS (not across the
   ## antimeridian; points without a longitude and latitude are left out).
-  ## Raises `ValueError` when `x` and `y` differ in length.
+  ## Raises `ValueError` when `x` and `y` differ in length, and what
+  ## `candidates` raises when the full search runs.
   if x.len != y.len:
     raise newException(
       ValueError, "coordinate arrays of different lengths: " & $x.len & ", " & $y.len

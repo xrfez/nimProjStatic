@@ -71,7 +71,8 @@ The repository has that file in `tests/data/grids/`. Its path on your machine is
 2. **Get the file** yourself from that address. Keep its name.
 3. **Name the folder:** `newProjContext(["/home/me/grids"])`, or `ctx.addGridDirectory(dir)`
    on a `var` context. Only these folders are searched.
-4. **Make a new transformer.** A transformer keeps the operations it chose when it was made.
+4. **Make a new transformer.** A transformer keeps the operations it chose when it was made,
+   and its reports do not count grids from folders added since.
 5. **Check that it was used:** `lastUsedOperation.get.grids` has the path of each grid, and
    `lastOutcome.worstAccuracy` the stated accuracy.
 

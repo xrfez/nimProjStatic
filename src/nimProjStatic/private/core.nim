@@ -24,6 +24,7 @@ type
     log: string # PROJ's error messages since the last clearLog
     gridDirs: seq[string] # absolute, in search order
     realDirs: seq[string] # the same with every link resolved
+    searched: int # how many, from the first: the search paths; links must end there
     damaged: seq[string] # the files refused when opened, as PROJ named them
     owner: int # the thread that made it: the only one to use it
     opName: string # the operation PROJ last said it switched to
@@ -213,7 +214,7 @@ func below(path, dir: string): bool =
     result = result and path.startsWith(dir)
 
 func belowRealDir(c: CtxObj, real: string): bool =
-  for dir in c.realDirs:
+  for dir in c.realDirs.toOpenArray(0, c.searched - 1):
     if real.below(dir):
       return true
   false
@@ -499,10 +500,12 @@ proc failure*[T: ProjError](
   result = (ref T)(msg: what & ": " & why, code: int(code))
 
 proc applySearchPaths(c: CtxRef) =
-  # PROJ looks for a grid by name in its search paths: the grid directories.
-  # What it may open in the end is decided by the file callbacks above.
-  let arr = allocCStringArray(c.gridDirs)
-  proj_context_set_search_paths(c.h, cint(c.gridDirs.len), arr.toConst)
+  # PROJ looks for a grid by name in its search paths: the grid directories
+  # searched.
+  # What it may open in the end is decided by the file callbacks above. Set
+  # again, they also drop PROJ's record of where it found which file.
+  let arr = allocCStringArray(c.gridDirs.toOpenArray(0, c.searched - 1))
+  proj_context_set_search_paths(c.h, cint(c.searched), arr.toConst)
   deallocCStringArray(arr)
 
 proc openDatabase(c: CtxRef) =
@@ -582,15 +585,34 @@ proc damagedPath*(c: CtxRef, name: string): string =
         path[path.len - name.len - 1] in dirSeparators:
       return path
 
-proc addGridDir*(c: CtxRef, dir: string) =
-  ## Appends `dir` (absolute) to the search paths. PROJ remembers which grids
-  ## it found and which not: reopening the database forgets that, so new
-  ## transformers see the grids of `dir`.
-  c.gridDirs.add dir
-  c.realDirs.add realDir(dir)
+proc searchGridDirs(c: CtxRef, count: int) =
+  # Opens files in the first `count` grid directories only from now on. PROJ
+  # remembers which grids it found and which not: setting its search paths and
+  # reopening the database forget that.
+  c.searched = count
   c.applySearchPaths()
   c.openDatabase()
   c.clearLog()
+
+proc addGridDir*(c: CtxRef, dir: string) =
+  ## Appends `dir` (absolute) to the search paths: new transformers see its
+  ## grids.
+  c.gridDirs.add dir
+  c.realDirs.add realDir(dir)
+  c.searchGridDirs(c.gridDirs.len)
+
+template withGridDirs*(c: CtxRef, count: int, body: untyped) =
+  ## Runs `body` (a search) with only the first `count` grid directories, and
+  ## searches all of them again after it, also when it raises. PROJ forgets
+  ## which grids exist before and after; nothing is done when these are all.
+  let fewer = count != c.gridDirs.len
+  try:
+    if fewer:
+      c.searchGridDirs(count)
+    body
+  finally:
+    if fewer:
+      c.searchGridDirs(c.gridDirs.len)
 
 proc toContext*(c: sink CtxRef): ProjContext {.inline.} =
   ## The public handle of `c`.

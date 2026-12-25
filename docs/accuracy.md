@@ -122,7 +122,8 @@ The same search `proj_create_crs_to_crs` makes, run twice through `proj_create_o
 
 Both use the area of interest passed to `newTransformer` and the same spatial criterion
 (partial intersection) and ballpark setting as the transformation itself. Each runs once per
-transformer; grids added to the context later need a new transformer.
+transformer; grids added to the context later need a new transformer. The full search looks for
+grids in the folders the context had when the transformer was made, whenever it runs.
 
 The full search is the expensive one: making a transformer from EPSG:4979 (WGS 84, 3D) to
 EPSG:9518 (WGS 84 + EGM2008 height) takes 0.12 s, and its first report 3.6 s more (PROJ

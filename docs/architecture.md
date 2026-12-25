@@ -53,7 +53,9 @@ because PROJ names there the operation it switches to.
 The native build puts `proj.db` and PROJ's init files inside `libproj.a`. `openDatabase` sets
 the database path to the embedded one explicitly, so PROJ never searches for one. It passes an
 empty in-memory database as the auxiliary one, so PROJ does not read `PROJ_AUX_DB`. Adding a
-grid directory opens the database again, which drops PROJ's cache of which grids exist.
+grid directory opens the database again, which drops PROJ's cache of which grids exist. A full
+search that runs after a directory was added opens it twice more: `withGridDirs` gives the
+search the directories its transformer was made with, then puts all of them back.
 
 ## How file access is closed off
 
