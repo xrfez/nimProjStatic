@@ -478,6 +478,10 @@ proc proj_crs_get_sub_crs*(ctx: ptr PJ_CONTEXT, crs: ptr PJ, index: cint): ptr P
 proc proj_get_source_crs*(ctx: ptr PJ_CONTEXT, p: ptr PJ): ptr PJ
 proc proj_crs_get_geodetic_crs*(ctx: ptr PJ_CONTEXT, crs: ptr PJ): ptr PJ
 proc proj_crs_get_coordoperation*(ctx: ptr PJ_CONTEXT, crs: ptr PJ): ptr PJ
+proc proj_coordoperation_get_method_info*(
+  ctx: ptr PJ_CONTEXT, op: ptr PJ, name, authName, code: ptr ptr ConstChar
+): cint
+
 proc proj_coordoperation_get_param_count*(ctx: ptr PJ_CONTEXT, op: ptr PJ): cint
 proc proj_coordoperation_get_param*(
   ctx: ptr PJ_CONTEXT,

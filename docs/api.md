@@ -884,8 +884,8 @@ normalized axes are not east, north (and up), or whose angles are not in
 degrees (south-oriented Krovak EPSG:2065, grads EPSG:4807), is refused
 with `ProjAxisError` unless `newTransformer` is given `allowOtherAxes`;
 `sourceAxes` and `targetAxes` then say what the coordinates are. So is a
-projected CRS with a negative scale factor (ESRI:102470 to ESRI:102489,
-the Cape_Lo and Hartebeesthoek94_Lo systems): its axes say east, north, and
+projected CRS with a negative scale factor. In ESRI:102470 to ESRI:102489
+(the Cape_Lo and Hartebeesthoek94_Lo systems) the axes say east, north, and
 `sourceAxes` and `targetAxes` repeat it, but x runs west and y south.
 
 **Accuracy is never silent.** PROJ picks, for each point, an operation it
@@ -1086,6 +1086,8 @@ context.
   scale factor is negative; refused with `ProjAxisError` otherwise. With
   a negative scale factor (ESRI:102470 to ESRI:102489) the axes state
   east, north and mean west, south: x grows to the west, y to the south.
+  PROJ computes that only for a Transverse Mercator without a false
+  easting or northing: with any other it computes no point.
 
 Raises `ProjOperationError` when there is no operation, naming the grid
 files the operations lack (at most five missing ones, every damaged one);

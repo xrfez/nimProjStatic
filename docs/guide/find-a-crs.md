@@ -167,9 +167,10 @@ holds even where the CRS itself is northing first, such as EPSG:4326, EPSG:2180 
 
 A CRS for which east and north would be false, such as EPSG:2065 (south, west) or EPSG:4807
 (grads), is refused with `ProjAxisError`. With `allowOtherAxes = true` it is accepted, and the
-coordinates are what `sourceAxes` and `targetAxes` say. The exception is a CRS with a negative
-scale factor (ESRI:102470 to ESRI:102489), refused in the same way: its axes say east, north,
-but x runs west and y south. Geocentric CRS are X, Y, Z in metres.
+coordinates are what `sourceAxes` and `targetAxes` say. A CRS with a negative scale factor
+(ESRI:102470 to ESRI:102489) is refused in the same way; with `allowOtherAxes = true` its axes
+still say east, north, but x runs west and y south.
+[What to use instead](../limits.md#what-it-cannot-do). Geocentric CRS are X, Y, Z in metres.
 
 ## What can go wrong
 

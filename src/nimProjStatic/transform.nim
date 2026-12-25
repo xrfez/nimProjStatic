@@ -11,8 +11,8 @@
 ## degrees (south-oriented Krovak EPSG:2065, grads EPSG:4807), is refused
 ## with `ProjAxisError` unless `newTransformer` is given `allowOtherAxes`;
 ## `sourceAxes` and `targetAxes` then say what the coordinates are. So is a
-## projected CRS with a negative scale factor (ESRI:102470 to ESRI:102489,
-## the Cape_Lo and Hartebeesthoek94_Lo systems): its axes say east, north, and
+## projected CRS with a negative scale factor. In ESRI:102470 to ESRI:102489
+## (the Cape_Lo and Hartebeesthoek94_Lo systems) the axes say east, north, and
 ## `sourceAxes` and `targetAxes` repeat it, but x runs west and y south.
 ##
 ## **Accuracy is never silent.** PROJ picks, for each point, an operation it
@@ -462,21 +462,40 @@ proc horizontal(c: CtxRef, crs: Crs): Crs =
   else:
     result = crs
 
-proc hasNegativeScale(c: CtxRef, crs: Crs): bool =
+type NegativeScale = enum
+  noNegativeScale
+  axesTurned # PROJ computes it: x runs west and y south
+  notComputed # PROJ computes no point with it
+
+proc isTransverseMercator(c: CtxRef, conversion: ptr PJ): bool =
+  # By its EPSG code, or by its name in WKT that gives no code.
+  var name, authority, code: ptr ConstChar = nil
+  result = false
+  if proj_coordoperation_get_method_info(
+    c.handle, conversion, addr name, addr authority, addr code
+  ) != 0:
+    result =
+      (cstr(authority) == "EPSG" and cstr(code) == "9807") or
+      cstr(name).toLowerAscii.replace('_', ' ') == "transverse mercator"
+
+proc negativeScale(c: CtxRef, crs: Crs): NegativeScale =
   # Whether the projection of crs, of its horizontal part, or of the projected
-  # CRS it is derived from has a scale factor below 0. The conversion that
-  # derives one is not asked: an affine one has coefficients that may be
-  # negative.
+  # CRS it is derived from has a scale factor below 0, and what PROJ does with
+  # it: it computes only a Transverse Mercator without a false easting or
+  # northing. The conversion that derives a CRS is not asked: an affine one has
+  # coefficients that may be negative.
+  result = noNegativeScale
   let part = horizontal(c, crs)
   if not part.isNil:
     let kind = proj_get_type(part.pj)
     if kind == PJ_TYPE_DERIVED_PROJECTED_CRS:
       let base = proj_get_source_crs(c.handle, part.pj)
       if base != nil:
-        result = hasNegativeScale(c, toCrs(c, base))
+        result = negativeScale(c, toCrs(c, base))
     elif kind == PJ_TYPE_PROJECTED_CRS:
       let conversion = proj_crs_get_coordoperation(c.handle, part.pj)
       if conversion != nil:
+        var negative, falseOrigin = false
         for i in 0.cint ..< proj_coordoperation_get_param_count(c.handle, conversion):
           var name: ptr ConstChar = nil
           var value: cdouble = 0
@@ -495,10 +514,18 @@ proc hasNegativeScale(c: CtxRef, crs: Crs): bool =
             nil,
             nil,
           ) != 0:
-            # "Scale factor at natural origin", ...; "Scale_Factor" in the WKT1
-            # of a method PROJ does not know.
-            if value < 0 and cstr(name).toLowerAscii.startsWith("scale"):
-              result = true
+            # "Scale factor at natural origin", "False easting", ...;
+            # "Scale_Factor" in the WKT1 of a method PROJ does not know.
+            let parameter = cstr(name).toLowerAscii
+            if value < 0 and parameter.startsWith("scale"):
+              negative = true
+            elif value != 0 and parameter.startsWith("false"):
+              falseOrigin = true
+        if negative:
+          if isTransverseMercator(c, conversion) and not falseOrigin:
+            result = axesTurned
+          else:
+            result = notComputed
         proj_destroy(conversion)
 
 proc checkAxes(c: CtxRef, crs: Crs, axes: seq[Axis]) =
@@ -519,14 +546,21 @@ proc checkAxes(c: CtxRef, crs: Crs, axes: seq[Axis]) =
     for a in axes:
       if a.angular and not a.isDegree:
         why = "its angles are in " & a.unitName & ", not degrees"
-    if hasNegativeScale(c, crs):
+    case negativeScale(c, crs)
+    of noNegativeScale:
+      discard
+    of axesTurned:
       raise (ref ProjAxisError)(
         msg:
           $crs & ": its scale factor is negative, so x runs west and y south " &
-          "although its axes say east, north; pass allowOtherAxes = true to use " &
-          "it so, or to use the EPSG CRS of the same name, if there is one, " &
-          "whose axes say west, south"
+          "although its axes say east, north; pass allowOtherAxes = true to use it " &
+          "so, or to use the EPSG CRS of the same system that getEpsgMatches " &
+          "suggests, whose axes say west, south. For x east and y north in " &
+          "Hartebeesthoek94, use its Inverted Lo17 to Lo33, among EPSG:11296 to " &
+          "EPSG:11306"
       )
+    of notComputed:
+      raise (ref ProjAxisError)(msg: $crs & ": its scale factor is negative")
   if why.len > 0:
     var dirs = ""
     for a in axes:
@@ -654,6 +688,8 @@ proc newTransformer*(
   ##   scale factor is negative; refused with `ProjAxisError` otherwise. With
   ##   a negative scale factor (ESRI:102470 to ESRI:102489) the axes state
   ##   east, north and mean west, south: x grows to the west, y to the south.
+  ##   PROJ computes that only for a Transverse Mercator without a false
+  ##   easting or northing: with any other it computes no point.
   ##
   ## Raises `ProjOperationError` when there is no operation, naming the grid
   ## files the operations lack (at most five missing ones, every damaged one);

@@ -3,11 +3,15 @@
 # asked for.
 #
 # The negative scale factor: seen to fail with the check in checkAxes removed
-# (every "refused" below), with each of hasNegativeScale's ways to the
+# (every "refused" below), with each of negativeScale's ways to the
 # projection removed (compound and bound: horizontal; derived: the base CRS),
 # and with either half of its condition removed (`value < 0`, the parameter's
 # name: the last test, by CRS with a negative longitude of origin or false
 # northing).
+#
+# What the message advises: seen to fail with the message as it was for every
+# method, with isTransverseMercator always true, with its code and its name
+# removed one at a time, and with the false easting and northing not asked.
 
 import std/[math, strutils, unittest]
 import nimProjStatic
@@ -127,7 +131,8 @@ suite "axes: a negative scale factor":
       except ProjAxisError as e:
         check e.msg.startsWith("Hartebeesthoek94_Lo33 (ESRI:102489): " & negative)
         check "allowOtherAxes = true" in e.msg
-        check "EPSG CRS of the same name" in e.msg
+        check "getEpsgMatches" in e.msg
+        check "EPSG:11296 to EPSG:11306" in e.msg
 
   test "without a code, in WKT1, compound, bound and derived":
     check ctx.newCrs(wkt).id == ""
@@ -165,7 +170,81 @@ suite "axes: a negative scale factor":
             allowOtherAxes = allow,
           )
 
-  test "asked for: the numbers of the EPSG CRS of the same name":
+  proc withParameter(definition, name, value: string): string =
+    # The WKT with the value of its parameter `name...` replaced, and no code.
+    let start = definition.find("\",", definition.find("PARAMETER[\"" & name)) + 2
+    result =
+      definition[0 ..< start] & value & definition[definition.find(",", start) .. ^1]
+    result = result[0 ..< result.rfind(",ID[")] & "]"
+
+  template refusedAsUncomputed(definition: string, lon, lat: float) =
+    # Refused with what was read and no advice, and no point can be computed.
+    let crs = ctx.newCrs(definition)
+    check refusal(crs, wgs84) == $crs & ": its scale factor is negative"
+    check refusal(wgs84, crs) == $crs & ": its scale factor is negative"
+    let t = newTransformer(wgs84, crs, allowOtherAxes = true)
+    expect ProjTransformError:
+      discard t.transform(Coord(x: lon, y: lat))
+
+  test "what PROJ cannot compute: the message says only what was read":
+    # Lambert, Mercator, stereographic; Transverse Mercator with a false easting.
+    for (code, lon, lat) in [
+      ("EPSG:27572", 2.0, 47.0),
+      ("EPSG:3832", 150.0, 10.0),
+      ("EPSG:28992", 5.0, 52.0),
+      ("EPSG:32614", -99.5, 30.0),
+    ]:
+      checkpoint code
+      let definition = ctx.newCrs(code).toWkt(multiline = false)
+      refusedAsUncomputed(definition.withParameter("Scale factor", "-1"), lon, lat)
+    refusedAsUncomputed(coded.withParameter("False northing", "1000"), 32.5, -27.0)
+
+  test "a Transverse Mercator by its code alone or its name alone":
+    const both = "METHOD[\"Transverse Mercator\",ID[\"EPSG\",9807]]"
+    check both in wkt
+    for one in [
+      "METHOD[\"Gauss Kruger\",ID[\"EPSG\",9807]]", "METHOD[\"Transverse Mercator\"]",
+      "METHOD[\"Transverse_Mercator\"]",
+    ]:
+      checkpoint one
+      let definition = wkt.replace(both, one)
+      check refusedBothWays(definition)
+      let t = newTransformer(wgs84, ctx.newCrs(definition), allowOtherAxes = true)
+      check abs(t.transform(Coord(x: 32.5, y: -27.0)).x - 49_627.818026) < 1e-6
+
+  test "the CRS the message names":
+    # getEpsgMatches: the same numbers, axes west, south, with the option.
+    for code in 102470 .. 102489:
+      checkpoint "ESRI:" & $code
+      let esri = ctx.newCrs("ESRI:" & $code)
+      let matches = esri.getEpsgMatches
+      check matches.len == 1
+      if matches.len == 1:
+        let epsg = ctx.newCrs(matches[0].id)
+        check refusal(wgs84, epsg) != ""
+        let t = newTransformer(wgs84, epsg, allowOtherAxes = true)
+        check t.targetAxes[0].direction == "west" and
+          t.targetAxes[1].direction == "south"
+        let u = newTransformer(wgs84, esri, allowOtherAxes = true)
+        let p = t.transform(Coord(x: 25.0, y: -27.0))
+        let q = u.transform(Coord(x: 25.0, y: -27.0))
+        check abs(p.x - q.x) < 1e-6 and abs(p.y - q.y) < 1e-6
+    # The Inverted ones: accepted as they are, the ESRI numbers negated.
+    let inverted = ctx.findCrs("Hartebeesthoek94 / Inverted Lo")
+    check inverted.len == 9
+    for i, info in inverted:
+      checkpoint info.id
+      check info.name == "Hartebeesthoek94 / Inverted Lo" & $(17 + 2 * i)
+      let t = ctx.newTransformer("EPSG:4326", info.id)
+      check t.targetAxes[0].direction == "east" and t.targetAxes[1].direction == "north"
+      let u =
+        ctx.newTransformer("EPSG:4326", "ESRI:" & $(102481 + i), allowOtherAxes = true)
+      let p = t.transform(Coord(x: 25.0, y: -27.0))
+      let q = u.transform(Coord(x: 25.0, y: -27.0))
+      check abs(p.x + q.x) < 1e-6 and abs(p.y + q.y) < 1e-6
+    check inverted[0].id == "EPSG:11296" and inverted[^1].id == "EPSG:11306"
+
+  test "asked for: the numbers of the EPSG CRS of the same system":
     for (esri, epsg, lon) in [
       ("ESRI:102470", "EPSG:22275", 15.5), ("ESRI:102489", "EPSG:2055", 32.5)
     ]:
