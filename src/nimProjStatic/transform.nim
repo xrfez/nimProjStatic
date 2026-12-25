@@ -10,7 +10,10 @@
 ## normalized axes are not east, north (and up), or whose angles are not in
 ## degrees (south-oriented Krovak EPSG:2065, grads EPSG:4807), is refused
 ## with `ProjAxisError` unless `newTransformer` is given `allowOtherAxes`;
-## `sourceAxes` and `targetAxes` then say what the coordinates are.
+## `sourceAxes` and `targetAxes` then say what the coordinates are. So is a
+## projected CRS with a negative scale factor (ESRI:102470 to ESRI:102489,
+## the Cape_Lo and Hartebeesthoek94_Lo systems): its axes say east, north, and
+## `sourceAxes` and `targetAxes` repeat it, but x runs west and y south.
 ##
 ## **Accuracy is never silent.** PROJ picks, for each point, an operation it
 ## can run, and falls back without a word when the best one needs a grid
@@ -446,9 +449,61 @@ proc isLonLatDegrees(c: CtxRef, crs: Crs, axes: seq[Axis]): bool =
       proj_destroy(pm)
   c.clearLog()
 
-proc checkAxes(crs: Crs, axes: seq[Axis]) =
+proc horizontal(c: CtxRef, crs: Crs): Crs =
+  let kind = proj_get_type(crs.pj)
+  if kind == PJ_TYPE_COMPOUND_CRS:
+    let sub = proj_crs_get_sub_crs(c.handle, crs.pj, 0)
+    if sub != nil:
+      result = horizontal(c, toCrs(c, sub))
+  elif kind == PJ_TYPE_BOUND_CRS:
+    let base = proj_get_source_crs(c.handle, crs.pj)
+    if base != nil:
+      result = horizontal(c, toCrs(c, base))
+  else:
+    result = crs
+
+proc hasNegativeScale(c: CtxRef, crs: Crs): bool =
+  # Whether the projection of crs, of its horizontal part, or of the projected
+  # CRS it is derived from has a scale factor below 0. The conversion that
+  # derives one is not asked: an affine one has coefficients that may be
+  # negative.
+  let part = horizontal(c, crs)
+  if not part.isNil:
+    let kind = proj_get_type(part.pj)
+    if kind == PJ_TYPE_DERIVED_PROJECTED_CRS:
+      let base = proj_get_source_crs(c.handle, part.pj)
+      if base != nil:
+        result = hasNegativeScale(c, toCrs(c, base))
+    elif kind == PJ_TYPE_PROJECTED_CRS:
+      let conversion = proj_crs_get_coordoperation(c.handle, part.pj)
+      if conversion != nil:
+        for i in 0.cint ..< proj_coordoperation_get_param_count(c.handle, conversion):
+          var name: ptr ConstChar = nil
+          var value: cdouble = 0
+          if proj_coordoperation_get_param(
+            c.handle,
+            conversion,
+            i,
+            addr name,
+            nil,
+            nil,
+            addr value,
+            nil,
+            nil,
+            nil,
+            nil,
+            nil,
+            nil,
+          ) != 0:
+            # "Scale factor at natural origin", ...; "Scale_Factor" in the WKT1
+            # of a method PROJ does not know.
+            if value < 0 and cstr(name).toLowerAscii.startsWith("scale"):
+              result = true
+        proj_destroy(conversion)
+
+proc checkAxes(c: CtxRef, crs: Crs, axes: seq[Axis]) =
   # Raises ProjAxisError unless axes are geocentric X, Y, Z, or east, north
-  # (and up) with angles in degrees.
+  # (and up) with angles in degrees, and true of the coordinates.
   var geocentric = axes.len == 3
   for a in axes:
     if a.direction notin ["geocentricX", "geocentricY", "geocentricZ"]:
@@ -464,6 +519,14 @@ proc checkAxes(crs: Crs, axes: seq[Axis]) =
     for a in axes:
       if a.angular and not a.isDegree:
         why = "its angles are in " & a.unitName & ", not degrees"
+    if hasNegativeScale(c, crs):
+      raise (ref ProjAxisError)(
+        msg:
+          $crs & ": its scale factor is negative, so x runs west and y south " &
+          "although its axes say east, north; pass allowOtherAxes = true to use " &
+          "it so, or to use the EPSG CRS of the same name, if there is one, " &
+          "whose axes say west, south"
+      )
   if why.len > 0:
     var dirs = ""
     for a in axes:
@@ -559,19 +622,6 @@ proc unusableGrids(
 
 # ------------------------------------------------------------ creating --
 
-proc horizontal(c: CtxRef, crs: Crs): Crs =
-  let kind = proj_get_type(crs.pj)
-  if kind == PJ_TYPE_COMPOUND_CRS:
-    let sub = proj_crs_get_sub_crs(c.handle, crs.pj, 0)
-    if sub != nil:
-      result = horizontal(c, toCrs(c, sub))
-  elif kind == PJ_TYPE_BOUND_CRS:
-    let base = proj_get_source_crs(c.handle, crs.pj)
-    if base != nil:
-      result = horizontal(c, toCrs(c, base))
-  else:
-    result = crs
-
 proc newTransformer*(
     source, target: Crs,
     area = none(LonLatBox),
@@ -600,8 +650,10 @@ proc newTransformer*(
   ##   best-ranked operation cannot run fails, and creating fails when there
   ##   is only one operation and it cannot run.
   ## * `allowOtherAxes = true` accepts a CRS whose normalized axes are not
-  ##   east, north (and up), or whose angles are not in degrees; refused with
-  ##   `ProjAxisError` otherwise (see the module documentation).
+  ##   east, north (and up), or whose angles are not in degrees, or whose
+  ##   scale factor is negative; refused with `ProjAxisError` otherwise. With
+  ##   a negative scale factor (ESRI:102470 to ESRI:102489) the axes state
+  ##   east, north and mean west, south: x grows to the west, y to the south.
   ##
   ## Raises `ProjOperationError` when there is no operation, naming the grid
   ## files the operations lack (at most five missing ones, every damaged one);
@@ -640,8 +692,8 @@ proc newTransformer*(
   let srcAxes = src.axes
   let dstAxes = dst.axes
   if not allowOtherAxes:
-    checkAxes(source, srcAxes)
-    checkAxes(target, dstAxes)
+    checkAxes(c, source, srcAxes)
+    checkAxes(c, target, dstAxes)
   # Searched before the ref is made: a raise inside the object constructor
   # would leave the ref allocated and never freed (seen with ORC).
   var found = 0
@@ -765,12 +817,16 @@ proc target*(t: Transformer): Crs {.inline.} =
   t.target
 
 proc sourceAxes*(t: Transformer): lent seq[Axis] {.inline.} =
-  ## The axes of the source coordinates, in the order used here (x, y, z).
+  ## The axes of the source coordinates, in the order used here (x, y, z), as
+  ## the CRS states them: one with a negative scale factor states east, north
+  ## and means west, south (see `newTransformer`'s `allowOtherAxes`).
   discard t.ctxChecked
   t.axes[0]
 
 proc targetAxes*(t: Transformer): lent seq[Axis] {.inline.} =
-  ## The axes of the target coordinates, in the order used here (x, y, z).
+  ## The axes of the target coordinates, in the order used here (x, y, z), as
+  ## the CRS states them: one with a negative scale factor states east, north
+  ## and means west, south (see `newTransformer`'s `allowOtherAxes`).
   discard t.ctxChecked
   t.axes[1]
 

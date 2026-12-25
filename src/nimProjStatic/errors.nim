@@ -42,5 +42,6 @@ type
   ProjAxisError* = object of ProjError
     ## A transformer refused because a CRS's coordinates, put in this
     ## package's order, would not be east, north (and up) in degrees or the
-    ## CRS's own linear unit: a south- or west-oriented projected CRS, or a
-    ## geographic CRS in grads. See `newTransformer`'s `allowOtherAxes`.
+    ## CRS's own linear unit: a south- or west-oriented projected CRS, one that
+    ## states east, north but has a negative scale factor, or a geographic CRS
+    ## in grads. See `newTransformer`'s `allowOtherAxes`.

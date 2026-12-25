@@ -473,8 +473,9 @@ ProjAxisError = object of ProjError
 
 A transformer refused because a CRS's coordinates, put in this
 package's order, would not be east, north (and up) in degrees or the
-CRS's own linear unit: a south- or west-oriented projected CRS, or a
-geographic CRS in grads. See `newTransformer`'s `allowOtherAxes`.
+CRS's own linear unit: a south- or west-oriented projected CRS, one that
+states east, north but has a negative scale factor, or a geographic CRS
+in grads. See `newTransformer`'s `allowOtherAxes`.
 
 ## nimProjStatic/factors
 
@@ -721,7 +722,10 @@ has none) and a geocentric CRS is X, Y, Z in metres. A CRS whose
 normalized axes are not east, north (and up), or whose angles are not in
 degrees (south-oriented Krovak EPSG:2065, grads EPSG:4807), is refused
 with `ProjAxisError` unless `newTransformer` is given `allowOtherAxes`;
-`sourceAxes` and `targetAxes` then say what the coordinates are.
+`sourceAxes` and `targetAxes` then say what the coordinates are. So is a
+projected CRS with a negative scale factor (ESRI:102470 to ESRI:102489,
+the Cape_Lo and Hartebeesthoek94_Lo systems): its axes say east, north, and
+`sourceAxes` and `targetAxes` repeat it, but x runs west and y south.
 
 **Accuracy is never silent.** PROJ picks, for each point, an operation it
 can run, and falls back without a word when the best one needs a grid
@@ -909,8 +913,10 @@ context.
   best-ranked operation cannot run fails, and creating fails when there
   is only one operation and it cannot run.
 * `allowOtherAxes = true` accepts a CRS whose normalized axes are not
-  east, north (and up), or whose angles are not in degrees; refused with
-  `ProjAxisError` otherwise (see the module documentation).
+  east, north (and up), or whose angles are not in degrees, or whose
+  scale factor is negative; refused with `ProjAxisError` otherwise. With
+  a negative scale factor (ESRI:102470 to ESRI:102489) the axes state
+  east, north and mean west, south: x grows to the west, y to the south.
 
 Raises `ProjOperationError` when there is no operation, naming the grid
 files the operations lack (at most five missing ones, every damaged one);
@@ -981,7 +987,9 @@ Raises `ProjThreadError`.
 proc sourceAxes(t: Transformer): lent seq[Axis]
 ```
 
-The axes of the source coordinates, in the order used here (x, y, z).
+The axes of the source coordinates, in the order used here (x, y, z), as
+the CRS states them: one with a negative scale factor states east, north
+and means west, south (see `newTransformer`'s `allowOtherAxes`).
 
 Raises `ProjThreadError`.
 
@@ -991,7 +999,9 @@ Raises `ProjThreadError`.
 proc targetAxes(t: Transformer): lent seq[Axis]
 ```
 
-The axes of the target coordinates, in the order used here (x, y, z).
+The axes of the target coordinates, in the order used here (x, y, z), as
+the CRS states them: one with a negative scale factor states east, north
+and means west, south (see `newTransformer`'s `allowOtherAxes`).
 
 Raises `ProjThreadError`.
 

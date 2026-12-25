@@ -20,6 +20,12 @@
   `Outcome.heightUntransformed` counts the point. The arrays without `zs` use z = 0 and give
   no height. A geoid model needs its grid file, like any grid. A vertical CRS on its own is
   refused (`ProjAxisError`) unless `allowOtherAxes = true`.
+- **Axes that say one thing and mean another.** ESRI:102470 to ESRI:102489 (the
+  Cape_Lo and Hartebeesthoek94_Lo systems) state east, north, but their scale factor is -1:
+  x runs west and y south. Any CRS with a negative scale factor is refused (`ProjAxisError`) unless
+  `allowOtherAxes = true`; `sourceAxes` and `targetAxes` then still say east, north. The EPSG
+  CRS of the same name (EPSG:2055 for ESRI:102489) gives the same numbers and states west,
+  south; it needs `allowOtherAxes = true` too.
 - **Epochs.** An epoch is a decimal year: `Coord.t`, or `epoch =` for a whole array, or
   `epochs` (one per point, with `zs`). A time-dependent operation without one runs at its
   reference epoch, and `Outcome.noEpoch` counts the point. A CRS cannot carry a coordinate
@@ -78,7 +84,7 @@ them. An `AssertionDefect` is a programming error and is not caught by `Catchabl
 | `ProjOperationError` | `no operation from … to …`, then PROJ's reason and `(missing grid files: …; damaged grid files: …)` when operations lack them: at most five missing files, then `and N more`, and every damaged one | no operation between the two, or none the options allow (`onlyBest`, `allowBallpark`); or more than 32767 | check the pair and the options; [add the grid](guide/grids.md) the message names, or fetch a damaged one again |
 | `ProjOperationError` | `cannot list the operations` | PROJ's search for operations failed, or `newTransformer` got CRS of two celestial bodies | read PROJ's reason; use two CRS of the same body. If a report raised it, a later report tries again |
 | `ProjOperationError` | `more than 32767 operations from …` | the full search found too many to index | give `newTransformer` an `area` |
-| `ProjAxisError` | `…: its axes are not east, north`, `…: its third axis is not up`, `…: its angles are in …` | x east, y north would be false for this CRS | use another CRS, or `allowOtherAxes = true` and read the [axes](guide/find-a-crs.md#axis-order-and-units) |
+| `ProjAxisError` | `…: its axes are not east, north`, `…: its third axis is not up`, `…: its angles are in …`, `…: its scale factor is negative` | x east, y north would be false for this CRS | use another CRS, or `allowOtherAxes = true` and read the [axes](guide/find-a-crs.md#axis-order-and-units) |
 | `ProjTransformError` | `cannot transform (…)`, then `not a finite number` | NaN or infinity went in | check the input |
 | `ProjTransformError` | `cannot transform (…)`, then `outside the area of use` | refused by `allowBallpark = false` or `refuseOutsideArea` | check the point and its x, y order, or relax the option |
 | `ProjTransformError` | `cannot transform (…)`, then PROJ's reason and the grid files the operation read | outside the projection or a grid, a grid with wrong bytes inside, or a missing or damaged grid with `onlyBest` | Check the point and add any missing grid. If a named file may be damaged, compare its size with the published size and fetch it again. |

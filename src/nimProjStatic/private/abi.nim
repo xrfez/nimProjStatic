@@ -415,6 +415,7 @@ var
   PJ_TYPE_BOUND_CRS* {.importc, header: "proj.h", nodecl.}: PJ_TYPE
   PJ_TYPE_VERTICAL_CRS* {.importc, header: "proj.h", nodecl.}: PJ_TYPE
   PJ_TYPE_PROJECTED_CRS* {.importc, header: "proj.h", nodecl.}: PJ_TYPE
+  PJ_TYPE_DERIVED_PROJECTED_CRS* {.importc, header: "proj.h", nodecl.}: PJ_TYPE
   PJ_ELLPS2D_LONGITUDE_LATITUDE* {.importc, header: "proj.h", nodecl.}:
     PJ_ELLIPSOIDAL_CS_2D_TYPE
   PJ_CS_TYPE_ELLIPSOIDAL* {.importc, header: "proj.h", nodecl.}:
@@ -448,6 +449,19 @@ proc proj_cs_get_axis_info*(
 proc proj_crs_get_sub_crs*(ctx: ptr PJ_CONTEXT, crs: ptr PJ, index: cint): ptr PJ
 proc proj_get_source_crs*(ctx: ptr PJ_CONTEXT, p: ptr PJ): ptr PJ
 proc proj_crs_get_geodetic_crs*(ctx: ptr PJ_CONTEXT, crs: ptr PJ): ptr PJ
+proc proj_crs_get_coordoperation*(ctx: ptr PJ_CONTEXT, crs: ptr PJ): ptr PJ
+proc proj_coordoperation_get_param_count*(ctx: ptr PJ_CONTEXT, op: ptr PJ): cint
+proc proj_coordoperation_get_param*(
+  ctx: ptr PJ_CONTEXT,
+  op: ptr PJ,
+  index: cint,
+  name, authName, code: ptr ptr ConstChar,
+  value: ptr cdouble,
+  valueString: ptr ptr ConstChar,
+  unitConvFactor: ptr cdouble,
+  unitName, unitAuthName, unitCode, unitCategory: ptr ptr ConstChar,
+): cint
+
 proc proj_crs_get_datum_forced*(ctx: ptr PJ_CONTEXT, crs: ptr PJ): ptr PJ
 proc proj_get_ellipsoid*(ctx: ptr PJ_CONTEXT, p: ptr PJ): ptr PJ
 proc proj_ellipsoid_get_parameters*(
