@@ -1,48 +1,7 @@
 # nimProjStatic
 
-Coordinate transformations in Nim with [PROJ](https://proj.org) compiled into your program.
-PROJ, SQLite and PROJ's EPSG database are linked statically. The program needs no PROJ
-installation and never reads a `proj.db` from the disk.
-
-A wrapper that loads a system PROJ runs whatever version and data the machine has. Here they
-are fixed when you compile: PROJ 9.9.0, EPSG dataset v13.102.
-
-- **It says how good each result is.** PROJ quietly uses a coarser operation when the best one
-  needs a grid file that is not there. NAD27 to NAD83 in Texas without `us_noaa_conus.tif`
-  differs by 2.18 m at the test point
-  ([tests/tgrids.nim](tests/tgrids.nim)). Every transform tells which operation it used and
-  its stated accuracy, and flags ballpark results, points outside the area of use of the
-  operation or either CRS, missing epochs and untransformed heights. It also names the better
-  operations a missing grid keeps out, and where. The operation reported is checked point by
-  point against PROJ's own record ([tests/tsweep.nim](tests/tsweep.nim)).
-- **It reads only what you name.** Grids come from directories you give at run time. Network
-  access is not compiled in: a missing grid is reported, never fetched.
-- **x is east and y north**, whatever axis order the CRS itself defines. A CRS for which that
-  would be false is refused unless you ask for it.
-- **Arrays in place.** Transform arrays of x, y, z and epochs with no allocation per point.
-  The first point judged allocates the transformer's area caches.
-- **CRS** from `"EPSG:nnnn"`, WKT or a PROJ string, with name, identifier, axes and WKT out. EPSG codes are suggested
-  for a CRS without one, and the database's CRS can be listed.
-
-Linux (x86-64, aarch64) and Windows (x86-64, [cross-built with zig](docs/guide/windows.md)).
-
-## Install
-
-Needs Nim 2.2.0 or newer. The package is not on Nimble. In your nimble file:
-
-```nim fragment
-requires "https://github.com/xrfez/nimProjStatic#v0.2.0"
-```
-
-The same line makes it an Atlas dependency. With a checkout, pass
-`--path:<checkout>/src` to the compiler.
-
-The first compile builds PROJ by itself, which takes some minutes. It needs a C and a C++17
-compiler, CMake and a network connection: see
-[the first compile](docs/guide/getting-started.md#the-first-compile), or
-[build it ahead of time](docs/native-build.md#running-it-yourself).
-
-## Example
+Coordinate transformations in Nim with [PROJ](https://proj.org), SQLite and the EPSG database
+linked into your program, which needs no PROJ installed.
 
 ```nim
 import nimProjStatic
@@ -54,6 +13,47 @@ echo p.x, " ", p.y # 452019.4386299148 3374297.773488278
 doAssert abs(p.x - 452_019.44) < 0.01
 doAssert t.lastOutcome.isClean
 ```
+
+| Task | Call |
+|---|---|
+| convert points or arrays between two systems | [`newTransformer`](docs/api.md#newtransformer-1), [`transform`](docs/api.md#transform), [`inverse`](docs/api.md#inverse) |
+| know how good the result is | [`lastOutcome`](docs/api.md#lastoutcome), [`isClean`](docs/api.md#isclean) |
+| see which grid file would make it better, and where | [`betterAt`](docs/api.md#betterat), [`missingGrids`](docs/api.md#missinggrids) |
+| find a system by its name or place | [`findCrs`](docs/api.md#findcrs) |
+| get suggested EPSG codes for a file's WKT | [`getEpsgMatches`](docs/api.md#getepsgmatches) |
+| read what a system is | [`name`](docs/api.md#name), [`id`](docs/api.md#id-1), [`axes`](docs/api.md#axes), [`toWkt`](docs/api.md#towkt) |
+
+Why this one:
+
+- PROJ 9.9.0 and EPSG dataset v13.102, fixed when you compile, not what the machine has.
+- Grids are read only from folders you name; no system PROJ data is read.
+- x is east and y north; a CRS for which that is false is refused unless you allow it.
+- It says when a result is coarse: NAD27 to NAD83 in Texas without `us_noaa_conus.tif` is
+  2.18 m from the grid's result at the [test point](tests/tgrids.nim).
+- Arrays are transformed in place, with no allocation per point.
+
+Not here ([limits](docs/limits.md)): network access or grid downloads, PROJ pipelines, systems
+other than Linux (x86-64, aarch64) and Windows (x86-64, [cross-built](docs/guide/windows.md)).
+
+Cost:
+
+- The first compile takes minutes and needs CMake, a C++ compiler and a network connection.
+- About 17 MB is added to the program.
+
+## Install
+
+Needs Nim 2.2.0 or newer. The package is not on Nimble. In your nimble file:
+
+```nim fragment
+requires "https://github.com/xrfez/nimProjStatic#v0.2.0"
+```
+
+The same line makes it an Atlas dependency. With a checkout, pass `--path:<checkout>/src` to
+the compiler. This page describes the next release: v0.2.0 has no `findCrs` or
+`getEpsgMatches`.
+
+See [the first compile](docs/guide/getting-started.md#the-first-compile) for all it needs, or
+[build PROJ ahead of time](docs/native-build.md#running-it-yourself).
 
 ## Learn more
 

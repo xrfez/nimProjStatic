@@ -6,7 +6,7 @@ For people and for coding agents. Start here, read the one page your task needs.
 |---|---|
 | use it for the first time | [guide/getting-started.md](guide/getting-started.md) |
 | get a more accurate result; a grid is reported missing | [guide/grids.md](guide/grids.md) |
-| find which CRS to use; read a code, WKT or a PROJ string; axis order and units | [guide/find-a-crs.md](guide/find-a-crs.md) |
+| find a CRS by name or place; get EPSG codes for a WKT without one; read a code, WKT or a PROJ string; axis order and units | [guide/find-a-crs.md](guide/find-a-crs.md) |
 | turn a distance on the map into one on the ground; the angle from grid north to true north | [guide/distances.md](guide/distances.md) |
 | know what an error means, what it cannot do, the common mistakes, what a program gets | [limits.md](limits.md) |
 | change the code; know how it is built inside; run the tests | [architecture.md](architecture.md) |
