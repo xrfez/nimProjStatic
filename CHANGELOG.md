@@ -7,7 +7,7 @@
   `failed` and `outsideCrs`.
 - Breaking: a CRS with a negative scale factor is refused (`ProjAxisError`). ESRI:102470 to
   ESRI:102489 state east, north, but x runs west and y south; before, both signs came out turned
-  without a word. `allowOtherAxes = true` takes such a CRS.
+  without a word. `allowOtherAxes = true` takes such a CRS; the message says what to use instead.
 - Breaking: `newCrs` and the text form of `newTransformer` refuse text that matches only part
   of the CRS name PROJ found (such as "Pulkovo") and has no exact match. The
   `ProjDefinitionError` lists up to five candidates with their codes.
@@ -17,22 +17,28 @@
   refused when opened. A good copy in a later grid folder is used; otherwise the grid counts as
   missing for `onlyBest` and in every report, and `GridUse` has the new field `damaged`, with
   `path`. Before, PROJ took a coarser operation (NAD27 to NAD83 at 30° N, 98° W in Texas: 2.6 m
-  off) and `betterAt` named nothing better. Where the damaged grid's operation was the only one,
-  the point failed with `ProjTransformError`; now it goes through a ballpark, so a height can come
+  off) and `betterAt` named nothing better. Where a GeoTIFF cut short was the grid of the only
+  operation, the point failed with `ProjTransformError`; now it goes through a ballpark, so a height can come
   out unchanged, and `isClean` is false. To get an error instead, pass `onlyBest = true` (the
-  point fails) or `allowBallpark = false` (`newTransformer` raises `ProjOperationError`). Wrong
-  bytes in a file of the right length are not noticed (docs/limits.md).
+  point fails) or `allowBallpark = false` (`newTransformer` raises `ProjOperationError`). The
+  grid is refused also for the points that the remaining part covers, which 0.2.0 transformed with
+  it. Wrong bytes in a file of the right length are not noticed (docs/limits.md).
 - Breaking: `candidates`, `betterAt`, `betterIn`, `betterAnywhere`, `isBestAnywhere` and
   `missingGridsAnywhere` can now also raise `ProjError` itself, not only its subtypes. A
   `{.raises.}` list that names only the subtypes no longer compiles: write `ProjError`, which
   covers them. The cause: a report first asked for after `addGridDirectory` counts the grid
   folders of the moment the transformer was made, not the new ones. Before, it could say that
   nothing better exists while the transformer still worked without the grid.
-- `Outcome.outsideCrs` counts points outside every area that the source or the target CRS
-  states. `Outcome.farOutsideCrs` counts those of them that are further outside than the area is
-  wide (west, east) or high (south, north): a nonzero count makes `isClean` false, a point a
-  little over the edge does not. `Outcome.furthestOutsideCrs` gives about how many metres
-  outside the furthest point is.
+- Breaking: `betterAt` for a point that is no place in the source CRS (NaN, infinity or a
+  latitude beyond 90 in degrees, such as the result of the transform passed by mistake), and
+  `betterIn(x, y)` when points are given and none is a place, raise `ProjTransformError`. Before,
+  they gave an empty list, which reads as "nothing better".
+- Breaking: a program that asks `isClean` gets another answer for points far outside a CRS's own
+  area: clean in 0.2.0, they are not now. `Outcome.outsideCrs` counts points outside every area
+  that the source or the target CRS states. `Outcome.farOutsideCrs` counts those of them that
+  are further outside than the area is wide (west, east) or high (south, north): a nonzero count
+  makes `isClean` false, a point a little over the edge does not. `Outcome.furthestOutsideCrs`
+  gives about how many metres outside the furthest point is.
 - `scaleFactors`: the scale (along the meridian, along the parallel, of areas) and the meridian
   convergence of a projected CRS at a place. Where it cannot measure them, as at a pole or a
   cut in the map, it raises `ProjTransformError`.
