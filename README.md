@@ -21,8 +21,8 @@ are fixed when you compile: PROJ 9.9.0, EPSG dataset v13.102.
   would be false is refused unless you ask for it.
 - **Arrays in place.** Transform arrays of x, y, z and epochs with no allocation per point.
   The first point judged allocates the transformer's area caches.
-- **CRS** from `"EPSG:nnnn"`, WKT or a PROJ string, with name, identifier, axes and WKT out.
-  The database's CRS can be listed.
+- **CRS** from `"EPSG:nnnn"`, WKT or a PROJ string, with name, identifier, axes and WKT out. EPSG codes are suggested
+  for a CRS without one, and the database's CRS can be listed.
 
 Linux (x86-64, aarch64) and Windows (x86-64, [cross-built with zig](docs/guide/windows.md)).
 

@@ -7,6 +7,7 @@ never reads a `proj.db` from the disk.
 * `context`: `ProjContext`, one per thread; grid directories.
 * `crs`: `Crs` from "EPSG:nnnn", WKT or a PROJ string.
 * `catalog`: the CRS in the database (`crsCatalog`), and `findCrs`, by name or place.
+* `identify`: `getEpsgMatches`, EPSG codes suggested for a CRS without one.
 * `transform`: `Transformer`: points and arrays, forward and inverse, x
   east and y north (a CRS for which that would be false is refused unless
   asked for); per call, how the points were transformed (`Outcome`); and
@@ -469,6 +470,81 @@ A transformer refused because a CRS's coordinates, put in this
 package's order, would not be east, north (and up) in degrees or the
 CRS's own linear unit: a south- or west-oriented projected CRS, or a
 geographic CRS in grads. See `newTransformer`'s `allowOtherAxes`.
+
+## nimProjStatic/identify
+
+Suggestions of EPSG codes for a CRS that carries none.
+
+### `Crs`
+
+```nim fragment
+Crs = object
+```
+
+A coordinate reference system. Copies share one immutable PROJ object.
+A default `Crs` holds none (`isNil`); use one made by `newCrs`.
+
+### `EpsgMatch`
+
+```nim fragment
+EpsgMatch = object
+  id*: string                ## such as "EPSG:2277"
+  name*: string              ## the EPSG CRS's name
+  confidence*: int           ## PROJ's, 0..100
+```
+
+One EPSG CRS that resembles the CRS asked about.
+
+### `getEpsgMatches`
+
+```nim fragment
+proc getEpsgMatches(c: Crs): seq[EpsgMatch]
+```
+
+The EPSG CRS that PROJ's search (`proj_identify`) finds for `c`, the most
+confident first and equals in PROJ's order; empty when it finds none.
+Raises `ProjError` when the search itself fails.
+
+This only suggests: `c` is not changed, its `id` stays as it was and
+nothing is chosen. A projected, geographic, vertical or compound CRS made
+from an EPSG code gives that code.
+
+PROJ's confidence levels, in its own words:
+* 100: the name matches the EPSG CRS's name and both are equivalent. For
+  a geographic or projected CRS whose axis order the text leaves open (ESRI
+  WKT), the axis order is ignored.
+* 90: the CRS are equivalent, but the names are not exactly the same.
+* 70: the CRS are equivalent, but the names are not.
+* 25: the CRS are not equivalent, but the names are somewhat alike.
+
+PROJ gives other values too, such as 60 and 50. Whatever the level, a
+match can differ from `c` in units, axis order, datum or names, so check
+it: `isEquivalentTo` with `ignoreAxisOrder` tells whether it means the
+same. That flag covers latitude and longitude only, so false also comes
+when nothing but the order of a projected CRS's axes differs: EPSG lists
+north first for EPSG:3035, 31467, 2180 and 2193, ESRI WKT east first. Then
+compare `axes`: at 100 or 90, the same directions and units in another
+order are no reason to drop the match, and a `Transformer` gives the same
+x, y for both. For example:
+* UTM zone 14N of NAD83 in US survey feet gives EPSG:26914, which is in
+  metres, at 50.
+* A PROJ string with an ellipsoid and no datum can give many CRS at one
+  level, on different datums.
+* A CRS with a shift to another datum (a bound CRS) gives the code of the
+  CRS without that shift, and `isEquivalentTo` is false for it: the code
+  does not carry the shift. With `+towgs84` or WKT1's `TOWGS84` the level is
+  up to 100 when EPSG knows that shift, else at most 70. PROJ refuses to
+  search with a grid shift (`+nadgrids`): the search and its levels are then
+  those of the CRS without the shift. A compound CRS that PROJ refuses for a
+  part with such a shift is searched without it too.
+* A compound CRS is matched with EPSG's compound CRS only. When EPSG has
+  none for the pair (WGS 84 / UTM zone 14N with NAVD88 height), the result
+  is empty although each part has a code. A match can have another height
+  unit: EPSG:2277+5703 (heights in metres) gives EPSG:8781 (in feet) at 25.
+
+A deprecated EPSG CRS can be among the matches.
+
+Raises `ProjThreadError`, `ProjError`.
 
 ## nimProjStatic/transform
 

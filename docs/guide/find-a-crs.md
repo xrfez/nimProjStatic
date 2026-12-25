@@ -68,6 +68,55 @@ x/y target: east, US survey foot
 x/y target: north, US survey foot
 ```
 
+## A CRS without a code
+
+A file may describe its CRS in WKT without an identifier, such as the `.prj` beside a
+shapefile. `getEpsgMatches` asks PROJ which EPSG CRS it resembles:
+
+```nim
+import nimProjStatic
+
+# The text of the .prj file (read it with readFile).
+const prj = """PROJCS["NAD_1983_StatePlane_Texas_Central_FIPS_4203_Feet",
+GEOGCS["GCS_North_American_1983",DATUM["D_North_American_1983",
+SPHEROID["GRS_1980",6378137.0,298.257222101]],PRIMEM["Greenwich",0.0],
+UNIT["Degree",0.0174532925199433]],PROJECTION["Lambert_Conformal_Conic"],
+PARAMETER["False_Easting",2296583.333],PARAMETER["False_Northing",9842500.0],
+PARAMETER["Central_Meridian",-100.333333333333],
+PARAMETER["Standard_Parallel_1",31.8833333333333],
+PARAMETER["Standard_Parallel_2",30.1166666666667],
+PARAMETER["Latitude_Of_Origin",29.6666666666667],
+UNIT["US survey foot",0.304800609601219]]"""
+
+let ctx = newProjContext()
+let crs = ctx.newCrs(prj)
+doAssert crs.id == ""
+
+# Suggestions, the most confident first. Nothing is chosen for you.
+let matches = crs.getEpsgMatches
+for m in matches:
+  echo m.id, " ", m.confidence, " ", m.name,
+    " same: ", crs.isEquivalentTo(ctx.newCrs(m.id), ignoreAxisOrder = true)
+doAssert matches[0].id == "EPSG:2277" and matches[0].confidence == 100
+
+# Once you have checked a match, ask for it by its code.
+let chosen = ctx.newCrs(matches[0].id)
+doAssert chosen.id == "EPSG:2277" and crs.id == ""
+```
+
+It prints `EPSG:2277 100 NAD83 / Texas Central (ftUS) same: true`.
+
+The result can be empty, or hold many CRS at the same level. A high confidence does not promise
+the same units, axis order, datum or names: check the match against what you know about the
+file. [`getEpsgMatches`](../api.md#getepsgmatches) lists the levels and the cases to watch.
+
+`same: false` does not always mean a wrong match. `ignoreAxisOrder` covers latitude and longitude
+only, and EPSG lists north first for some projected CRS (EPSG:3035, 31467, 2180, 2193) where ESRI
+WKT has east first. Then compare the `axes` of both: at 100 or 90, the same directions and units
+in another order are no reason to drop the match, and a `Transformer` gives the same x, y for
+both. It is also false for a CRS with a datum shift of its own (`+towgs84`, `+nadgrids`): the
+match is the CRS without that shift.
+
 ## Searching the list
 
 `findCrs` lists the CRS whose name holds all the words you give, in any order and ignoring
@@ -116,7 +165,7 @@ coordinates are what `sourceAxes` and `targetAxes` say. Geocentric CRS are X, Y,
   a CRS, or `newCrs` refused a partial name.
 - A PROJ string without `+type=crs` is an operation, not a CRS.
 - A CRS from a PROJ string, or from WKT without an identifier, has `id` "". No code is
-  guessed for it.
+  guessed for it: [ask for suggestions](#a-crs-without-a-code).
 - A retired code is not in the list unless `deprecated = true`.
 
 The messages are in [the error table](../limits.md#errors).

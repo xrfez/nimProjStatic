@@ -5,6 +5,7 @@
 ## * `context`: `ProjContext`, one per thread; grid directories.
 ## * `crs`: `Crs` from "EPSG:nnnn", WKT or a PROJ string.
 ## * `catalog`: the CRS in the database (`crsCatalog`), and `findCrs`, by name or place.
+## * `identify`: `getEpsgMatches`, EPSG codes suggested for a CRS without one.
 ## * `transform`: `Transformer`: points and arrays, forward and inverse, x
 ##   east and y north (a CRS for which that would be false is refused unless
 ##   asked for); per call, how the points were transformed (`Outcome`); and
@@ -17,6 +18,6 @@ runnableExamples:
   doAssert abs(p.x - 452_019.44) < 0.01
   doAssert t.lastOutcome.isClean and t.isBestAnywhere
 
-import nimProjStatic/[catalog, context, crs, errors, transform]
+import nimProjStatic/[catalog, context, crs, errors, identify, transform]
 
-export catalog, context, crs, errors, transform
+export catalog, context, crs, errors, identify, transform

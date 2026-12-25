@@ -27,7 +27,8 @@
   CRS as well as points outside the operation's area. Only `refuseOutsideArea` enables refusal
   for a CRS's own area.
   See [how CRS areas are checked](accuracy.md#per-call-the-outcome).
-- **Codes.** A CRS without an identifier is not matched to one.
+- **Codes.** A CRS without an identifier is never given one. `getEpsgMatches`
+  [suggests EPSG codes](guide/find-a-crs.md#a-crs-without-a-code) for you to check.
 - **Database.** PROJ 9.9.0 with EPSG dataset v13.102, fixed when you compile. A newer code
   needs a newer version of this package. `ctx.databaseMetadata("EPSG.VERSION")` tells which
   you have.
