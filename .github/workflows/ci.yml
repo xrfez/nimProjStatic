@@ -60,6 +60,77 @@ jobs:
       - name: Build the API docs (runs every runnable example)
         run: nim docs
 
+  # The oldest Nim the package says it works with, read from the nimble file.
+  oldest-nim:
+    if: ${{ !github.event.repository.private }}   # free on public repositories only
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read the oldest Nim from the nimble file
+        id: oldest
+        run: |
+          version=$(sed -n 's/^requires "nim >= \([0-9.]*\)"$/\1/p' nimProjStatic.nimble)
+          test -n "$version"
+          echo "nim=$version" >> "$GITHUB_OUTPUT"
+
+      - uses: jiro4989/setup-nim-action@v2
+        with:
+          nim-version: ${{ steps.oldest.outputs.nim }}
+
+      - name: Install CMake and Ninja
+        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build
+
+      - uses: actions/cache@v4
+        with:
+          path: build
+          key: native-linux-${{ hashFiles('src/nimProjStatic/native/build.sh') }}
+
+      - name: Build PROJ (when not cached)
+        run: sh src/nimProjStatic/native/build.sh
+
+      - name: Install nph for the format guard
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/nph.tar.gz" "https://github.com/arnetheduck/nph/releases/download/v${NPH_VERSION}/nph-linux_x64.tar.gz"
+          echo "${NPH_SHA256}  $RUNNER_TEMP/nph.tar.gz" | sha256sum --check --strict -
+          mkdir -p "$HOME/.local/bin"
+          tar -xzf "$RUNNER_TEMP/nph.tar.gz" -C "$HOME/.local/bin" nph
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Run the test suite with the oldest Nim
+        run: nim test
+
+  # The same suite on Linux aarch64. No format guard: nph has no Arm binary, and
+  # tests/tformat.nim says it checks on x86-64 only.
+  linux-arm:
+    if: ${{ !github.event.repository.private }}   # free on public repositories only
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+
+      # setup-nim-action may have no Arm binary: nim-lang.org's archive, as in
+      # contrib/devcontainer/Dockerfile.
+      - name: Install Nim
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/nim.tar.xz" "https://nim-lang.org/download/nim-${NIM_VERSION}-linux_arm64.tar.xz"
+          mkdir -p "$HOME/nim"
+          tar -xJf "$RUNNER_TEMP/nim.tar.xz" -C "$HOME/nim" --strip-components=1
+          echo "$HOME/nim/bin" >> "$GITHUB_PATH"
+
+      - name: Install CMake and Ninja
+        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build
+
+      - uses: actions/cache@v4
+        with:
+          path: build
+          key: native-linux-arm64-${{ hashFiles('src/nimProjStatic/native/build.sh') }}
+
+      - name: Build PROJ (when not cached)
+        run: sh src/nimProjStatic/native/build.sh
+
+      - name: Run the test suite on Arm
+        run: nim test
+
   # The same suite with gcc 14, which refuses what older gcc accepts (a `char **`
   # where `const char **` is declared, in the PROJ callbacks' types).
   linux-gcc14:

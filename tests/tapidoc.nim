@@ -2,15 +2,26 @@
 ## is named in the error. Linux only: Windows CI has the tests without tools/.
 ## Restoring the forward scan lets the bare entries steal adjacent comments.
 ## Deferring cleanup after the copy leaks the directory when the manifest is missing.
+## A Nim without `jsondoc --raw`, which tools/apidoc.nim needs (2.2.0), skips the
+## file and says so. Seen to skip with the probe asking for a switch no Nim has.
 
 import std/unittest
 
 when defined(linux):
-  import std/[os, strutils, tempfiles]
+  import std/[os, osproc, strutils, tempfiles]
   import fixtures
   import ../tools/apidoc
 
   let repo = testsDir.parentDir
+
+  # --version ends the run at once, after the switches before it were read.
+  let probe = execCmdEx(
+    quoteShell(getCurrentCompilerExe()) &
+      " jsondoc --skipParentCfg --skipUserCfg --raw --version"
+  )
+  if "invalid command line option: '--raw'" in probe.output:
+    echo "apidoc not tested: Nim ", NimVersion, " has no `jsondoc --raw`"
+    quit(QuitSuccess)
 
   proc replaceOnce(path, old, replacement: string) =
     var text = readFile(path)
