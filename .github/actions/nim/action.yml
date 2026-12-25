@@ -1,0 +1,54 @@
+name: Nim
+description: >-
+  Downloads a Nim release archive from nim-lang.org, or from nim-lang/nightlies on GitHub
+  when that fails, checks its SHA-256 and puts its bin/ on PATH. Linux only.
+
+inputs:
+  version:
+    description: Nim version, as in the archive's name.
+    required: true
+  nightly:
+    description: Tag of the nim-lang/nightlies release that holds the same archive.
+    required: true
+  sha256:
+    description: SHA-256 of the archive.
+    required: true
+  arch:
+    description: linux_x64 or linux_arm64.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Download Nim
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+        NIGHTLY: ${{ inputs.nightly }}
+        SHA256: ${{ inputs.sha256 }}
+        ARCH: ${{ inputs.arch }}
+      run: |
+        set -euo pipefail
+        file="nim-$VERSION-$ARCH.tar.xz"
+        archive="$RUNNER_TEMP/$file"
+        good=
+        for url in "https://nim-lang.org/download/$file" \
+            "https://github.com/nim-lang/nightlies/releases/download/$NIGHTLY/$file"; do
+          # A server that stalls counts as one that does not answer.
+          if ! curl -fsSL --connect-timeout 20 --speed-limit 10000 --speed-time 30 \
+              --max-time 600 -o "$archive" "$url"; then
+            echo "::warning::no answer from $url"
+          elif ! echo "$SHA256  $archive" | sha256sum --check --strict -; then
+            echo "::warning::wrong SHA-256 from $url"
+          else
+            good=1
+            break
+          fi
+        done
+        if [ -z "$good" ]; then
+          echo "::error::no archive with the expected SHA-256 for $file"
+          exit 1
+        fi
+        mkdir -p "$RUNNER_TEMP/nim"
+        tar -xJf "$archive" --no-same-owner -C "$RUNNER_TEMP/nim" --strip-components=1
+        echo "$RUNNER_TEMP/nim/bin" >> "$GITHUB_PATH"

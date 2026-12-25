@@ -12,7 +12,21 @@ concurrency:
   cancel-in-progress: false
 
 env:
+  # Nim's release archive: from nim-lang.org, or when that fails from the release NIM_NIGHTLY
+  # of github.com/nim-lang/nightlies. Both places hold the same file, so one SHA-256 checks
+  # either. contrib/devcontainer/Dockerfile has the same values (tests/tcontainer.nim).
+  # For another version: take the release <date>-version-<x>-<y>-<commit> of
+  # github.com/nim-lang/nightlies whose <commit> is the one the Nim tag v<x>.<y>.<z> names
+  # (not the `devel` release of the same commit, which is another build), and the SHA-256
+  # GitHub states beside each archive.
   NIM_VERSION: '2.4.4'
+  NIM_NIGHTLY: '2026-12-14-version-2-4-fb70e19b9ad56e973408e95ddbf90eced9c41ce9'
+  NIM_SHA256_LINUX_X64: '8b6b8f7c633d2dd90051dbf22ab3b7cbac24a59d33dcf9a6426dceac2ac4ecd2'
+  NIM_SHA256_LINUX_ARM64: 'b951de829180147c75f53cc253b0e10129a538d986de26d11096412612df879b'
+  # The same for the oldest Nim the nimble file names (the job `oldest-nim`).
+  OLDEST_NIM_VERSION: '2.2.0'
+  OLDEST_NIM_NIGHTLY: '2024-10-02-version-2-2-78983f1876726a49c69d65629ab433ea1310ece1'
+  OLDEST_NIM_SHA256: '942e047879fd81193b2ff3c105436a0c5016800c4e97864f90039ae204f89ded'
   ZIG_VERSION: '0.17.1'
   NPH_VERSION: '0.7.0'
   NPH_SHA256: '1a01337e704e18471cf5d584547ff82ce92cb54df1e44b25c5027c73cc67479f'
@@ -24,9 +38,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: jiro4989/setup-nim-action@v2
+      - uses: ./.github/actions/nim
         with:
-          nim-version: ${{ env.NIM_VERSION }}
+          version: ${{ env.NIM_VERSION }}
+          nightly: ${{ env.NIM_NIGHTLY }}
+          sha256: ${{ env.NIM_SHA256_LINUX_X64 }}
+          arch: linux_x64
 
       - name: Install CMake and Ninja
         run: sudo apt-get update && sudo apt-get install -y cmake ninja-build
@@ -74,9 +91,12 @@ jobs:
           test -n "$version"
           echo "nim=$version" >> "$GITHUB_OUTPUT"
 
-      - uses: jiro4989/setup-nim-action@v2
+      - uses: ./.github/actions/nim
         with:
-          nim-version: ${{ steps.oldest.outputs.nim }}
+          version: ${{ steps.oldest.outputs.nim }}
+          nightly: ${{ env.OLDEST_NIM_NIGHTLY }}
+          sha256: ${{ env.OLDEST_NIM_SHA256 }}
+          arch: linux_x64
 
       - name: Install CMake and Ninja
         run: sudo apt-get update && sudo apt-get install -y cmake ninja-build
@@ -108,14 +128,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # setup-nim-action may have no Arm binary: nim-lang.org's archive, as in
-      # contrib/devcontainer/Dockerfile.
-      - name: Install Nim
-        run: |
-          curl -fsSL -o "$RUNNER_TEMP/nim.tar.xz" "https://nim-lang.org/download/nim-${NIM_VERSION}-linux_arm64.tar.xz"
-          mkdir -p "$HOME/nim"
-          tar -xJf "$RUNNER_TEMP/nim.tar.xz" -C "$HOME/nim" --strip-components=1
-          echo "$HOME/nim/bin" >> "$GITHUB_PATH"
+      - uses: ./.github/actions/nim
+        with:
+          version: ${{ env.NIM_VERSION }}
+          nightly: ${{ env.NIM_NIGHTLY }}
+          sha256: ${{ env.NIM_SHA256_LINUX_ARM64 }}
+          arch: linux_arm64
 
       - name: Install CMake and Ninja
         run: sudo apt-get update && sudo apt-get install -y cmake ninja-build
@@ -142,9 +160,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: jiro4989/setup-nim-action@v2
+      - uses: ./.github/actions/nim
         with:
-          nim-version: ${{ env.NIM_VERSION }}
+          version: ${{ env.NIM_VERSION }}
+          nightly: ${{ env.NIM_NIGHTLY }}
+          sha256: ${{ env.NIM_SHA256_LINUX_X64 }}
+          arch: linux_x64
 
       - name: Install gcc 14, CMake and Ninja
         run: sudo apt-get update && sudo apt-get install -y gcc-14 g++-14 cmake ninja-build # container: not needed
@@ -177,9 +198,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: jiro4989/setup-nim-action@v2
+      - uses: ./.github/actions/nim
         with:
-          nim-version: ${{ env.NIM_VERSION }}
+          version: ${{ env.NIM_VERSION }}
+          nightly: ${{ env.NIM_NIGHTLY }}
+          sha256: ${{ env.NIM_SHA256_LINUX_X64 }}
+          arch: linux_x64
 
       - name: Install CMake and Ninja
         run: sudo apt-get update && sudo apt-get install -y cmake ninja-build
@@ -216,9 +240,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: jiro4989/setup-nim-action@v2
+      - uses: ./.github/actions/nim
         with:
-          nim-version: ${{ env.NIM_VERSION }}
+          version: ${{ env.NIM_VERSION }}
+          nightly: ${{ env.NIM_NIGHTLY }}
+          sha256: ${{ env.NIM_SHA256_LINUX_X64 }}
+          arch: linux_x64
 
       - uses: mlugg/setup-zig@v2
         with:

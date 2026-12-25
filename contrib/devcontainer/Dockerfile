@@ -4,6 +4,9 @@
 FROM ubuntu:24.04
 
 ARG NIM_VERSION=2.4.4
+ARG NIM_NIGHTLY=2026-12-14-version-2-4-fb70e19b9ad56e973408e95ddbf90eced9c41ce9
+ARG NIM_SHA256_LINUX_X64=8b6b8f7c633d2dd90051dbf22ab3b7cbac24a59d33dcf9a6426dceac2ac4ecd2
+ARG NIM_SHA256_LINUX_ARM64=b951de829180147c75f53cc253b0e10129a538d986de26d11096412612df879b
 ARG ZIG_VERSION=0.17.1
 ARG USERNAME=dev
 ARG USER_UID=1000
@@ -16,11 +19,22 @@ RUN apt-get update -qq \
       build-essential ca-certificates cmake curl git ninja-build xz-utils \
  && rm -rf /var/lib/apt/lists/*
 
-# Nim from nim-lang.org's release archive (x86-64 or arm64).
-RUN arch=$(dpkg --print-architecture) \
- && case "$arch" in amd64) a=linux_x64 ;; arm64) a=linux_arm64 ;; *) echo "no Nim archive for $arch" >&2; exit 1 ;; esac \
- && curl -fsSL -o /tmp/nim.tar.xz "https://nim-lang.org/download/nim-${NIM_VERSION}-${a}.tar.xz" \
- && mkdir -p /opt/nim && tar -xJf /tmp/nim.tar.xz -C /opt/nim --strip-components=1 && rm /tmp/nim.tar.xz
+# Nim's release archive (x86-64 or arm64) from nim-lang.org, or from nim-lang/nightlies on
+# GitHub when that fails. The nightly tag and checksums are those of NIM_VERSION.
+RUN case "$(dpkg --print-architecture)" in \
+      amd64) a=linux_x64 sum=$NIM_SHA256_LINUX_X64 ;; \
+      arm64) a=linux_arm64 sum=$NIM_SHA256_LINUX_ARM64 ;; \
+      *) echo "no Nim archive for this architecture" >&2; exit 1 ;; esac \
+ && file="nim-${NIM_VERSION}-${a}.tar.xz" && good= \
+ && for url in "https://nim-lang.org/download/$file" \
+      "https://github.com/nim-lang/nightlies/releases/download/${NIM_NIGHTLY}/$file"; do \
+      if curl -fsSL --connect-timeout 20 --speed-limit 10000 --speed-time 30 --max-time 600 \
+           -o /tmp/nim.tar.xz "$url" \
+         && echo "$sum  /tmp/nim.tar.xz" | sha256sum --check --strict -; then good=1; break; fi; \
+      echo "warning: no good Nim archive at $url" >&2; \
+    done \
+ && test -n "$good" \
+ && mkdir -p /opt/nim && tar -xJf /tmp/nim.tar.xz --no-same-owner -C /opt/nim --strip-components=1 && rm /tmp/nim.tar.xz
 
 # zig from ziglang.org's archive, for `nim buildNativeWindows` and `nim windowsTests`.
 # The checksums are those of ZIG_VERSION: change them with it.

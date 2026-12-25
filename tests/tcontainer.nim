@@ -5,6 +5,10 @@
 # `container` proves that the image builds and that the suite passes in it.
 # Linux only: on Windows CI has the test programs without the source tree.
 #
+# Nim's archive: .github/actions/nim and the Dockerfile name the same two places,
+# ci.yml and the Dockerfile the same version, nightly tag and checksums, and the
+# oldest Nim of ci.yml is the nimble file's.
+#
 # Seen to fail with each of these, one at a time: another Nim or zig version in
 # the Dockerfile, a package removed from its apt line, the Nim version removed
 # from contrib/devcontainer/README.md, the link removed from README.md, the
@@ -15,6 +19,12 @@
 # command split, and linksTo's destination boundary. Also seen to fail with
 # a different nph version in the Dockerfile and with docker build appearing
 # only after an inline comment marker in ci.yml.
+#
+# Nim's archive, seen to fail with each of these, one at a time: a nightly tag of
+# another series, a checksum that is no SHA-256 (each of the three), another
+# checksum in the Dockerfile, another OLDEST_NIM_VERSION, `setup-nim-action` or a
+# download from nim-lang.org in ci.yml, one job without the action, and each of
+# the two places renamed in the action and in the Dockerfile.
 
 import std/unittest
 
@@ -55,6 +65,14 @@ when defined(linux):
         elif inEnv and line.strip.startsWith(key):
           result = line.strip[key.len .. ^1].strip.strip(chars = {'\'', '"'})
 
+  proc isSha256(text: string): bool =
+    text.len == 64 and text.allCharsInSet({'0' .. '9', 'a' .. 'f'})
+
+  proc isNightly(tag, version: string): bool =
+    ## True when `tag` names a nightlies release of the series of `version`.
+    let parts = version.split('.')
+    parts.len == 3 and ("-version-" & parts[0] & "-" & parts[1] & "-") in tag
+
   proc linksTo(text, dest: string): bool =
     ## True when a Markdown link in `text` has exactly `dest` as its destination.
     ("](" & dest & ")") in text or ("](" & dest & " ") in text or
@@ -78,6 +96,54 @@ suite "the container":
         doAssert ours == theirs,
           "set ARG " & name & "=" & theirs &
             " in contrib/devcontainer/Dockerfile (it says '" & ours & "')"
+
+    test "Nim's archive is pinned, and the same in the image":
+      for name in ["NIM_NIGHTLY", "NIM_SHA256_LINUX_X64", "NIM_SHA256_LINUX_ARM64"]:
+        let
+          theirs = ci.envValue(name & ":")
+          ours = dockerfile.value("ARG " & name & "=")
+        if name == "NIM_NIGHTLY":
+          doAssert isNightly(theirs, ci.envValue("NIM_VERSION:")),
+            "set NIM_NIGHTLY in ci.yml's env: to the nightlies release of NIM_VERSION" &
+              " (it says '" & theirs & "')"
+        else:
+          doAssert isSha256(theirs),
+            "set " & name & " in ci.yml's env: to the archive's SHA-256 (it says '" &
+              theirs & "')"
+        doAssert ours == theirs,
+          "set ARG " & name & "=" & theirs &
+            " in contrib/devcontainer/Dockerfile (it says '" & ours & "')"
+
+    test "the oldest Nim's archive is the nimble file's version":
+      var oldest = ""
+      for line in readFile(root / "nimProjStatic.nimble").splitLines:
+        if line.startsWith("requires \"nim >= "):
+          oldest = line.split(">= ", 1)[1].strip(chars = {'"'})
+      let pinned = ci.envValue("OLDEST_NIM_VERSION:")
+      doAssert oldest.len > 0 and pinned == oldest,
+        "the nimble file says nim >= " & oldest & ": set OLDEST_NIM_VERSION (it says '" &
+          pinned & "'), OLDEST_NIM_NIGHTLY and OLDEST_NIM_SHA256 in ci.yml's env:"
+      doAssert isNightly(ci.envValue("OLDEST_NIM_NIGHTLY:"), oldest),
+        "set OLDEST_NIM_NIGHTLY to the nightlies release of " & oldest
+      doAssert isSha256(ci.envValue("OLDEST_NIM_SHA256:")),
+        "set OLDEST_NIM_SHA256 to the SHA-256 of nim-" & oldest & "-linux_x64.tar.xz"
+
+    test "CI gets Nim through the action":
+      doAssert "setup-nim-action" notin ci, "use ./.github/actions/nim in ci.yml"
+      doAssert "nim-lang.org/download" notin ci,
+        "download Nim in .github/actions/nim only"
+      doAssert ci.count("uses: ./.github/actions/nim\n") == 6,
+        "each of the six jobs that build with Nim uses ./.github/actions/nim"
+
+    test "the action and the image ask the same two places":
+      let action = readFile(root / ".github" / "actions" / "nim" / "action.yml")
+      for place in [
+        "https://nim-lang.org/download/",
+        "https://github.com/nim-lang/nightlies/releases/download/",
+      ]:
+        doAssert place in action, "name " & place & " in .github/actions/nim/action.yml"
+        doAssert place in dockerfile,
+          "name " & place & " in contrib/devcontainer/Dockerfile"
 
     test "a job env does not set the version":
       let
