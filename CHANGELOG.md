@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
 
 - `build.sh --stamp` answers for every target on every computer, so `nim apidoc` also works on
   an Arm computer.

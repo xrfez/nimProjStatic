@@ -47,12 +47,11 @@ Cost:
 Needs Nim 2.2.0 or newer. The package is not on Nimble. In your nimble file:
 
 ```nim fragment
-requires "https://github.com/xrfez/nimProjStatic#v0.2.0"
+requires "https://github.com/xrfez/nimProjStatic#v0.3.0"
 ```
 
 The same line makes it an Atlas dependency. With a checkout, pass `--path:<checkout>/src` to
-the compiler. This page describes the next release: v0.2.0 has no `betterForLast`, `findCrs`,
-`getEpsgMatches`, `geodesic`, `geodesicPoint` or `scaleFactors`.
+the compiler.
 
 See [the first compile](docs/guide/getting-started.md#the-first-compile) for all it needs, or
 [build PROJ ahead of time](docs/native-build.md#running-it-yourself).
