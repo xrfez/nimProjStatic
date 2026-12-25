@@ -19,6 +19,10 @@
 ## files, the grids named in the creation error (every copy, each once, nothing
 ## when none, at most five missing). Either libtiff handler call removed
 ## printed read errors or a StripByteCounts warning.
+##
+## With `readAll` in place of `drain`, `parts` read short on both streams under
+## Wine. With stderr read after stdout, `full-pipe` timed out on Linux and
+## under Wine.
 
 import std/[assertions, options, os, osproc, random, streams, strutils, tempfiles]
 import nimProjStatic
@@ -716,23 +720,71 @@ proc checkOther() =
     "Coordinate to transform falls outside grid (grid files: us_noaa_conus.tif)",
   )
 
+# -------------------------------------------- the reading of a child's words --
+
+const firstPart = "first part, "
+
+proc restPart(mode: string): string =
+  if mode == "full-pipe":
+    result = repeat('x', 1 shl 20) # more than a pipe holds
+  else:
+    result = "second part"
+
+proc writeParts(mode: string) =
+  # Each stream in two writes with a pause between, all of stderr first.
+  let rest = restPart(mode)
+  for f in [stderr, stdout]:
+    f.write firstPart
+    f.flushFile()
+    sleep(200)
+    # Avoid emitting a large stderr payload byte by byte on Windows.
+    discard f.writeBuffer(rest.cstring, rest.len)
+    f.flushFile()
+
+proc drain(job: ptr tuple[stream: Stream, text: string]) {.thread.} =
+  # A Windows pipe can return a short read while its writer is still running.
+  # Read until EOF, which readStr reports as an empty string.
+  var part = job.stream.readStr(4096)
+  while part.len > 0:
+    job.text.add part
+    part = job.stream.readStr(4096)
+
 if paramCount() == 0:
   var failures: seq[string] = @[]
-  for mode in ["check", "refused", "later", "named", "creation", "unseen", "other"]:
+  for mode in [
+    "parts", "full-pipe", "check", "refused", "later", "named", "creation", "unseen",
+    "other",
+  ]:
     let child = startProcess(getAppFilename(), args = [mode], options = {})
-    let said = child.outputStream.readAll()
-    let err = child.errorStream.readAll()
+    # Each thread drains one pipe. The main thread joins the stderr reader
+    # before inspecting its buffer or closing the pipes.
+    var
+      output = (stream: child.outputStream, text: "")
+      errors = (stream: child.errorStream, text: "")
+      reader: Thread[ptr tuple[stream: Stream, text: string]]
+    createThread(reader, drain, addr errors)
+    drain(addr output)
+    joinThread(reader)
     let status = child.waitForExit()
     child.close()
-    stdout.write said
-    if err.len > 0 or status != 0:
-      failures.add mode & " wrote to stderr or failed (exit " & $status & "):\n" & err
+    if mode in ["parts", "full-pipe"]:
+      let whole = firstPart & restPart(mode)
+      doAssert output.text == whole and errors.text == whole and status == 0,
+        mode & " was not read whole: " & $output.text.len & " and " & $errors.text.len &
+          " of " & $whole.len & " bytes, exit " & $status
+    else:
+      stdout.write output.text
+      if errors.text.len > 0 or status != 0:
+        failures.add mode & " wrote to stderr or failed (exit " & $status & "):\n" &
+          errors.text
   doAssert failures.len == 0, failures.join("\n")
 else:
   let tmp = createTempDir("damaged-", "", dir = testsDir / "bin")
   defer:
     removeDir(tmp)
   case paramStr(1)
+  of "parts", "full-pipe":
+    writeParts(paramStr(1))
   of "check":
     checkAlone(tmp)
   of "refused":

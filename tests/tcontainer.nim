@@ -24,12 +24,14 @@
 # another series, a checksum that is no SHA-256 (each of the three), another
 # checksum in the Dockerfile, another OLDEST_NIM_VERSION, `setup-nim-action` or a
 # download from nim-lang.org in ci.yml, one job without the action, and each of
-# the two places renamed in the action and in the Dockerfile.
+# the two places renamed in the action and in the Dockerfile. Also with the
+# archive's `sha256sum` check taken out of the action or of the Dockerfile, and
+# with either line commented out.
 
 import std/unittest
 
 when defined(linux):
-  import std/[os, strutils]
+  import std/[os, sequtils, strutils]
   import fixtures
 
   proc installed(text: string): seq[string] =
@@ -72,6 +74,10 @@ when defined(linux):
     ## True when `tag` names a nightlies release of the series of `version`.
     let parts = version.split('.')
     parts.len == 3 and ("-version-" & parts[0] & "-" & parts[1] & "-") in tag
+
+  proc uncommented(text: string): string =
+    ## `text` without the lines that are a comment.
+    text.splitLines.filterIt(not it.strip.startsWith("#")).join("\n")
 
   proc linksTo(text, dest: string): bool =
     ## True when a Markdown link in `text` has exactly `dest` as its destination.
@@ -144,6 +150,11 @@ suite "the container":
         doAssert place in action, "name " & place & " in .github/actions/nim/action.yml"
         doAssert place in dockerfile,
           "name " & place & " in contrib/devcontainer/Dockerfile"
+      # The whole command of each: zig's and nph's lines have a bare one.
+      doAssert "$archive\" | sha256sum --check --strict" in action.uncommented,
+        "check the Nim archive's SHA-256 in .github/actions/nim/action.yml"
+      doAssert "/tmp/nim.tar.xz\" | sha256sum --check --strict" in dockerfile.uncommented,
+        "check the Nim archive's SHA-256 in contrib/devcontainer/Dockerfile"
 
     test "a job env does not set the version":
       let
