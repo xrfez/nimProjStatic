@@ -6,7 +6,8 @@
 ## box's antimeridian crossing ignored; no `normalLon`; no second try at 180;
 ## a CRS without an area listed; the blanks of the words and of each name not
 ## evened out before the equal-name test (`whole` and the name, catalog.nim);
-## an edge at 0..360 missed without the tolerance of `edgeTolerance`
+## an edge at 0..360 missed without the tolerance of `edgeTolerance`, the
+## tolerance not held across the antimeridian, or made wider than 1e-9 degrees
 ## (box.nim); the other names out of order; the place's `z` read; each `ValueError`
 ## guard; `deprecated`, `kinds` or `authority` not passed on; another thread's
 ## `ProjThreadError` swallowed.
@@ -91,6 +92,10 @@ suite "findCrs":
       if info.id == "EPSG:2000":
         area = info.area.get
     check "EPSG:2000" in ctx.findCrs(place = at(area.west + 360, area.south)).ids
+    # The tolerance is 1e-9 degrees: 1e-6 beyond the edge is outside, also at 0..360.
+    check "EPSG:2000" notin ctx.findCrs(place = at(area.west - 1e-6, area.south)).ids
+    check "EPSG:2000" notin
+      ctx.findCrs(place = at(area.west - 1e-6 + 360, area.south)).ids
 
   test "an area across the antimeridian":
     # EPSG:3338, NAD83 / Alaska Albers: from 172.42 east to -129.99.
@@ -105,6 +110,13 @@ suite "findCrs":
     let east = ctx.findCrs(place = at(180, 0))
     check east.len > 0
     check east.ids == ctx.findCrs(place = at(-180, 0)).ids
+
+  test "the edge tolerance holds across the antimeridian":
+    # EPSG:32660 (UTM 60N) ends at 180; EPSG:32601 (UTM 1N) starts at -180.
+    check "EPSG:32660" in ctx.findCrs(place = at(180.0000000001, 1)).ids
+    check "EPSG:32601" in ctx.findCrs(place = at(179.9999999999, 1)).ids
+    check "EPSG:32660" notin ctx.findCrs(place = at(180.000001, 1)).ids
+    check "EPSG:32601" notin ctx.findCrs(place = at(179.999999, 1)).ids
 
   test "a CRS without an area is not listed for a place":
     # EPSG:4296, Sudan: deprecated, and the database states no area.

@@ -1,16 +1,18 @@
 ## Names given to `newCrs` (crs.nim: `checkName`). Which guard each test holds:
 ## - The whole-name test: a text that is a whole name is read, as "SIRGAS" and
-##   "Web Mercator" are; guard: `found(..., approximate = 0).len == 0` (crs.nim:49).
+##   "Web Mercator" are; guard: the `found(..., approximate = 0).len == 0` test in
+##   `checkName`.
 ## - The code, URN, URL, WKT and PROJ JSON texts: no part of a name, so read; guard:
-##   `part in name` (crs.nim:49).
+##   the `part in name` test in `checkName`.
 ## - The candidates test refuses a part of the name PROJ found: "Pulkovo", "Beijing",
-##   "Pulkovo + EGM2008 height", "PUL koVo". Guard: `checkName` itself (crs.nim:45-51).
-## - The trailing blank stays: "SIRGAS " is refused. Guard: `trailing = false` (crs.nim:87).
+##   "Pulkovo + EGM2008 height", "PUL koVo". Guard: `checkName` itself.
+## - The trailing blank stays: "SIRGAS " is refused. Guard: `trailing = false` in
+##   the `strip` of `newCrs`.
 ## - The blanks of each part of "A + B" stay: "SWEREF99  + EGM2008 height" (two
-##   blanks) is refused. Guard: the parts are not stripped (crs.nim:91-96).
+##   blanks) is refused. Guard: the parts are not stripped, in `newCrs`.
 ## - The blanks before the text are taken off: the blank-prefix tests,
 ##   " SIRGAS", "\tPulkovo" and the same through newTransformer. Guard: `leading = true`
-##   (crs.nim:86-88).
+##   in the `strip` of `newCrs`.
 ## - Only the bytes before the first NUL are checked: "Pulkovo\0:4200".
 ## - PROJ's own reason is kept when it found no CRS or could not choose one.
 

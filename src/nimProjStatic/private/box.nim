@@ -58,5 +58,12 @@ func holds*(a: LonLatBox, lon, lat: float): bool =
   let x = normalLon(lon)
   let (a1, a2) = parts(a)
   result = a1.within(x, lat) or (a2.isSome and a2.get.within(x, lat))
-  if abs(x) == 180:
-    result = result or a1.within(-x, lat) or (a2.isSome and a2.get.within(-x, lat))
+  if 180 - abs(x) <= edgeTolerance:
+    # The same meridian on the other side: 179.9999999999 is -180.0000000001.
+    let other =
+      if x > 0:
+        x - 360
+      else:
+        x + 360
+    result =
+      result or a1.within(other, lat) or (a2.isSome and a2.get.within(other, lat))
