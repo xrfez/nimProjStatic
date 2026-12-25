@@ -18,8 +18,9 @@ doAssert t.isBestAnywhere # no missing grid file would do better
 | Task | Call |
 |---|---|
 | convert points or arrays between two systems | [`newTransformer`](docs/api.md#newtransformer-1), [`transform`](docs/api.md#transform), [`inverse`](docs/api.md#inverse) |
-| know how good the result is | [`lastOutcome`](docs/api.md#lastoutcome): its [`worstAccuracy`](docs/api.md#outcome) in metres; [`isClean`](docs/api.md#isclean) means no warning, not the best result ([`isBestAnywhere`](docs/api.md#isbestanywhere) tells that) |
+| know how good the result is | [`lastOutcome`](docs/api.md#lastoutcome): its [`worstAccuracy`](docs/api.md#outcome) in metres; [`isClean`](docs/api.md#isclean) means no warning, not the best result ([`isBestAnywhere`](docs/api.md#isbestanywhere) tells that; false may be about another place, [`betterAt`](docs/api.md#betterat) tells) |
 | see which grid file would make it better, and where | [`betterAt`](docs/api.md#betterat) (a point in the source CRS, not the result), [`missingGrids`](docs/api.md#missinggrids) |
+| measure a distance and a direction on the ellipsoid; compare a map distance with it | [`geodesic`](docs/api.md#geodesic-1), [`geodesicPoint`](docs/api.md#geodesicpoint), [`scaleFactors`](docs/api.md#scalefactors-1) |
 | find a system by its name or place | [`findCrs`](docs/api.md#findcrs) |
 | get suggested EPSG codes for a file's WKT | [`newCrs`](docs/api.md#newcrs), then [`getEpsgMatches`](docs/api.md#getepsgmatches) |
 | read what a system is, given as a code, a name, WKT or a PROJ string (with `+type=crs`) | [`newCrs`](docs/api.md#newcrs), then [`name`](docs/api.md#name), [`id`](docs/api.md#id-1), [`axes`](docs/api.md#axes), [`toWkt`](docs/api.md#towkt) |
@@ -50,8 +51,8 @@ requires "https://github.com/xrfez/nimProjStatic#v0.2.0"
 ```
 
 The same line makes it an Atlas dependency. With a checkout, pass `--path:<checkout>/src` to
-the compiler. This page describes the next release: v0.2.0 has no `findCrs` or
-`getEpsgMatches`.
+the compiler. This page describes the next release: v0.2.0 has no `findCrs`,
+`getEpsgMatches`, `geodesic`, `geodesicPoint` or `scaleFactors`.
 
 See [the first compile](docs/guide/getting-started.md#the-first-compile) for all it needs, or
 [build PROJ ahead of time](docs/native-build.md#running-it-yourself).
