@@ -203,5 +203,5 @@ Environment: `CC`, `CXX` (Linux compilers), `JOBS` (parallel jobs, default all c
 `NIMPROJSTATIC_MIRROR`. Options: `--quiet` (log to `build-<target>.log`, print the end of it
 on failure), `--where` (build nothing; print the directory, its completion status and the log path),
 `--download` (fetch and check the sources only), `--stamp` (print the `BUILD-INFO` a
-finished build of this recipe has). Folders with
+finished build of this recipe has, for any target on any computer). Folders with
 spaces in their names work.

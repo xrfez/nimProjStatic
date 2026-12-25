@@ -99,7 +99,9 @@ esac
 target=${1:-linux-$host_arch}
 case $target in
   linux-x86_64|linux-aarch64)
-    if [ "$(uname -s)" != Linux ] || [ "$target" != "linux-$host_arch" ]; then
+    # --stamp builds nothing: it answers on every computer.
+    if [ "$mode" != stamp ] &&
+        { [ "$(uname -s)" != Linux ] || [ "$target" != "linux-$host_arch" ]; }; then
       echo "error: $target can only be built on a $target host (this one: $(uname -s) $host_arch)" >&2
       exit 2
     fi ;;

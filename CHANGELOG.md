@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `build.sh --stamp` answers for every target on every computer, so `nim apidoc` also works on
+  an Arm computer.
 - Breaking: `refuseOutsideArea = true` now also refuses points flagged by `outsideCrs` (below).
   The point API names the CRS in `ProjTransformError`. The array API counts the point in both
   `failed` and `outsideCrs`.

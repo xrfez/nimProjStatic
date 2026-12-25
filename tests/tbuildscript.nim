@@ -464,6 +464,54 @@ fi
     # Seen to fail after removing each required file from completeIn in turn:
     # the compile succeeded with just that file missing.
     # Seen to fail with the Windows guide in the no-auto-build diagnostic.
+    test "--stamp answers on every computer, a build for another Linux is refused":
+      # `uname` is a stand-in, so that this holds on every host. Seen to fail
+      # with `[ "$mode" != stamp ] &&` taken out of build.sh, and with the
+      # refusal taken out.
+      let tmp = createTempDir("nimProjStatic-", "-hosts")
+      try:
+        standIns(tmp)
+        writeFile(tmp / "go", "") # a build that is let through ends at once
+        let
+          copy = package(tmp / "pkg")
+          (windows, windowsCode) = run("--stamp windows-x86_64")
+          uname = tmp / "bin" / "uname"
+        require windowsCode == 0
+        for (system, machine) in [
+          ("Linux", "x86_64"), ("Linux", "aarch64"), ("Darwin", "arm64")
+        ]:
+          writeFile(
+            uname,
+            "#!/bin/sh\ncase $1 in\n  -s) echo " & system & " ;;\n  -m) echo " & machine &
+              " ;;\n  *) exit 1 ;;\nesac\n",
+          )
+          setFilePermissions(uname, {fpUserRead, fpUserWrite, fpUserExec})
+          let
+            arch = if machine == "arm64": "aarch64" else: machine
+            here = system & " " & arch
+
+          proc call(args: string): (string, int) =
+            execCmdEx(
+              withStandIns(
+                tmp, "call", "sh " & quoteShell(copy) & " " & args, root = tmp / "root"
+              )
+            )
+
+          for target in ["linux-x86_64", "linux-aarch64", "windows-x86_64"]:
+            let (stamp, code) = call("--stamp " & target)
+            check code == 0
+            check stamp == windows.replace("windows-x86_64", target)
+            if target.startsWith("linux-") and
+                (system != "Linux" or target != "linux-" & arch):
+              for mode in ["", "--quiet ", "--download ", "--where "]:
+                let (output, refused) = call(mode & target)
+                check refused == 2
+                check output ==
+                  "error: " & target & " can only be built on a " & target &
+                  " host (this one: " & here & ")\n"
+      finally:
+        removeDir(tmp)
+
     test "the compile-time stamp matches --stamp for each target":
       let tmp = createTempDir("nimProjStatic-", "-stamp")
       try:
