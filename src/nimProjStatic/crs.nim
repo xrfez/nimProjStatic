@@ -81,7 +81,11 @@ proc newCrs*(ctx: ProjContext, definition: string): Crs =
       hint.add " (a PROJ string for a CRS needs +type=crs)"
     raise (ref ProjDefinitionError)(msg: what & ": " & hint)
   result = toCrs(c, pj)
-  let text = $definition.cstring # Only the bytes PROJ saw, up to the first NUL.
+  # Only the bytes PROJ saw, up to the first NUL, without the blanks PROJ drops
+  # before the text (once, not in each part of "A + B").
+  let text = ($definition.cstring).strip(
+    leading = true, trailing = false, chars = {' ', '\t', '\r', '\n'}
+  )
   # A compound PROJ assembled from two names has no identifier of its own.
   if " + " in text and proj_get_type(pj) == PJ_TYPE_COMPOUND_CRS and
       proj_get_id_code(pj, 0) == nil:

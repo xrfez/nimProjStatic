@@ -1,10 +1,10 @@
-## The old checks refused WGS-84, unquoted WKT and a joined name ending in a
-## space, and replaced PROJ's reason for " Texas Central ". Removing the length,
-## substring or exact match checks refused whole names, Ukraine or SWEREF99.
-## Skipping the component checks accepted Pulkovo in a joined name. Splitting
-## a compound with an id gave candidates for the wrong CRS.
-## Without the refusal Pulkovo passed. Checking bytes beyond the first NUL
-## let a suffix hide the same partial name.
+## Names given to `newCrs` (crs.nim: `checkName`). Which guard each test holds:
+## - `checkName` refuses a part of the name PROJ found: the candidates test,
+##   "Pulkovo", "Beijing", "Pulkovo + EGM2008 height" and "PUL koVo".
+## - The blanks before the text are taken off: the blank-prefix tests,
+##   " SIRGAS", "\tPulkovo" and the same through newTransformer.
+## - Only the bytes before the first NUL are checked: "Pulkovo\0:4200".
+## - PROJ's own reason is kept when it found no CRS or could not choose one.
 
 import std/[strutils, unittest]
 import nimProjStatic
@@ -30,6 +30,22 @@ suite "CRS names and definitions":
 
   test "the trailing space belongs to the vertical CRS's alternative name":
     check ctx.newCrs("WGS 84 + SVS2000/Trst ").name == "WGS 84 + SVS2000 height"
+
+  test "blanks before the text do not change how a whole name is read":
+    for prefix in [" ", "\t", "\r", "\n", " \t\r\n"]:
+      for text in ["SIRGAS", "SWEREF99", "SWEREF99 + EGM2008 height"]:
+        check ctx.newCrs(prefix & text).name == ctx.newCrs(text).name
+
+  test "blanks before a part of a name are refused, and the text is quoted as given":
+    for prefix in ["\t", "\r", "\n", " \t"]:
+      let text = prefix & "Pulkovo"
+      try:
+        discard ctx.newCrs(text)
+        checkpoint "accepted " & text.escape
+        fail()
+      except ProjDefinitionError as e:
+        check "name is not whole" in e.msg
+        check "'" & text & "'" in e.msg
 
   test "codes, URN, URL, WKT without quotes and a PROJ string":
     check ctx.newCrs("EPSG:2277+5703").name ==
@@ -97,3 +113,12 @@ suite "CRS names and definitions":
       discard ctx.newTransformer("Pulkovo", "EPSG:4326")
     expect ProjDefinitionError:
       discard newTransformer(ctx, "EPSG:4326", "Pulkovo")
+
+  test "blanks before a text of newTransformer are taken off as in newCrs":
+    let t = ctx.newTransformer(" WGS-84", "\tWeb Mercator")
+    check t.source.id == "EPSG:4326"
+    check t.target.id == "EPSG:3857"
+    expect ProjDefinitionError:
+      discard ctx.newTransformer("\tPulkovo", "EPSG:4326")
+    expect ProjDefinitionError:
+      discard newTransformer(ctx, "EPSG:4326", "\rPulkovo")
