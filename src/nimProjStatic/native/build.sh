@@ -209,9 +209,11 @@ cannot_write() { # cannot_write <folder> <why>
 why=$(mkdir -p "$root" 2>&1) || cannot_write "$root" "$why"
 lock=$root/build.lock
 holding=0 # 1: $lock, 2: $outlock too
+reaping= # the LOCK.reap this build holds
 logging=0
 finish() {
   rc=$?
+  if [ -n "$reaping" ]; then rm -rf "$reaping"; fi
   if [ "$holding" -ge 2 ]; then rm -rf "$outlock"; fi
   if [ "$holding" -ge 1 ]; then rm -rf "$lock"; fi
   if [ "$rc" -ne 0 ] && [ "$logging" = 1 ]; then
@@ -259,11 +261,13 @@ take() { # take <lock> <folder>: hold the lock of that folder, once no other bui
       cannot_write "$(dirname "$1")" "$why"
     fi
     if stale "$1" && mkdir "$1.reap" 2>/dev/null; then
+      reaping=$1.reap
       echo "$me" > "$1.reap/owner"
       if stale "$1"; then # still, now that no other waiter can act
         echo "== removing the lock of a build that is gone ($(cat "$1/owner" 2>/dev/null || echo 'no owner'))"
         rm -rf "$1"
       fi
+      reaping= # first: once it is removed, another waiter may hold one of that name
       rm -rf "$1.reap"
       continue
     fi

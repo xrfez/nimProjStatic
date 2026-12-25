@@ -123,8 +123,10 @@ nim c "-d:nimProjStaticDir=$HOME/opt/nimProjStatic/linux-x86_64" app.nim
 
 When several checkouts of this package share an output directory:
 
-- **Builds at the same time are safe on one machine**: the output directory has a lock of its
-  own, so one checkout builds and the others wait for its result.
+- **Builds at the same time are safe for one user on one machine**: the output directory has a
+  lock of its own, so one checkout builds and the others wait for its result. They are not safe
+  between containers or users that share the directory: neither sees the other's processes, so
+  a running build can be taken for one that is gone, and both build there.
 - **Use package versions with the same pinned sources** (and the same recipe number). Otherwise
   the stamp never matches both, and each rebuilds the directory in its turn.
 

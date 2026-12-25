@@ -206,6 +206,50 @@ suite "the native build script":
         finally:
           removeDir(root)
 
+    # Seen to fail, one at a time, with the removal of LOCK.reap left out of
+    # `finish` (the first case leaves it), and with `reaping` emptied after the rm
+    # of LOCK.reap instead of before (the second removes another waiter's).
+    test "a waiter stopped while it removes a dead build's lock":
+      let tmp = createTempDir("nimProjStatic-", "-reap")
+      try:
+        # An rm that stops the script the first time it has removed a folder named
+        # $STOP; after LOCK.reap, another waiter has made its own by then.
+        createDir(tmp / "bin")
+        writeFile(
+          tmp / "bin" / "rm",
+          """
+#!/bin/sh
+/bin/rm "$@" || exit
+for a; do last=$a; done
+if [ "${last##*/}" = "$STOP" ] && mkdir "$NIMPROJSTATIC_BUILD_ROOT/stopped" 2>/dev/null; then
+  case $STOP in *.reap) mkdir "$last" ;; esac
+  kill -TERM $PPID
+fi
+""",
+        )
+        setFilePermissions(tmp / "bin" / "rm", {fpUserRead, fpUserExec})
+        for (stopAt, left) in {
+          "build.lock": newSeq[string](), "build.lock.reap": @["build.lock.reap"]
+        }:
+          let root = tmp / ("root of " & stopAt)
+          createDir(root / "build.lock")
+          writeFile(root / "build.lock" / "owner", "999999 1")
+          let (o, code) = run(
+            "--download " & target,
+            "PATH=" & quoteShell(tmp / "bin") & ":\"$PATH\" STOP=" & stopAt &
+              " NIMPROJSTATIC_BUILD_ROOT=" & quoteShell(root) & " NIMPROJSTATIC_MIRROR=" &
+              quoteShell(sources),
+          )
+          checkpoint stopAt & ": " & o
+          check code == 130
+          check "removing the lock" in o
+          var locks: seq[string]
+          for path in locksIn(root):
+            locks.add path.relativePath(root)
+          check locks == left
+      finally:
+        removeDir(tmp)
+
     test "a live lock is waited for":
       let root = createTempDir("nimProjStatic-", "-root")
       try:
