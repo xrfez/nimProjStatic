@@ -925,11 +925,6 @@ proc lonLatOp(c: CtxRef, crs: Crs): OpHandle =
           proj_destroy(geog)
   c.clearLog()
 
-func normalLon(lon: float): float =
-  result = lon
-  if result > 180 or result < -180:
-    result = floorMod(result + 180, 360) - 180
-
 proc lonLatOpOf(t: Transformer, side: int): ptr PJ =
   let st = t.st
   if not st.lonLatMade[side]:

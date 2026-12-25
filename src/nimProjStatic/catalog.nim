@@ -1,9 +1,10 @@
-## The coordinate reference systems in PROJ's database, listed so a caller can
-## build a name search (a picker, a filter box). `newCrs` then makes the one
-## the user chose, from its `CrsInfo.id`.
+## The coordinate reference systems in PROJ's database: all of them
+## (`crsCatalog`, for a picker or a filter box) or those that match words or a
+## place (`findCrs`). `newCrs` then makes the one the user chose, from its
+## `CrsInfo.id`.
 
-import std/options
-import private/[abi, core]
+import std/[math, options, strutils]
+import private/[abi, box, core]
 import errors, context, transform
 
 type
@@ -142,3 +143,76 @@ proc crsCatalog*(
       proj_crs_info_list_destroy(list)
     proj_get_crs_list_parameters_destroy(params)
     c.clearLog()
+
+proc findCrs*(
+    ctx: ProjContext,
+    words = "",
+    place = none(Coord),
+    kinds = {ckProjected, ckGeographic2D},
+    authority = "EPSG",
+    deprecated = false,
+): seq[CrsInfo] =
+  ## The CRS whose name holds all the blank-separated `words`, in any order,
+  ## ignoring case, and whose area of use holds `place`. Leave out either one,
+  ## but not both. A word may be any part of a name ("14n", "tex").
+  ##
+  ## `place` is longitude `x` and latitude `y` in degrees; its `z` and `t` are
+  ## not read. The edges of an area count as inside, an area may cross the
+  ## antimeridian, and a longitude outside -180..180 is the same place as the
+  ## one inside it. With a `place`, a CRS without a stated area is not listed.
+  ##
+  ## Names equal to `words` (ignoring case) come first; otherwise the order is
+  ## that of `crsCatalog`, which also says what `kinds`, `authority` and
+  ## `deprecated` choose. Nothing found gives an empty list. Only systems of
+  ## Earth are searched: `authority = "IAU_2015"` gives the few of its systems
+  ## that the database counts as Earth's (36 of 2189 by default). For other
+  ## bodies use `crsCatalog(body = ...)`.
+  ##
+  ## It lists and never chooses: the list may hold systems that differ in
+  ## unit, datum or axes. Make the one chosen with `ctx.newCrs(info.id)`.
+  ##
+  ## Every call reads the whole list: a call takes about 65 ms (release build,
+  ## EPSG v13.102). To search at each keystroke, keep the list of `crsCatalog`
+  ## and filter that.
+  ##
+  ## Raises `ValueError` when `words` is blank and there is no `place`, or when
+  ## the place's longitude or latitude is NaN or infinite or its latitude is
+  ## beyond 90; `ProjError` when PROJ cannot read its database, and
+  ## `ProjThreadError` on another thread than the context's.
+  runnableExamples:
+    import std/options
+    import nimProjStatic
+    let ctx = newProjContext()
+    let found = ctx.findCrs("texas central", some(Coord(x: -99.5, y: 30.5)))
+    var ids: seq[string]
+    for info in found:
+      ids.add info.id
+    doAssert "EPSG:2277" in ids
+    doAssert ctx.findCrs("wgs 84")[0].id == "EPSG:4326"
+  let wanted = words.toLowerAscii.splitWhitespace
+  if wanted.len == 0 and place.isNone:
+    raise newException(ValueError, "findCrs needs words or a place")
+  if place.isSome:
+    let p = place.get
+    if classify(p.x) in {fcNan, fcInf, fcNegInf} or not (abs(p.y) <= 90):
+      raise newException(
+        ValueError,
+        "findCrs: not a longitude and latitude: (" & $p.x & ", " & $p.y & ")",
+      )
+  let whole = words.strip
+  var all = ctx.crsCatalog(kinds, authority, deprecated)
+  var others: seq[CrsInfo] = @[]
+  for info in all.mitems:
+    let name = info.name.toLowerAscii
+    var matches =
+      place.isNone or
+      (info.area.isSome and info.area.get.holds(place.get.x, place.get.y))
+    for word in wanted:
+      matches = matches and word in name
+    if matches:
+      if cmpIgnoreCase(info.name, whole) == 0:
+        result.add move(info)
+      else:
+        others.add move(info)
+  for info in others.mitems:
+    result.add move(info)

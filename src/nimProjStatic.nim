@@ -4,7 +4,7 @@
 ##
 ## * `context`: `ProjContext`, one per thread; grid directories.
 ## * `crs`: `Crs` from "EPSG:nnnn", WKT or a PROJ string.
-## * `catalog`: the CRS in the database (`crsCatalog`), for a name search.
+## * `catalog`: the CRS in the database (`crsCatalog`), and `findCrs`, by name or place.
 ## * `transform`: `Transformer`: points and arrays, forward and inverse, x
 ##   east and y north (a CRS for which that would be false is refused unless
 ##   asked for); per call, how the points were transformed (`Outcome`); and

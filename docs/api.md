@@ -6,7 +6,7 @@ never reads a `proj.db` from the disk.
 
 * `context`: `ProjContext`, one per thread; grid directories.
 * `crs`: `Crs` from "EPSG:nnnn", WKT or a PROJ string.
-* `catalog`: the CRS in the database (`crsCatalog`), for a name search.
+* `catalog`: the CRS in the database (`crsCatalog`), and `findCrs`, by name or place.
 * `transform`: `Transformer`: points and arrays, forward and inverse, x
   east and y north (a CRS for which that would be false is refused unless
   asked for); per call, how the points were transformed (`Outcome`); and
@@ -17,9 +17,10 @@ See the [README](../README.md) for examples. Regenerate this page with `nim apid
 
 ## nimProjStatic/catalog
 
-The coordinate reference systems in PROJ's database, listed so a caller can
-build a name search (a picker, a filter box). `newCrs` then makes the one
-the user chose, from its `CrsInfo.id`.
+The coordinate reference systems in PROJ's database: all of them
+(`crsCatalog`, for a picker or a filter box) or those that match words or a
+place (`findCrs`). `newCrs` then makes the one the user chose, from its
+`CrsInfo.id`.
 
 ### `CrsKind`
 
@@ -89,6 +90,44 @@ whatever `kinds` is; build the list once and keep it. Raises
 another thread than the context's.
 
 Raises `ProjThreadError`, `ProjError`.
+
+### `findCrs`
+
+```nim fragment
+proc findCrs(ctx: ProjContext; words = ""; place = none(Coord);
+             kinds = {ckProjected, ckGeographic2D}; authority = "EPSG";
+             deprecated = false): seq[CrsInfo]
+```
+
+The CRS whose name holds all the blank-separated `words`, in any order,
+ignoring case, and whose area of use holds `place`. Leave out either one,
+but not both. A word may be any part of a name ("14n", "tex").
+
+`place` is longitude `x` and latitude `y` in degrees; its `z` and `t` are
+not read. The edges of an area count as inside, an area may cross the
+antimeridian, and a longitude outside -180..180 is the same place as the
+one inside it. With a `place`, a CRS without a stated area is not listed.
+
+Names equal to `words` (ignoring case) come first; otherwise the order is
+that of `crsCatalog`, which also says what `kinds`, `authority` and
+`deprecated` choose. Nothing found gives an empty list. Only systems of
+Earth are searched: `authority = "IAU_2015"` gives the few of its systems
+that the database counts as Earth's (36 of 2189 by default). For other
+bodies use `crsCatalog(body = ...)`.
+
+It lists and never chooses: the list may hold systems that differ in
+unit, datum or axes. Make the one chosen with `ctx.newCrs(info.id)`.
+
+Every call reads the whole list: a call takes about 65 ms (release build,
+EPSG v13.102). To search at each keystroke, keep the list of `crsCatalog`
+and filter that.
+
+Raises `ValueError` when `words` is blank and there is no `place`, or when
+the place's longitude or latitude is NaN or infinite or its latitude is
+beyond 90; `ProjError` when PROJ cannot read its database, and
+`ProjThreadError` on another thread than the context's.
+
+Raises `ValueError`, `ProjThreadError`, `ProjError`.
 
 ## nimProjStatic/context
 

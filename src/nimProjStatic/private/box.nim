@@ -1,9 +1,15 @@
-import std/options
+import std/[math, options]
 
 type LonLatBox* = object
   ## An area in degrees of longitude and latitude. `west > east` crosses the
   ## antimeridian.
   west*, south*, east*, north*: float
+
+func normalLon*(lon: float): float =
+  # The same place in -180..180; a value already there is kept.
+  result = lon
+  if result > 180 or result < -180:
+    result = floorMod(result + 180, 360) - 180
 
 func parts*(b: LonLatBox): (LonLatBox, Option[LonLatBox]) =
   # b as one or two boxes that do not cross the antimeridian.
@@ -36,3 +42,10 @@ func covers*(a: LonLatBox, p: LonLatBox): bool =
   # a, which may cross the antimeridian, contains p, which does not.
   let (a1, a2) = parts(a)
   p.inside(a1) or (a2.isSome and p.inside(a2.get))
+
+func holds*(a: LonLatBox, lon, lat: float): bool =
+  # a, which may cross the antimeridian, contains the point, edges included.
+  # lon may be any finite longitude; 180 and -180 are one meridian.
+  let x = normalLon(lon)
+  a.covers(LonLatBox(west: x, south: lat, east: x, north: lat)) or
+    (abs(x) == 180 and a.covers(LonLatBox(west: -x, south: lat, east: -x, north: lat)))

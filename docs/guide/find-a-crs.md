@@ -19,7 +19,7 @@ use a code from the [list of CRS](#searching-the-list).
 ## The example
 
 ```nim
-import std/[options, strutils]
+import std/options
 import nimProjStatic
 
 let ctx = newProjContext()
@@ -34,16 +34,12 @@ doAssert fromWkt.id == "EPSG:32614"
 doAssert fromString.isEquivalentTo(utm, ignoreAxisOrder = true)
 
 # Projected CRS with "Texas Central" in the name whose area of use holds a point.
-let all = ctx.crsCatalog(kinds = {ckProjected}) # build once and keep
-let (lon, lat) = (-99.5, 30.5)
+let place = some(Coord(x: -99.5, y: 30.5))
 var found: seq[string]
-for info in all:
-  if "Texas Central" in info.name and info.area.isSome:
-    let a = info.area.get
-    if a.west <= lon and lon <= a.east and a.south <= lat and lat <= a.north:
-      found.add info.id
-      if info.id == "EPSG:2277":
-        echo info.name, " | ", info.projectionMethod
+for info in ctx.findCrs("texas central", place, kinds = {ckProjected}):
+  found.add info.id
+  if info.id == "EPSG:2277":
+    echo info.name, " | ", info.projectionMethod
 doAssert "EPSG:2277" in found
 
 # What a CRS tells about itself: its axes in its own order, and their units.
@@ -74,15 +70,24 @@ x/y target: north, US survey foot
 
 ## Searching the list
 
-`crsCatalog` returns plain `CrsInfo` values. By default it lists the projected and 2D
-geographic CRS of EPSG on Earth, without deprecated ones. Its arguments choose the kinds, the
-authority and the body: see [the API reference](../api.md#crscatalog). Filter by name, kind,
-area or method with ordinary Nim, then call `ctx.newCrs(info.id)`.
+`findCrs` lists the CRS whose name holds all the words you give, in any order and ignoring
+case, whose area of use holds a place (longitude `x`, latitude `y` in degrees), or both. Names
+equal to the words come first. It lists and never chooses: the list may hold systems that
+differ in unit, datum or axes. See [the API reference](../api.md#findcrs).
 
-An area is a box in degrees. `west > east` means it crosses the antimeridian, so the simple
-test above does not fit such a box. The list keeps PROJ's order by authority. Within an
-authority, numeric codes come first in numeric order (`EPSG:9990` before `EPSG:10158`),
-followed by text codes in text order.
+`crsCatalog` returns the whole list as plain `CrsInfo` values. By default both list the
+projected and 2D geographic CRS of EPSG, without deprecated ones, on Earth. Their arguments
+choose the kinds, the authority and deprecated entries; `crsCatalog` also chooses the body:
+see [the API reference](../api.md#crscatalog). For any other test (area, method), filter that
+list with ordinary Nim. In both cases make the CRS with `ctx.newCrs(info.id)`.
+
+Every `findCrs` call reads the whole list. To search at each keystroke, keep the list of
+`crsCatalog` and filter that.
+
+An area is a box in degrees. `west > east` means it crosses the antimeridian, which `findCrs`
+takes into account and a simple `west <= lon and lon <= east` test does not. The list keeps
+PROJ's order by authority. Within an authority, numeric codes come first in numeric order
+(`EPSG:9990` before `EPSG:10158`), followed by text codes in text order.
 
 ## What a `Crs` tells
 

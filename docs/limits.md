@@ -81,13 +81,15 @@ them. An `AssertionDefect` is a programming error and is not caught by `Catchabl
 | `ProjTransformError` | `no longitude and latitude for (…)` | `betterAt` got a point it cannot place | give a point in the source CRS |
 | `ProjThreadError` | `a PROJ object made on thread …` | an object used on another thread | one context per thread |
 | `ProjError` | `cannot write '…' as …` | this WKT dialect cannot hold the CRS | use `wkt2019` |
-| `ProjError` | `cannot list the CRS of '…'` | `crsCatalog` could not read the database | read PROJ's reason |
+| `ProjError` | `cannot list the CRS of '…'` | `crsCatalog` or `findCrs` could not read the database | read PROJ's reason |
 | `ProjError` | `PROJ could not create a context`, `PROJ refused the file access callbacks`, `cannot open the embedded PROJ database`, `PROJ could not allocate the CRS list parameters` | PROJ failed to set itself up | check free memory; with your own SQLite, check [that SQLite](native-build.md#the-programs-own-sqlite) |
 | `ProjError` | `the SQLite linked into this program …` | with `-d:nimProjStaticExternalSqlite`, your SQLite does not suit PROJ | build it thread-safe, 3.11 or newer |
 | `ValueError` | `grid directory does not exist: …` | the folder named is not there | name an existing folder |
 | `ValueError` | `newTransformer: an empty Crs` | a default or moved-from `Crs` was passed | make it with `newCrs` |
 | `ValueError` | `newTransformer: the two CRS come from different contexts` | the two CRS were made by two contexts | make both with one context |
 | `ValueError` | `coordinate arrays of different lengths: …` | `x`, `y`, `z`, `epochs` or `used` differ in length | give arrays of one length |
+| `ValueError` | `findCrs needs words or a place` | the words are blank and no place was given | give words, a place or both |
+| `ValueError` | `findCrs: not a longitude and latitude: (…)` | the place is NaN or infinite, or its latitude is beyond 90 | give degrees, `x` longitude and `y` latitude |
 | `OSError` | (from the system) | the current directory cannot be read, when a grid folder is added | run from a readable directory |
 | `AssertionDefect` | `use of a default or moved-from …`, `use of an empty Crs` | an object that holds nothing was used | fix the code; `isNil` tells such an object |
 
