@@ -54,7 +54,10 @@ type
     t*: float = NoEpoch
 
   GridUse* = object ## A grid file an operation needs.
-    name*: string ## the file name PROJ looks for, such as "us_noaa_conus.tif"
+    name*: string
+      ## the file name PROJ looks for, such as "us_noaa_conus.tif", or the path
+      ## a PROJ string gives; with a leading @ when the string marks the grid
+      ## as one that may be absent
     path*: string ## where it was found; "" when it is missing
     packageName*: string ## the PROJ-data package that holds it, when PROJ knows
     url*: string ## where PROJ's CDN offers it, when PROJ knows
@@ -230,6 +233,14 @@ func finite(v: float): bool {.inline.} =
   # False for NaN and both infinities (PROJ's HUGE_VAL).
   v - v == 0.0
 
+func gridFile(name: string): string =
+  # The file a grid's name in an operation stands for: PROJ marks a grid that
+  # may be absent with one leading @.
+  if name.startsWith('@'):
+    name.substr(1)
+  else:
+    name
+
 proc gridsOf(c: CtxRef, op: ptr PJ): seq[GridUse] =
   let n = proj_coordoperation_get_grid_used_count(c.handle, op)
   for i in 0'i32 ..< n:
@@ -248,20 +259,35 @@ proc gridsOf(c: CtxRef, op: ptr PJ): seq[GridUse] =
       addr avail,
     ) != 0:
       let name = cstr(shortName)
+      let file = name.gridFile
+      var path = cstr(fullName)
+      if file.len < name.len:
+        # PROJ looked for a file with the @ in its name. A grid its database
+        # does not know has only the one name to look for.
+        if proj_grid_get_info_from_database(
+          c.handle,
+          file.cstring,
+          addr fullName,
+          addr packageName,
+          addr url,
+          addr direct,
+          addr open,
+          addr avail,
+        ) != 0:
+          path = cstr(fullName)
+        else:
+          path = c.findGrid(file)
+          avail = cint(path.len > 0)
       # A file refused when it was opened is missing for PROJ; the context
-      # knows where it lies. PROJ names a grid that may be absent with an @.
+      # knows where it lies.
       let refused =
         if avail == 0:
-          c.damagedPath(name.strip(trailing = false, chars = {'@'}))
+          c.damagedPath(file)
         else:
           ""
       result.add GridUse(
         name: name,
-        path:
-          if refused.len > 0:
-            refused
-          else:
-            cstr(fullName),
+        path: if refused.len > 0: refused else: path,
         packageName: cstr(packageName),
         url: cstr(url),
         available: avail != 0,
@@ -642,8 +668,10 @@ proc unusableGrids(
   for op in st.ops:
     for g in op.grids:
       if g.damaged:
-        if g.path notin damaged:
-          damaged.add g.path
+        # Every copy: a good one in any folder would have been used.
+        for path in c.damagedPaths(g.name.gridFile):
+          if path notin damaged:
+            damaged.add path
       elif not g.available and g.name notin missing:
         missing.add g.name
   result = ""
@@ -960,8 +988,11 @@ proc isBestAnywhere*(t: Transformer): bool =
 
 proc missingGrids*(ops: openArray[Operation]): seq[GridUse] =
   ## The grid files of `ops` that are missing, or there but `damaged`, each
-  ## once, in that order. Put one in a grid directory of the context
-  ## (`addGridDirectory`) and make a new transformer to use it.
+  ## once, in that order. To use one, put it in a folder, add that folder with
+  ## `addGridDirectory` and make a new transformer. A context remembers what it
+  ## found: after a file was added to one of its folders, or a damaged one was
+  ## replaced in place, make a new context, or add a folder to this one, before
+  ## the new transformer.
   for op in ops:
     for g in op.grids:
       if not g.available:

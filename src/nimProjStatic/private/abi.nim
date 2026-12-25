@@ -398,6 +398,13 @@ proc proj_coordoperation_has_ballpark_transformation*(
   ctx: ptr PJ_CONTEXT, op: ptr PJ
 ): cint
 
+proc proj_grid_get_info_from_database*(
+  ctx: ptr PJ_CONTEXT,
+  gridName: cstring,
+  outFullName, outPackageName, outUrl: ptr ptr ConstChar,
+  outDirectDownload, outOpenLicense, outAvailable: ptr cint,
+): cint ## 0 when the database does not know the grid; nothing is written then.
+
 proc proj_coordoperation_get_grid_used_count*(ctx: ptr PJ_CONTEXT, op: ptr PJ): cint
 proc proj_coordoperation_get_grid_used*(
   ctx: ptr PJ_CONTEXT,

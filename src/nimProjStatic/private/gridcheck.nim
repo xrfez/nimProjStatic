@@ -2,10 +2,11 @@
 # file callbacks of core.nim ask before they open a file below a grid
 # directory. An empty file is refused whatever it is. A file named .tif or
 # .tiff must begin as a TIFF or BigTIFF (either byte order), and every
-# directory, every value kept outside its directory and every strip or tile
-# (offset + byte count) must end inside the file: a download that stopped
-# half way does not. The content is not read: a file of the right length with
-# wrong bytes passes. Not part of the public API.
+# directory (those a directory names as below it, SubIFDs, too), every value
+# kept outside its directory and every strip or tile (offset + byte count) must
+# end inside the file: a download that stopped half way does not. The content is
+# not read: a file of the right length with wrong bytes passes. Not part of the
+# public API.
 #
 # The file is what a download left behind, so every number in it is taken as
 # hostile: a position is compared with the file's length before it is used, a
@@ -21,6 +22,11 @@ const
   typeSizes = [0'u64, 1, 1, 2, 4, 8, 1, 1, 2, 4, 8, 4, 8, 4, 0, 0, 8, 8, 8]
   offsetTags = [273'u64, 324] # StripOffsets, TileOffsets
   countTags = [279'u64, 325] # StripByteCounts, TileByteCounts
+  subDirsTag = 330'u64 # SubIFDs: where directories below this one start
+  offsetTypes = [4'u64, 13, 16, 18] # LONG, IFD, LONG8, IFD8
+  # How deep directories below directories are followed. Real files have one
+  # level; a file whose directories name each other must not fill the stack.
+  maxDepth = 8
 
 type
   Source = object
@@ -89,9 +95,10 @@ proc dataInside(s: var Source, offsets, counts: Values): bool =
         return false
     i += m
 
-proc dirsInside(s: var Source, first: uint64): bool =
-  # Every directory of the chain that starts at first, with the values and
-  # the strips or tiles it names, ends inside the file.
+proc dirsInside(s: var Source, first: uint64, depth = 0): bool =
+  # Every directory of the chain that starts at first, with the values, the
+  # strips or tiles and the directories below it that it names, ends inside
+  # the file.
   result = true
   let
     countLen = if s.bigTiff: 8 else: 2 # the number of entries
@@ -106,7 +113,7 @@ proc dirsInside(s: var Source, first: uint64): bool =
       return false
     let entries = s.uintAt(buf, 0, countLen)
     let body = at + uint64(countLen)
-    var offsets, counts: Values
+    var offsets, counts, subDirs: Values
     for i in 0'u64 ..< entries:
       let entryAt = body + i * entryLen
       if not s.read(entryAt, buf.toOpenArray(0, int(entryLen) - 1)):
@@ -133,8 +140,18 @@ proc dirsInside(s: var Source, first: uint64): bool =
           offsets = v
         elif tag in countTags:
           counts = v
+        elif tag == subDirsTag and kind in offsetTypes:
+          subDirs = v
     if not s.dataInside(offsets, counts):
       return false
+    var i = 0'u64
+    while depth < maxDepth and i < subDirs.count:
+      let width = int(subDirs.width)
+      if not s.read(subDirs.at + i * subDirs.width, buf.toOpenArray(0, width - 1)):
+        return false
+      if not s.dirsInside(s.uintAt(buf, 0, width), depth + 1):
+        return false
+      inc i
     if not s.read(body + entries * entryLen, buf.toOpenArray(0, valueLen - 1)):
       return false
     at = s.uintAt(buf, 0, valueLen)

@@ -943,7 +943,9 @@ default) when not given.
 
 ```nim fragment
 GridUse = object
-  name*: string              ## the file name PROJ looks for, such as "us_noaa_conus.tif"
+  name*: string ## the file name PROJ looks for, such as "us_noaa_conus.tif", or the path
+                ## a PROJ string gives; with a leading @ when the string marks the grid
+                ## as one that may be absent
   path*: string              ## where it was found; "" when it is missing
   packageName*: string       ## the PROJ-data package that holds it, when PROJ knows
   url*: string               ## where PROJ's CDN offers it, when PROJ knows
@@ -1283,8 +1285,11 @@ proc missingGrids(ops: openArray[Operation]): seq[GridUse]
 ```
 
 The grid files of `ops` that are missing, or there but `damaged`, each
-once, in that order. Put one in a grid directory of the context
-(`addGridDirectory`) and make a new transformer to use it.
+once, in that order. To use one, put it in a folder, add that folder with
+`addGridDirectory` and make a new transformer. A context remembers what it
+found: after a file was added to one of its folders, or a damaged one was
+replaced in place, make a new context, or add a folder to this one, before
+the new transformer.
 
 Raises nothing.
 

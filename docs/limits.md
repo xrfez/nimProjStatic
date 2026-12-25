@@ -81,13 +81,18 @@
 - A grid file is checked when it is opened, and a damaged one counts as missing
   ([what you see then](guide/grids.md#a-damaged-file)). Noticed: an empty file of any format;
   under a `.tif` or `.tiff` name, a file that does not begin as a TIFF or BigTIFF, and one
-  whose directories, the values they point to, or strips or tiles reach beyond its end, as
-  after a download that stopped. Not noticed: a file of the right length with wrong bytes
+  whose directories (also those below another one, SubIFDs, to a depth of eight), the values
+  they point to, or strips or tiles reach beyond its end, as after a download that stopped. Not noticed: a file of the right length with wrong bytes
   inside. PROJ opens that one, and a point may fail (the error then names the grid files of
   its operation) or come out wrong. The older formats (`.gtx`, NTv2 `.gsb`) are judged by PROJ
   from their header alone: a cut one works where its data is there, and one found under an
   older name of a grid is not marked `damaged`. A repaired file is seen by a new context, or
   after `addGridDirectory`.
+- A grid that a PROJ string or WKT names with a leading `@` may be absent: PROJ then goes on
+  without it, unshifted when no other grid of the list is there. The operation counts as one
+  PROJ can run, so `betterAt`, `missingGridsAnywhere` and the like do not list the grid. The
+  `grids` of `candidates` and `lastUsedOperation` do, under its name with the `@`: look there
+  for `available` and `damaged`.
 - Nothing is printed to stderr, even for a damaged GeoTIFF grid. Exceptions include
   PROJ's reason when it gives one. Importing `nimProjStatic` switches off libtiff's
   process-wide error and warning handlers, so a program that uses this copy of

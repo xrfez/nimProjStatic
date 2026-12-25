@@ -315,6 +315,24 @@ proc whole(c: ptr CtxObj, f: File, name: string): bool =
   elif name notin c.damaged:
     c.damaged.add name
 
+proc openBelow(c: ptr CtxObj, name: string): File =
+  # The file name, open at its start, when it is one PROJ may read: below a
+  # grid directory, also once links are resolved, and whole; else nil.
+  result = nil
+  if c[].belowGridDir(name):
+    when defined(windows):
+      if open(result, name, fmRead):
+        if not c[].belowRealDir(realOfOpen(result)):
+          discard c_fclose(result)
+          result = nil
+    else:
+      let real = realPath(name)
+      if c[].belowRealDir(real):
+        discard open(result, real, fmRead)
+    if result != nil and not c.whole(result, name):
+      discard c_fclose(result)
+      result = nil
+
 proc onOpen(
     ctx: ptr PJ_CONTEXT,
     filename: ptr ConstChar,
@@ -332,24 +350,12 @@ proc onOpen(
         let h = createShared(OpenFile)
         h[] = OpenFile(data: data, size: uint64(size))
         result = cast[ptr PROJ_FILE_HANDLE](h)
-    elif c[].belowGridDir(name):
-      var f: File = nil
-      when defined(windows):
-        if open(f, name, fmRead):
-          if not c[].belowRealDir(realOfOpen(f)):
-            discard c_fclose(f)
-            f = nil
-      else:
-        let real = realPath(name)
-        if c[].belowRealDir(real):
-          discard open(f, real, fmRead)
+    else:
+      let f = c.openBelow(name)
       if f != nil:
-        if c.whole(f, name):
-          let h = createShared(OpenFile)
-          h[] = OpenFile(f: f)
-          result = cast[ptr PROJ_FILE_HANDLE](h)
-        else:
-          discard c_fclose(f)
+        let h = createShared(OpenFile)
+        h[] = OpenFile(f: f)
+        result = cast[ptr PROJ_FILE_HANDLE](h)
 
 proc onRead(
     ctx: ptr PJ_CONTEXT,
@@ -598,14 +604,40 @@ proc damagedFiles*(c: CtxRef): lent seq[string] {.inline.} =
   ## as PROJ named them, each once (for the tests).
   c.damaged
 
+iterator pathsOf(c: CtxRef, name: string): string =
+  # The paths PROJ tries for the grid `name`, in its order: a full path is
+  # taken as it is, any other name is looked for in each directory searched.
+  # The file callbacks refuse what does not fit (a bare name as it is, a full
+  # path below another directory).
+  yield name
+  for i in 0 ..< c.searched:
+    yield c.gridDirs[i] & DirSep & name
+
+proc damagedPaths*(c: CtxRef, name: string): seq[string] =
+  ## The paths of the files PROJ tried for the grid `name` (a file name, or a
+  ## path as in a PROJ string, without the @ of an optional grid) and that were
+  ## refused as damaged (see gridcheck), in search order (twice in a directory
+  ## named twice).
+  result = @[]
+  for path in c.pathsOf(name):
+    if path in c.damaged:
+      result.add path
+
 proc damagedPath*(c: CtxRef, name: string): string =
-  ## The path of the file `name` that PROJ asked for in a grid directory and
-  ## that was refused as damaged (see gridcheck), the first in search order;
-  ## "" when none was.
+  ## The first of `damagedPaths`; "" when there is none.
   result = ""
-  for path in c.damaged:
-    if path.len > name.len and path.endsWith(name) and
-        path[path.len - name.len - 1] in dirSeparators:
+  for path in c.pathsOf(name):
+    if path in c.damaged:
+      return path
+
+proc findGrid*(c: CtxRef, name: string): string =
+  ## The path of the file PROJ would read for the grid `name`, looked for now;
+  ## "" when there is none. A damaged file on the way is remembered.
+  result = ""
+  for path in c.pathsOf(name):
+    let f = openBelow(addr c[], path)
+    if f != nil:
+      discard c_fclose(f)
       return path
 
 proc searchGridDirs(c: CtxRef, count: int) =

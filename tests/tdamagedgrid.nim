@@ -9,13 +9,16 @@
 ## version, BigTIFF's offset size, the value and the strip beyond the end
 ## (offset and length each), the type's length (division by zero,
 ## IndexDefect), the value kept in its entry, the name's case and .tiff;
-## without the limit on reading, directories that point back never ended. In
+## without the limit on reading, directories that point back never ended; the
+## directories below another one, their offset's type, their depth. In
 ## private/core: the refusal (each kind of damage gave other results than a
 ## missing file), the file remembered once, the record emptied with PROJ's
-## cache, the whole name. In transform: `damaged` only when not available, the
-## @ of an optional grid, the hint without absent files, the grids named in
-## the creation error (each once, nothing when none, at most five missing). Either libtiff handler
-## call removed printed read errors or a StripByteCounts warning.
+## cache, the whole name, a grid's full path, its place in a folder. In
+## transform: `damaged` only when not available, the @ of an optional grid
+## (looked up in PROJ's database, and in the folders), the hint without absent
+## files, the grids named in the creation error (every copy, each once, nothing
+## when none, at most five missing). Either libtiff handler call removed
+## printed read errors or a StripByteCounts warning.
 
 import std/[assertions, options, os, osproc, random, streams, strutils, tempfiles]
 import nimProjStatic
@@ -149,6 +152,36 @@ proc checkAlone(tmp: string) =
       doAssert not accepts(tmp, t([], next = far))
       # Directories that point back end, and what lies inside is accepted.
       doAssert accepts(tmp, t([], 65536, next = dirAt))
+      # Directories below this one (SubIFDs): each is checked like the others.
+      let ifd = if big: 18 else: 13 # IFD8 or IFD
+      for kind in [ifd, long]:
+        doAssert accepts(tmp, t([(330, kind, 1, 200)])) # no entries there
+        for outside in [255, 300, far]:
+          doAssert not accepts(tmp, t([(330, kind, 1, outside)]))
+      doAssert accepts(tmp, t([(330, 2, 1, far)])) # text: no offset
+      template dirOf(entry: Entry, after = 0): string =
+        t([entry], next = after).substr(dirAt, dirEnd - 1)
+
+      for (second, content, whole) in [
+        (400, dirOf((270, 2, 56, 456)), true),
+        (400, dirOf((270, 2, 57, 456)), false), # a value beyond the end
+        (400, dirOf((270, 2, 1, 0), after = 480), true),
+        (400, dirOf((270, 2, 1, 0), after = 600), false), # the one after it
+        (400, dirOf((330, ifd, 1, 480)), true),
+        (400, dirOf((330, ifd, 1, 600)), false), # one below it
+        (512, dirOf((270, 2, 1, 0)), false),
+      ]:
+        # Two of them, so their offsets are kept outside the entry.
+        var two = t([(330, ifd, 2, 200)], 512)
+        two[200 ..< 200 + 2 * w] = num(300, w, be) & num(uint64(second), w, be)
+        two[400 ..< 400 + content.len] = content
+        doAssert accepts(tmp, two) == whole, $second & " " & $whole
+      # Directories below that name the first one again end too.
+      doAssert accepts(tmp, t([(330, ifd, 1, dirAt)], 1 shl 20))
+      var round = t([(330, ifd, 1000, 200)], 65536)
+      for i in 0 ..< 1000:
+        round[200 + i * w ..< 200 + (i + 1) * w] = num(uint64(dirAt), w, be)
+      doAssert accepts(tmp, round)
       # The name decides: only a .tif or .tiff is read as one.
       let cut = t([(273, long, 1, 200), (279, long, 1, 57)])
       doAssert not accepts(tmp, cut, "dir/X.TIF")
@@ -339,13 +372,8 @@ proc checkLater(tmp: string) =
   doAssert conusOf(ctx).damaged
   doAssert ctx.state.damagedPath(conus) == dir / conus
   doAssert ctx.state.damagedPath("noaa_conus.tif") == "" # the whole name only
-  doAssert ctx.state.damagedPath(dir / conus) == ""
-  # A grid that may be absent (PROJ names it with an @) says so too.
-  let optional = ctx.newTransformer(
-    "+proj=longlat +ellps=clrk66 +nadgrids=@" & conus & " +type=crs", "EPSG:4326"
-  )
-  let g = optional.candidates[0].grids[0]
-  doAssert g.name == "@" & conus and g.damaged and g.path == dir / conus
+  doAssert ctx.state.damagedPath(dir / conus) == dir / conus
+  doAssert ctx.state.damagedPath("/elsewhere" / conus) == ""
   removeFile(dir / conus)
   doAssert conusOf(ctx).damaged # PROJ remembers what it found
   ctx.addGridDirectory(tmp / "empty")
@@ -361,6 +389,134 @@ proc checkLater(tmp: string) =
     doAssertRaises ProjDefinitionError:
       discard ctx.newCrs("+proj=hgridshift +grids=" & conus & " +type=crs")
   doAssert ctx.state.damagedFiles == @[dir / conus]
+
+proc checkNamed(tmp: string) =
+  # A grid named in a PROJ string, or in the WKT of its CRS: each way to name it
+  # gives the same record in every report, also in a fresh context.
+  let (first, second) = (tmp / "first", tmp / "second")
+  for dir in [first, second, first / "sub", second / "sub", first / "dir"]:
+    createDir(dir)
+  let content = readFile(gridDir / conus)
+  const
+    own = "mine.tif" # not in PROJ's database
+    nad = "+proj=longlat +ellps=clrk66 +nadgrids="
+    geoid = "+proj=longlat +datum=WGS84 +vunits=m +geoidgrids="
+
+  proc put(dir, file: string, good: bool) =
+    for path in [dir / file, dir / "sub" / file]:
+      writeFile(
+        path,
+        if good:
+          content
+        else:
+          content.substr(0, 999),
+      )
+
+  proc check(
+      ctx: ProjContext, crs: Crs, to, name, path: string, damaged, shifts: bool
+  ) =
+    # `name` in the reports of crs -> to: the file at `path` ("": missing).
+    let optional = name.startsWith('@')
+    let t = newTransformer(crs, ctx.newCrs(to))
+    let what = name & " at " & path
+    let op = t.candidates[0]
+    var g = GridUse()
+    for grid in op.grids:
+      if grid.name == name:
+        g = grid
+    let found = path.len > 0 and not damaged
+    doAssert g.name == name and g.path == path, what & ": " & $g
+    doAssert g.damaged == damaged and g.available == found, what & ": " & $g
+    if name in [conus, "@" & conus]:
+      doAssert g.url.endsWith("/" & conus), what
+    doAssert (g in t.candidates.missingGrids) == not found, what
+    # PROJ runs an operation without a grid that may be absent.
+    doAssert op.available == (found or optional), what
+    let place = Coord(x: -98, y: 30)
+    let listed = g in t.betterAt(place).missingGrids
+    doAssert listed == not (found or optional), what
+    if shifts:
+      if op.available:
+        doAssert (t.transform(place).x != place.x) == found, what
+      if found:
+        try:
+          discard t.transform(Coord(x: 10, y: 50))
+          doAssert false, "a point outside the grid"
+        except ProjTransformError as e:
+          doAssert name in e.msg.substr(e.msg.find(" (grid files: ")), e.msg
+    if not op.available:
+      try:
+        discard newTransformer(crs, ctx.newCrs(to), onlyBest = true)
+        doAssert false, "made without its grid"
+      except ProjOperationError as e:
+        let why =
+          if damaged:
+            "damaged grid files: " & path
+          else:
+            "missing grid files: "
+        doAssert why in e.msg, e.msg
+
+  for file in [conus, own]:
+    when defined(posix):
+      for dir in [first, second]:
+        createSymlink(dir / file, dir / "link-" & file)
+      createSymlink(first, tmp / "to-first-" & file)
+    # (The two names differ only in how the @ is resolved: one state for one.)
+    for (inFirst, inSecond) in [(false, true), (false, false), (true, true)][
+        0 .. (if file == conus: 2 else: 0)
+    ]:
+      first.put(file, inFirst)
+      second.put(file, inSecond)
+      let used = if inFirst or not inSecond: first else: second
+      var ways = @[
+        # The name, the file it stands for, whether that one is damaged.
+        (file, used / file, not (inFirst or inSecond)),
+        ("sub/" & file, used / "sub/" & file, not (inFirst or inSecond)),
+        (first / file, first / file, not inFirst),
+        (second / file, second / file, not inSecond),
+        ("./" & file, "", false),
+        ("../first/" & file, "", false),
+        (second & "/../first/" & file, "", false),
+        (tmp / file, "", false),
+        ("no-" & file, "", false),
+      ]
+      when defined(posix):
+        ways.add ("link-" & file, used / "link-" & file, not (inFirst or inSecond))
+        ways.add (first / "link-" & file, first / "link-" & file, not inFirst)
+        ways.add (tmp / "to-first-" & file / file, "", false)
+      for (name, path, damaged) in ways:
+        for asked in [name, "@" & name]:
+          let ctx = newProjContext([first, second]) # nothing opened before
+          for (crs, to) in {
+            nad & asked: "EPSG:4326",
+            nad & "@absent.tif," & asked: "EPSG:4326",
+            geoid & asked: "EPSG:4979",
+          }:
+            let text = crs & " +type=crs"
+            var forms = @[text]
+            if "absent" notin crs:
+              forms.add ctx.newCrs(text).toWkt
+            for form in forms:
+              ctx.check(ctx.newCrs(form), to, asked, path, damaged, to == "EPSG:4326")
+  # A name that ends like a damaged file's path is another file.
+  removeFile(first / conus)
+  removeFile(second / conus)
+  first.put(own, false)
+  writeFile(first / "sub" / conus, "")
+  let ctx = newProjContext([first])
+  let t = ctx.newTransformer(
+    "+proj=longlat +ellps=clrk66 +nadgrids=" & first / "sub" / conus & "," & conus &
+      " +type=crs",
+    "EPSG:4326",
+  )
+  for g in t.candidates[0].grids:
+    doAssert g.damaged == (g.name != conus) and not g.available, $g
+  # The "null" grid of PROJ is no file, and is always there.
+  let null = ctx.newTransformer(
+    "+proj=longlat +ellps=clrk66 +nadgrids=@" & own & ",@null +type=crs", "EPSG:4326"
+  )
+  for g in null.candidates[0].grids:
+    doAssert g.available == (g.name == "@null") and g.damaged == (g.name == "@" & own)
 
 proc checkCreation(tmp: string) =
   # A transformer that cannot be made for want of a grid names it.
@@ -388,6 +544,14 @@ proc checkCreation(tmp: string) =
       let grids = t.missingGridsAnywhere
       doAssert grids.len == 1 and grids[0].name == egm
       doAssert grids[0].damaged == (dir != tmp / "none")
+  # Every damaged copy, in search order, each once.
+  try:
+    discard newProjContext([fixtures / "single-strip", fixtures, fixtures])
+      .newTransformer("EPSG:9707", "EPSG:4979", allowBallpark = false)
+    doAssert false, "made without its grid"
+  except ProjOperationError as e:
+    let copies = fixtures / "single-strip" / egm & ", " & fixtures / egm
+    doAssert e.msg.endsWith(" (damaged grid files: " & copies & ")"), e.msg
   # Both kinds in one error, each file once.
   try:
     discard newProjContext([fixtures]).newTransformer(
@@ -538,7 +702,7 @@ proc checkOther() =
 
 if paramCount() == 0:
   var failures: seq[string] = @[]
-  for mode in ["check", "refused", "later", "creation", "unseen", "other"]:
+  for mode in ["check", "refused", "later", "named", "creation", "unseen", "other"]:
     let child = startProcess(getAppFilename(), args = [mode], options = {})
     let said = child.outputStream.readAll()
     let err = child.errorStream.readAll()
@@ -559,6 +723,8 @@ else:
     checkRefused(tmp)
   of "later":
     checkLater(tmp)
+  of "named":
+    checkNamed(tmp)
   of "creation":
     checkCreation(tmp)
   of "unseen":
