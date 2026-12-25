@@ -3,11 +3,12 @@
 #
 # Seen to fail: "a failure shows nothing of an earlier one" with the reset of
 # PROJ's error number removed from `clearLog`, and with `clearLog` removed from
-# `complete` (a report's full search).
+# `complete` (a report's full search), and with `clearLog` removed from `deprecated`
+# (the number 4096 of a lookup that found nothing, which `checkOwnReason` checks).
 
 import std/[os, options, unittest]
 import nimProjStatic
-import nimProjStatic/private/[abiidentify, core] # the injected failures
+import nimProjStatic/private/[abi, abiidentify, core] # the injected failures
 import fixtures
 
 const engineering = """ENGCRS["site", EDATUM["peg"], CS[Cartesian,2], AXIS["x",east],
@@ -17,31 +18,62 @@ const unknownCode = """GEOGCRS["mine", DATUM["d", ELLIPSOID["e",6378137,298.2572
   CS[ellipsoidal,2], AXIS["longitude",east], AXIS["latitude",north],
   ANGLEUNIT["degree",0.0174532925199433], ID["EPSG",999999]]"""
 
-type Failure = tuple[code: int, msg: string]
+type
+  Failure = tuple[code: int, msg: string]
+  EarlierError = enum
+    ## Failures made on the context before the checked call: three of PROJ's
+    ## own, and one that `scaleFactors` raises before PROJ is asked.
+    noEarlier
+    garbageText
+    outOfDomain
+    noGdalWkt
+    geographicScale
+
+proc earlierError(ctx: ProjContext, kind: EarlierError) =
+  ## Makes the failure `kind` names, and catches it.
+  case kind
+  of noEarlier:
+    discard
+  of garbageText:
+    expect ProjDefinitionError:
+      discard ctx.newCrs("garbage text")
+  of outOfDomain:
+    expect ProjTransformError:
+      discard
+        ctx.newTransformer("EPSG:4326", "EPSG:32614").transform(Coord(x: 1e6, y: 1e6))
+  of noGdalWkt:
+    expect ProjError:
+      discard ctx.newCrs("EPSG:4979").toWkt(wkt1Gdal)
+  of geographicScale:
+    expect ValueError:
+      discard ctx.newCrs("EPSG:4326").scaleFactors(-99.0, 30.0)
 
 template checkOwnReason(what: string, setup, call: untyped) =
   ## `call`, which fails, gives the same number and message on a context where
-  ## another call failed after `setup`, and a lookup that `deprecated` made found
-  ## nothing (PROJ logs that, and no error is raised), as on one without both.
+  ## each kind of PROJ failure came first, and where a lookup that `deprecated`
+  ## made found nothing left no number (PROJ logs that, and raises no error), as
+  ## on one without any of them.
   block:
-    proc failureOf(afterAnother: bool): Failure =
+    proc failureOf(earlier: EarlierError): Failure =
       let ctx {.inject.} = newProjContext()
       let unknown = ctx.newCrs(unknownCode)
       setup
-      if afterAnother:
-        expect ProjDefinitionError:
-          discard ctx.newCrs("garbage text")
+      if earlier != noEarlier:
+        ctx.earlierError earlier
         check not unknown.deprecated
+        check proj_context_errno(ctx.state.handle) == 0
       result = (-1, "")
       try:
         call
       except ProjError as e:
         result = (e.code, e.msg)
 
-    let alone = failureOf(afterAnother = false)
+    let alone = failureOf(noEarlier)
     checkpoint what & ", alone: " & $alone
     check alone.code != -1
-    check failureOf(afterAnother = true) == alone
+    for earlier in garbageText .. geographicScale:
+      checkpoint what & ", after " & $earlier
+      check failureOf(earlier) == alone
 
 proc makeTransformer(): Transformer =
   # The context ends here; the transformer must keep PROJ's context alive.

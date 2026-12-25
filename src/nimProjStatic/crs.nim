@@ -322,6 +322,7 @@ proc deprecated*(c: Crs): bool =
     if entry != nil:
       result = proj_is_deprecated(entry) != 0
       proj_destroy(entry)
+  ctx.clearLog()
 
 proc ellipsoid*(c: Crs): Ellipsoid =
   ## The ellipsoid of `c`: that of its geodetic CRS (a projected CRS's base, a

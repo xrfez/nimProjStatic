@@ -61,8 +61,10 @@ the log and what is missing.
   `<output folder>.build.lock` beside it (or `.build.lock` in it, when only the output folder
   itself can be written); `--download` takes the first only. A lock whose owner is gone (or
   reused its pid) is removed, by one waiter only: it holds `<lock>.reap` while it reads the
-  owner again and removes the lock, so two waiters never remove each other's new lock. The
-  second compile waits (up to an hour), then finds the first one's result and does not build.
+  owner again and removes the lock, so two waiters never remove each other's new lock. A waiter
+  stopped just after it makes `<lock>.reap`, before it writes its pid there, leaves that folder
+  with no owner; no waiter removes it for two to three minutes, and the dead build's lock stays
+  until then, so the next compile can wait that long. The second compile waits (up to an hour), then finds the first one's result and does not build.
   Where no lock can be made (a folder without write permission, a full disk) the script stops
   at once and names the folder.
 - **Switching it off.** `-d:nimProjStaticNoAutoBuild` stops the compile with the message
@@ -125,8 +127,9 @@ When several checkouts of this package share an output directory:
 
 - **Builds at the same time are safe for one user on one machine**: the output directory has a
   lock of its own, so one checkout builds and the others wait for its result. They are not safe
-  between containers or users that share the directory: neither sees the other's processes, so
-  a running build can be taken for one that is gone, and both build there.
+  between containers or users that share the directory: neither can signal the other's
+  processes (and between containers, neither sees them), so a running build can be taken for
+  one that is gone, and both build there.
 - **Use package versions with the same pinned sources** (and the same recipe number). Otherwise
   the stamp never matches both, and each rebuilds the directory in its turn.
 
