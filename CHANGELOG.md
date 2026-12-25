@@ -36,7 +36,11 @@
   `betterIn(x, y)` when points are given and none is a place, raise `ProjTransformError`. Before,
   they gave an empty list, which reads as "nothing better".
 - Breaking: `betterIn(x, y)` with a geocentric source raises `ProjTransformError`: X and Y
-  without Z are no place. Before, it judged them on the equator and gave an empty list.
+  without Z are no place. Before, it judged them on the equator, wherever they were.
+- Breaking: a transformer whose PROJ string requires a grid that is not there yet
+  (`+nadgrids=us_noaa_conus.tif`) stays without it: make a new one after `addGridDirectory`.
+  Before, adding the folder ahead of the first point was enough; now that point fails with
+  `ProjTransformError`.
 - Breaking: a program that asks `isClean` gets another answer for points far outside a CRS's own
   area: clean in 0.2.0, they are not now. `Outcome.outsideCrs` counts points outside every area
   that the source or the target CRS states. `Outcome.farOutsideCrs` counts those of them that
@@ -64,8 +68,9 @@
   and the error of a transformer that cannot be made names every damaged copy.
 - An error shows its own reason only; before, one that was caught could lend its reason to the
   next.
-- Two compiles that build PROJ into one folder at the same time wait for each other, and a
-  folder that cannot be written stops the build at once.
+- Two compiles that build PROJ into one output folder (`-d:nimProjStaticDir`) at the same time
+  wait for each other also when their build roots differ, and an output folder that cannot be
+  written stops the build at once.
 - A transformer that cannot be made for want of grids names them in its error: at most five
   missing files, every damaged one. The error of a failed point names the grid files it found.
 - Nothing is printed to stderr for a damaged GeoTIFF grid: importing `nimProjStatic` switches

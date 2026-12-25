@@ -84,11 +84,12 @@
   whose directories (also those below another one, SubIFDs, to a depth of eight), the values
   they point to, or strips or tiles reach beyond its end, as after a download that stopped.
   Not noticed: a file of the right length with wrong bytes inside. PROJ opens that one, and a
-  point may fail (the error then names the grid files of
-  its operation) or come out wrong. The older formats (`.gtx`, NTv2 `.gsb`) are judged by PROJ
-  from their header alone: a cut one works where its data is there, and one found under an
-  older name of a grid is not marked `damaged`. A repaired file is seen by a new context, or
-  after `addGridDirectory`.
+  point may fail (the error then names the grid files of its operation) or come out wrong. The
+  older formats (`.gtx`, NTv2 `.gsb`) are judged by PROJ from their header alone: a cut one works
+  where its data is there, and one found under an older name of a grid is not marked `damaged`.
+  A repaired file is seen by a new context, or after `addGridDirectory`, by the transformers made
+  after that. An older transformer keeps its operations, and its reports may then name nothing
+  better.
 - A grid that a PROJ string or WKT names with a leading `@` may be absent: PROJ then goes on
   without it, unshifted when no other grid of the list is there. The operation counts as one
   PROJ can run, so `betterAt`, `missingGridsAnywhere` and the like do not list the grid. The
