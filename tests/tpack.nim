@@ -6,6 +6,9 @@
 ## taken out of pack.sh and of the list here, with include/ and lib/ copied
 ## whole with their modes (a read-only build), with the cleanup trap removed,
 ## and with gzip writing to OUTFILE itself.
+## The workflow: with `contents: write`, a tag trigger or a `gh release` step
+## in native.yml, with `id-token: write` in the job `compare`, and with each
+## condition of the job `attest` removed.
 
 when defined(linux):
   import std/[assertions, os, osproc, posix, strutils, tempfiles]
@@ -40,6 +43,23 @@ when defined(linux):
 
     defer:
       removeDir(tmp)
+
+    block workflow: # native.yml packs in CI: it may attest, and never publish
+      let
+        yaml = readFile(repo / ".github" / "workflows" / "native.yml")
+        attest = yaml.find("\n  attest:\n")
+      doAssert attest >= 0, "native.yml has no job `attest`"
+      for word in ["contents: write", "write-all", "gh release", "tags:"]:
+        doAssert word notin yaml, "native.yml must not publish: it has `" & word & "`"
+      doAssert ": write" notin yaml[0 ..< attest] and yaml.count(": write") == 2,
+        "only the job `attest` of native.yml may write: id-token and attestations"
+      for condition in [
+        "!github.event.repository.private",
+        "github.repository == 'xrfez/nimProjStatic'", "github.event_name == 'push'",
+        "github.ref == 'refs/heads/devel'",
+      ]:
+        doAssert condition in yaml[attest .. ^1],
+          "the job `attest` of native.yml must ask for " & condition
 
     block usage:
       for args in [@[], @[""], @[target, "out", "extra"]]:

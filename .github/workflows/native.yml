@@ -1,15 +1,15 @@
 name: Native archives
 
-# On a tag it publishes. On devel, when the way things are built or packed changes, it only
-# builds and compares: GitHub reads path filters for branches, not for tags. By hand (once
-# this file is on the default branch) it does the same.
+# Builds each archive twice and compares the two. It publishes nothing and has no right to:
+# docs/native-build.md says how a file gets into a release. On devel it runs when the way
+# things are built or packed changes, and then also attests the archives; by hand (once this
+# file is on the default branch) it only builds and compares.
 on:
   push:
     branches: [devel]
     paths:
       - .github/workflows/native.yml
       - src/nimProjStatic/native/**
-    tags: ['native-*']
   workflow_dispatch:
 
 permissions: {}
@@ -118,56 +118,31 @@ jobs:
           done
           exit "$failed"
 
-  publish:
-    if: ${{ !github.event.repository.private }}
+  # GitHub's proof of origin, for the first copy of each target.
+  attest:
+    if: >-
+      ${{ !github.event.repository.private && github.repository == 'xrfez/nimProjStatic' &&
+      github.event_name == 'push' && github.ref == 'refs/heads/devel' }}
     needs: compare
     runs-on: ubuntu-24.04
     permissions:
       attestations: write
-      contents: write
       id-token: write
     steps:
-      - uses: actions/checkout@v4
-        if: github.event_name == 'push' && github.ref_type == 'tag'
-        with:
-          persist-credentials: false
-
-      - name: Check that the tag names this build recipe
-        if: github.event_name == 'push' && github.ref_type == 'tag'
-        run: |
-          stamp=$(sh src/nimProjStatic/native/build.sh --stamp linux-x86_64)
-          version=$(printf '%s\n' "$stamp" | sed -n 's/^proj=//p')
-          recipe=$(printf '%s\n' "$stamp" | sed -n 's/^recipe=//p')
-          expected="native-$version-r$recipe"
-          if [ "$GITHUB_REF_NAME" != "$expected" ]; then
-            echo "::error::Expected native release tag $expected"
-            exit 1
-          fi
-
       - uses: actions/download-artifact@v4
-        if: github.event_name == 'push' && github.ref_type == 'tag'
         with:
           pattern: native-*-1
-          path: release
+          path: archives
           merge-multiple: true
 
-      - name: Write the checksums
-        if: github.event_name == 'push' && github.ref_type == 'tag'
-        working-directory: release
-        run: LC_ALL=C sha256sum *.tar.gz > SHA256SUMS
-
       - uses: actions/attest-build-provenance@v3
-        if: github.event_name == 'push' && github.ref_type == 'tag'
         with:
-          subject-path: |
-            release/*.tar.gz
-            release/SHA256SUMS
+          subject-path: archives/*.tar.gz
 
-      - name: Publish the native release
-        if: github.event_name == 'push' && github.ref_type == 'tag'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release create "$GITHUB_REF_NAME" release/*.tar.gz release/SHA256SUMS \
-            --verify-tag --latest=false --title "Native libraries ${GITHUB_REF_NAME#native-}" \
-            --notes "Static libraries, headers, build stamp, license terms, and SHA-256 checksums."
+      - uses: actions/upload-artifact@v4
+        with:
+          name: attested-archives
+          path: archives/*.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true

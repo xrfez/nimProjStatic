@@ -109,24 +109,50 @@ GitHub Actions runtime supports glibc 2.28, and the image receives security upda
 through May 2029. The workflow keeps both archives as artifacts for each target and
 requires the archives to match byte for byte. See the [AlmaLinux support schedule](https://wiki.almalinux.org/release-notes/).
 
-A push to `devel` that changes the workflow or `src/nimProjStatic/native/` runs it as a
-trial, which publishes nothing; so does **Run workflow** in GitHub Actions, once the
-workflow is on the default branch. To release the archives, create and push a `native-<PROJ version>-r<recipe>`
-tag on the commit to build. The version and recipe come from `build.sh --stamp`
-(`proj=` and `recipe=`). After all comparisons pass, a tag-triggered run publishes
-the three archives and `SHA256SUMS` with GitHub attestations. The native release
-leaves the package's latest release designation in place.
+A push to `devel` that changes the workflow or `src/nimProjStatic/native/` runs it. When
+all comparisons pass, such a run also attests the first archive of each target (GitHub's
+signed proof of the workflow and commit that made it) and uploads the three as one
+artifact, `attested-archives`. **Run workflow** in GitHub Actions, once the workflow is on
+the default branch, only builds and compares.
 
-With an archive and its release's `SHA256SUMS` in the same directory, use the matching
-name and tag to verify them. For example:
+The workflow publishes nothing and has no right to. A maintainer puts the files into the one
+permanent release, `native`, by hand, from a run in which every job is green:
 
 ```sh
-archive=nimProjStatic-native-9.9.0-r4-linux-x86_64.tar.gz
-tag=native-9.9.0-r4
-gh attestation verify "$archive" --repo xrfez/nimProjStatic \
+repo=xrfez/nimProjStatic
+gh run list --repo "$repo" --workflow native.yml --branch devel --event push --status success
+gh run download RUN-ID --repo "$repo" --name attested-archives --dir attested
+for archive in attested/*.tar.gz; do
+  gh attestation verify "$archive" --repo "$repo" \
+    --signer-workflow "$repo/.github/workflows/native.yml" \
+    --source-ref refs/heads/devel || echo "NOT VERIFIED: $archive"
+done
+```
+
+Only when each one verified:
+
+```sh
+gh release upload native attested/*.tar.gz --repo xrfez/nimProjStatic
+```
+
+- **A published file is never replaced.** `gh release upload` refuses a name that the release
+  already has; do not pass `--clobber`. A changed recipe has a new number (`RECIPE` in
+  `build.sh`), so its files have new names. When only some of the targets are new, name
+  those files instead of `attested/*.tar.gz`.
+- **The release is made once**, before the first upload, with
+  `gh release create native --latest=false`: the package's own release stays the latest. The
+  tag `native` never moves.
+- **The tag has no digit in its name**, because Nimble can read a tag with a digit in it as a
+  version of this package, and would then install that commit as the newest one.
+
+Anyone can check an archive with the GitHub CLI: that this repository's workflow built it,
+from `devel`, and that no byte has changed since.
+
+```sh
+gh attestation verify nimProjStatic-native-9.9.0-r4-linux-x86_64.tar.gz \
+  --repo xrfez/nimProjStatic \
   --signer-workflow xrfez/nimProjStatic/.github/workflows/native.yml \
-  --source-ref "refs/tags/$tag"
-sha256sum --check --ignore-missing SHA256SUMS
+  --source-ref refs/heads/devel
 ```
 
 ## Running it yourself
