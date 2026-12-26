@@ -79,7 +79,8 @@ case $1 in
   --install)
     mkdir -p "$2inst/lib" "$2inst/include"
     touch "$2inst/lib/libtiff.a" "$2inst/lib/libproj.a" "$2inst/include/proj.h" \
-      "$2inst/include/proj_experimental.h" "$2inst/include/proj_constants.h" ;;
+      "$2inst/include/proj_experimental.h" "$2inst/include/proj_constants.h" \
+      "$2inst/include/geodesic.h" ;;
 esac
 """,
       "cc":
@@ -167,13 +168,13 @@ suite "the native build script":
         writeFile(b / "BUILD-INFO", run("--stamp " & target)[0])
         for f in [
           "lib/libproj.a", "lib/libtiff.a", "lib/libz.a", "lib/libsqlite3.a",
-          "include/proj.h",
+          "include/proj.h", "include/geodesic.h",
         ]:
           writeFile(b / f, "")
         discard execCmdEx("chmod -R a-w " & quoteShell(pkg / "build"))
         let (o, code) = execCmdEx(
-          "XDG_CACHE_HOME=" & quoteShell(pkg / "cache") & " sh " &
-            quoteShell(pkg / "src" / "nimProjStatic" / "native" / "build.sh") &
+          "NIMPROJSTATIC_BUILD_ROOT= XDG_CACHE_HOME=" & quoteShell(pkg / "cache") &
+            " sh " & quoteShell(pkg / "src" / "nimProjStatic" / "native" / "build.sh") &
             " --where " & target
         )
         check code == 0
@@ -456,14 +457,6 @@ fi
       finally:
         removeDir(tmp)
 
-    # Seen to fail with the whole-stamp comparison replaced by true in completeIn:
-    # a stale target compiled (code != 0 failed).
-    # Seen to fail with a second completeIn check after --where in resolveNative:
-    # the override with a missing final LF failed to compile.
-    # Seen to fail with the checkOnly branch disabled: nim check refused a stale stamp.
-    # Seen to fail after removing each required file from completeIn in turn:
-    # the compile succeeded with just that file missing.
-    # Seen to fail with the Windows guide in the no-auto-build diagnostic.
     test "--stamp answers on every computer, a build for another Linux is refused":
       # `uname` is a stand-in, so that this holds on every host. Seen to fail
       # with `[ "$mode" != stamp ] &&` taken out of build.sh, and with the
@@ -512,6 +505,16 @@ fi
       finally:
         removeDir(tmp)
 
+    # Seen to fail with the whole-stamp comparison replaced by true in completeIn:
+    # a stale target compiled (code != 0 failed).
+    # Seen to fail with a second completeIn check after --where in resolveNative:
+    # the override with a missing final LF failed to compile.
+    # Seen to fail with the checkOnly branch disabled: nim check refused a stale stamp.
+    # Seen to fail after removing each required file from completeIn in turn:
+    # the compile succeeded with just that file missing.
+    # Seen to fail with the Windows guide in the no-auto-build diagnostic.
+    # Seen to fail with the geodesic.h check removed from either completion check:
+    # --where reported complete, or an explicit directory compiled without the header.
     test "the compile-time stamp matches --stamp for each target":
       let tmp = createTempDir("nimProjStatic-", "-stamp")
       try:
@@ -519,7 +522,7 @@ fi
           finished = tmp / "finished"
           requiredFiles = [
             "lib/libproj.a", "lib/libtiff.a", "lib/libz.a", "lib/libsqlite3.a",
-            "include/proj.h",
+            "include/proj.h", "include/geodesic.h",
           ]
         createDir(tmp / "bin")
         let sh = tmp / "bin" / "sh"
@@ -541,6 +544,7 @@ esac
 
         let (stamp, stampCode) = run("--stamp " & target)
         require stampCode == 0
+        check stamp.value("recipe=") == "4"
         let (windowsStamp, windowsCode) = run("--stamp windows-x86_64")
         require windowsCode == 0
         writeFile(finished, stamp)
@@ -611,6 +615,9 @@ esac
                 "native-build.md#running-it-yourself)",
             ],
           )
+        let recipe3 = stamp.replace("recipe=4", "recipe=3")
+        add("recipe 3 refused", recipe3, fails = true, says = @["no native PROJ build"])
+        add("recipe 3 rebuilt", recipe3, flags = "", calls = "--where\n--quiet\n")
         let crlf = stamp.replace("\n", "\r\n")
         add("nim check with stale stamp", crlf, action = "check", calls = "")
         add("rebuild", crlf, flags = "", calls = "--where\n--quiet\n")
@@ -642,6 +649,13 @@ esac
             " --skipParentCfg --hints:off --nimcache:" & quoteShell(dir / "cache") &
             " --path:" & quoteShell(testsDir.parentDir / "src") & override & c.flags &
             " " & quoteShell(program)
+
+        let (where, whereCode) = run(
+          "--where " & target & " " & quoteShell(folder("missing geodesic.h")),
+          "NIMPROJSTATIC_BUILD_ROOT=" & quoteShell(tmp),
+        )
+        check whereCode == 0
+        check where.value("nimProjStatic-state:") == "missing"
 
         for i, (output, code) in sideBySide(commands, tmp):
           let
@@ -719,7 +733,7 @@ esac
         writeFile(b / "BUILD-INFO", run("--stamp " & target)[0])
         for f in [
           "lib/libproj.a", "lib/libtiff.a", "lib/libz.a", "lib/libsqlite3.a",
-          "include/proj.h",
+          "include/proj.h", "include/geodesic.h",
         ]:
           writeFile(b / f, "")
         # A stand-in `sh`: it records that the script was run, and never builds.
@@ -790,7 +804,7 @@ esac
         writeFile(b / "BUILD-INFO", run("--stamp " & target)[0])
         for f in [
           "lib/libproj.a", "lib/libtiff.a", "lib/libz.a", "lib/libsqlite3.a",
-          "include/proj.h",
+          "include/proj.h", "include/geodesic.h",
         ]:
           writeFile(b / f, "")
         # A stand-in `sh`: it records that the script was run, and never builds.
@@ -914,6 +928,7 @@ esac
     # Seen to fail, one at a time, with: OUTDIR's lock not taken (three builds ran
     # at once); taken only when OUTDIR is given; named by OUTDIR as written (`pwd`
     # without -P); taken by --download too (124, timed out); not removed at the end.
+    # Seen to fail with geodesic.h omitted from the installed header copy.
     test "builds of several packages into one output folder take turns":
       let tmp = expandFilename(createTempDir("nimProjStatic-", "-outdir"))
       var running: seq[Process]
@@ -977,6 +992,7 @@ esac
           checkpoint name & ": " & o
           check code == 0
           check ("== done" in o) == (name == "a")
+        check fileExists(output / "include" / "geodesic.h")
         check "another build is running in " & output in readFile(tmp / "b.out")
         check "dir=" & output & "\nerror=\n" in readFile(tmp / "c.out")
         check lineCount(tmp / "builds") == 1
@@ -1042,6 +1058,12 @@ esac
             check o.value("nimProjStatic-state:") == "complete"
             if "== done" in o:
               inc built
+          let output =
+            if kind == "root":
+              dir / "root" / target
+            else:
+              dir / "out"
+          check fileExists(output / "include" / "geodesic.h")
           check built == 1
           check lineCount(dir / "builds") == 2 # the killed one's, and one more
           # The killed one's own build folder, where nobody waited, keeps its lock

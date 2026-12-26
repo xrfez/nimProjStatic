@@ -184,7 +184,7 @@ The result, in `OUTDIR` (default `build/<target>/` beside `nimProjStatic.nimble`
 
 ```
 BUILD-INFO      the stamp, written last; the Nim code refuses anything but a finished PROJ build
-include/        proj.h, sqlite3.h, zlib.h, ...
+include/        proj.h, geodesic.h, sqlite3.h, zlib.h, ...
 lib/            libproj.a libtiff.a libz.a libsqlite3.a
 ```
 

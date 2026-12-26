@@ -1,7 +1,7 @@
 # Raw binding of the part of PROJ's C API (proj.h) that measures on a map (a
-# projected CRS put together from its parts) and on the ellipsoid (the
-# geodesic functions; geodesic.h is not installed). Names follow proj.h. Not part of
-# the public API, as abi.nim, which links PROJ.
+# projected CRS put together from its parts) and on the ellipsoid (geodesic
+# functions). Names follow proj.h. The native build also installs geodesic.h.
+# Private, like abi.nim, which links PROJ.
 
 import ./abi
 

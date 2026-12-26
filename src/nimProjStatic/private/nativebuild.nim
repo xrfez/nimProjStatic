@@ -90,7 +90,7 @@ proc completeIn(dir, script, target: string): bool =
     result = stamp.len > 0 and staticRead(info) == stamp
     for f in [
       "/lib/libproj.a", "/lib/libtiff.a", "/lib/libz.a", "/lib/libsqlite3.a",
-      "/include/proj.h",
+      "/include/proj.h", "/include/geodesic.h",
     ]:
       result = result and fileExists(dir & f)
 
@@ -99,10 +99,10 @@ proc resolveNative*(script, target, version: string): tuple[dir, error: string] 
   ## now when it is missing (and building is allowed); otherwise `error` says why not.
   ## A relative -d:nimProjStaticDir or NIMPROJSTATIC_BUILD_ROOT is an error: no
   ## file is read and no script runs.
-  ## With -d:nimProjStaticDir, check the whole stamp without a shell first.
-  ## If it does not match, the script decides (a check does not run it). If the
-  ## script cannot run, `error` also says that directory holds no finished build
-  ## of this recipe for `target`.
+  ## With -d:nimProjStaticDir, check the whole stamp and required files without a
+  ## shell first. For an incomplete build, the script decides (except during
+  ## nim check). If the script cannot run, `error` also says the directory holds
+  ## no finished build of this recipe for `target`.
   # A compile runs the script from this folder, so it would take a relative root
   # from here. Run by hand, it takes it from where the user stands.
   let buildRoot = getEnv("NIMPROJSTATIC_BUILD_ROOT")

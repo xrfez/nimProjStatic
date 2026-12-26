@@ -73,7 +73,8 @@ proc nativeDocDir(root, scratch: string): string =
   )
   writeFile(result / "BUILD-INFO", stamp)
   for file in [
-    "lib/libproj.a", "lib/libtiff.a", "lib/libz.a", "lib/libsqlite3.a", "include/proj.h"
+    "lib/libproj.a", "lib/libtiff.a", "lib/libz.a", "lib/libsqlite3.a",
+    "include/proj.h", "include/geodesic.h",
   ]:
     writeFile(result / file, "")
 

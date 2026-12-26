@@ -25,8 +25,8 @@
 # --quiet  Write the build's output to build-TARGET.log in the build folder and
 #          print only its last lines, on failure.
 #
-# The build is finished when OUTDIR/BUILD-INFO exists: it is written last, with
-# the pinned versions and checksums, and the build is redone when they differ.
+# The build is finished when OUTDIR has the required libraries and headers and
+# the current BUILD-INFO. The stamp is written last.
 # Two locks (directories) keep two builds out of the same folders: build.lock in
 # the build folder, then OUTDIR.build.lock beside OUTDIR. The second build waits,
 # then finds the first one's result.
@@ -45,7 +45,7 @@ exec 3>&1 # the real stdout, for the result lines when --quiet redirects the res
 # ----------------------------------------------------------------- pins --
 # Bump RECIPE when the way things are built changes (flags, options), so that
 # libraries built the old way are rebuilt.
-RECIPE=3
+RECIPE=4
 
 PROJ_VERSION=9.9.0
 PROJ_URLS="https://github.com/OSGeo/PROJ/releases/download/$PROJ_VERSION/proj-$PROJ_VERSION.tar.gz https://download.osgeo.org/proj/proj-$PROJ_VERSION.tar.gz"
@@ -127,11 +127,11 @@ complete=yes
 EOF
 }
 
-complete_in() { # complete_in <dir>: the stamp is this script's, the libraries are there
+complete_in() { # complete_in <dir>: the stamp and required libraries and headers
   [ -f "$1/BUILD-INFO" ] && [ "$(cat "$1/BUILD-INFO")" = "$(stamp_text)" ] &&
     [ -f "$1/lib/libproj.a" ] && [ -f "$1/lib/libtiff.a" ] &&
     [ -f "$1/lib/libz.a" ] && [ -f "$1/lib/libsqlite3.a" ] &&
-    [ -f "$1/include/proj.h" ]
+    [ -f "$1/include/proj.h" ] && [ -f "$1/include/geodesic.h" ]
 }
 
 # Where things go: the package's build/ if it holds a complete build (even
@@ -563,7 +563,7 @@ cmake --build "$work/proj" --parallel "$JOBS"
 cmake --install "$work/proj"
 cp "$work/projinst/lib/libproj.a" "$out/lib/"
 cp "$work/projinst/include/proj.h" "$work/projinst/include/proj_experimental.h" \
-  "$work/projinst/include/proj_constants.h" "$out/include/"
+  "$work/projinst/include/proj_constants.h" "$work/projinst/include/geodesic.h" "$out/include/"
 
 # ---------------------------------------------------------------- stamp --
 # Written last, and renamed into place: the Nim code reads it at compile time
