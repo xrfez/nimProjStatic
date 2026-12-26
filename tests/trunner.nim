@@ -1,5 +1,5 @@
 ## The test runner itself: a copy of tests/tester.nim in a temporary folder runs small files
-## written there, none of which imports the package, so this takes seconds.
+## written there, none of which imports the package.
 ##
 ## Seen to fail with each of these changed in tester.nim alone: a failure counted as a pass;
 ## the hung file not killed; the compile result not judged; an unknown name accepted; the
@@ -12,7 +12,7 @@
 ## handler set although SIGHUP was ignored; a reject file that compiles or fails with another
 ## text; on Linux, a program loading libtiff (a small fake one) not refused.
 ## Not held by any test: the memory room (the spare memory that holds back files) when
-## memory is short, and a full disk.
+## memory is short, a full disk, and a process group seen gone never being checked again.
 ## The runners started here get `--stop:1`, and no file sleeps longer than its test needs: when
 ## the runner of this file is stopped, they have stopped their own files before its SIGKILL.
 ## Not on Windows: signals, and process numbers.
@@ -37,7 +37,6 @@ when not defined(windows):
   proc source(name, text: string) =
     writeFile(tests / name & ".nim", text)
 
-  source "tpass", "echo \"fine\"\n"
   source "tcrs", "" # the module the runner's nimcheck entry is about
   source "tfail", "quit \"this one fails\", 3\n"
   source "tcrash",
@@ -46,8 +45,8 @@ import std/posix
 signal(SIGSEGV, SIG_DFL)
 discard kill(getpid(), SIGSEGV)
 """
-  source "tbroken", "let x: int = \"no\"\n"
-  source "tstdin", "doAssert stdin.readAll == \"\"\n"
+  source "tbroken", "let x: int = \"broken compile fixture\"\n"
+  source "tinput", "doAssert stdin.readAll == \"\"\n"
   # A stop sends SIGTERM first: this one writes its marker when it gets it, then ends.
   let cleaned = base / "cleaned"
   source "tcleanup",
@@ -125,28 +124,32 @@ echo tiffVersion()
 """ %
         [libDir]
   # Its own number, the wrapper's and a child's, written when all of them are there.
-  # Its name sorts after tpass: with --jobs:1, tpass has ended when it starts.
   let pidFile = base / "pids"
   source "tsleep",
     """
-import std/[os, osproc, posix]
-let child = startProcess("/bin/sleep", args = ["30"])
-writeFile($1 & ".new", $$getpid() & " " & $$getppid() & " " & $$child.processID)
+import std/[os, posix]
+let child = fork()
+doAssert child >= 0
+if child == 0:
+  discard posix.sleep(90)
+  exitnow(0)
+writeFile($1 & ".new", $$getpid() & " " & $$getppid() & " " & $$child)
 moveFile($1 & ".new", $1)
-sleep(30_000)
+sleep(90_000)
 """ %
       [pidFile.escape]
-  # Each fails when the other is running.
+  # Each fails if the normal timeout case has not cleaned up or the other is running.
   for name in ["talone1", "talone2"]:
     source name,
       """
 ## Runs alone: the other one must not run too.
 import std/[os, posix]
+doAssert fileExists($2), "the normal files are still running"
 doAssert mkdir($1, 0o700) == 0, "another file is running"
 sleep(1000)
 removeDir($1)
 """ %
-        [(base / "busy").escape]
+        [(base / "busy").escape, cleaned.escape]
 
   block build:
     let (output, code) = execCmdEx(
@@ -190,132 +193,129 @@ removeDir($1)
         return true
       sleep(50)
 
-  suite "test runner":
-    test "a passing file, one that reads its input, and an empty TMPDIR afterwards":
-      let (output, code) = run(["tpass", "tstdin", "--timeout:30"])
-      check code == 0
-      check "PASS   tpass" in output
-      check "PASS   tstdin" in output
-      check "2 of 2 passed, 0 FAILED" in output
-      check leftovers().len == 0
+  proc waitForFile(path: string) =
+    for _ in 1 .. 1200:
+      if fileExists(path):
+        break
+      sleep(50)
 
-    test "failing, crashing, hanging and not compiling files":
-      removeFile(pidFile)
-      let p = start(["tpass", "tfail", "tcrash", "tsleep", "tbroken", "--timeout:10"])
+  proc checkGone(pid: int) =
+    let ended = gone(pid)
+    check ended
+    if not ended:
+      discard kill(pid.Pid, SIGKILL)
+
+  suite "test runner":
+    test "successful, failed, crashed, hung and rejected files in one run":
+      const limit = 6
+      var args = @[
+        "tinput",
+        "tfail",
+        "tcrash",
+        "tsleep",
+        "tbroken",
+        "tcleanup",
+        "tignore",
+        "rcompiles",
+        "rother",
+        "talone1",
+        "talone2",
+        "--jobs:4",
+        "--timeout:" & $limit,
+      ]
+      when defined(linux):
+        args.add "tlibtiff"
+      let p = start(args)
       let code = p.waitForExit
-      # Before the output is read: a process left alive holds that pipe open.
-      for pid in readFile(pidFile).splitWhitespace:
-        check gone(pid.parseInt)
+      # Check the processes before reading: a process left alive can hold the pipe open.
+      check fileExists(pidFile)
+      if fileExists(pidFile):
+        for pid in readFile(pidFile).splitWhitespace:
+          checkGone(pid.parseInt)
+      check fileExists(ignorePidFile)
+      if fileExists(ignorePidFile):
+        checkGone(readFile(ignorePidFile).parseInt)
       let output = p.outputStream.readAll
       p.close
+      checkpoint output
       check code == 1
+      check "PASS   tinput" in output
+      check "PASS   talone1" in output
+      check "PASS   talone2" in output
       check "FAIL   tfail (exit 3" in output
       check "this one fails" in output
       check "FAIL   tcrash (signal 11" in output
-      check "FAIL   tsleep (timed out after 10s" in output
-      check "FAIL   tbroken (exit 1" in output
-      check "type mismatch" in output
-      check "1 of 5 passed, 4 FAILED" in output
-      check leftovers().len == 0
-
-    test "a timed-out file gets SIGTERM first, so that it cleans up":
-      removeFile(cleaned)
-      let (output, code) = run(["tcleanup", "--timeout:3"])
-      check code == 1
-      check "FAIL   tcleanup (timed out after 3s" in output
+      for name in ["tsleep", "tcleanup", "tignore"]:
+        check "FAIL   " & name & " (timed out after " & $limit & "s" in output
       check "could not be stopped" notin output
       check fileExists(cleaned)
-      check leftovers().len == 0
-
-    test "a group that ignores SIGTERM is killed after the limit, nothing left":
-      removeFile(ignorePidFile)
-      removeFile(lateFile)
-      let p = start(["tignore", "--timeout:2"])
-      let code = p.waitForExit
-      # Before the output is read: a process left alive holds that pipe open.
-      check gone(readFile(ignorePidFile).parseInt)
-      check not fileExists(lateFile) # --stop:1, not the default
-      let output = p.outputStream.readAll
-      p.close
-      check code == 1
-      check "FAIL   tignore (timed out after 2s" in output
-      check leftovers().len == 0
-
-    test "a reject file that compiles, and one that fails with another text":
-      let (output, code) = run(["rcompiles", "rother"])
-      checkpoint output
-      check code == 1
+      # The default stop limit would let this marker be written.
+      check not fileExists(lateFile)
+      check "FAIL   tbroken (exit 1" in output
+      check "for '\"broken compile fixture\"'" in output
       check "FAIL   rcompiles" in output
       check "expected a failure containing: a warning says this" in output
       check "FAIL   rother" in output
       check "expected a failure containing: a text no compiler says" in output
-      check "0 of 2 passed, 2 FAILED" in output
-      check leftovers().len == 0
-
-    when defined(linux):
-      test "a program that loads libtiff":
-        let (output, code) = run(["tlibtiff", "--timeout:30"])
-        checkpoint output
-        check code == 1
+      when defined(linux):
         check "FAIL   tlibtiff" in output
         check "shared library loaded: " in output
         check "libtiff.so.9" in output
-        check leftovers().len == 0
+        check "3 of 12 passed, 9 FAILED" in output
+      else:
+        check "3 of 11 passed, 8 FAILED" in output
+      check leftovers().len == 0
 
     test "a wrong name":
-      let (output, code) = run(["tpass", "tnothing"])
+      let (output, code) = run(["tinput", "tnothing"])
       check code == 2
       check "no test named tnothing" in output
 
-    test "files that run alone":
-      let (output, code) = run(["talone1", "talone2", "--jobs:4", "--timeout:30"])
-      checkpoint output
-      check code == 0
-
     test "a TMPDIR that cannot hold a folder":
-      let (output, code) = run(["tpass"], tmpDir = "/dev/null/x")
+      let (output, code) = run(["tinput"], tmpDir = "/dev/null/x")
       check code == 2
       check "cannot make the temporary folder" in output
       check "Error:" notin output
 
-    test "another system is compiled for, never run":
-      # Whether this machine can compile for it does not matter here.
-      let (output, _) = run(["tpass", "--os:freebsd"])
-      checkpoint output
-      check "nothing was run" in output
-
     for (sig, exitCode) in [(SIGTERM, 143), (SIGINT, 130), (SIGHUP, 129)]:
-      test "signal " & $sig & ": each line as its file ends, then nothing left":
+      test "signal " & $sig & ": stops the running group and cleans up":
         removeFile(pidFile)
-        let p = start(["tpass", "tsleep", "--jobs:1", "--timeout:60"])
-        # Read while tsleep hangs.
-        check p.outputStream.readLine.startsWith("PASS   tpass")
-        for _ in 1 .. 600:
-          if not fileExists(pidFile):
-            sleep(50)
+        # With one job, tinput ends before tsleep starts. One signal case also checks
+        # that the runner reports that result while tsleep is still running.
+        let args =
+          if sig == SIGTERM:
+            @["tinput", "tsleep"]
+          else:
+            @["tsleep"]
+        let p = start(args & @["--jobs:1", "--timeout:90"])
+        waitForFile(pidFile)
         require fileExists(pidFile)
         let pids = readFile(pidFile).splitWhitespace.mapIt(it.parseInt)
+        if sig == SIGTERM:
+          check p.outputStream.readLine.startsWith("PASS   tinput")
+          check kill(pids[0].Pid, 0) == 0
         check kill(p.processID.Pid, sig) == 0
         check p.waitForExit(30_000) == exitCode
         # Before the output is read: a process left alive holds that pipe open.
         for pid in pids:
-          let ended = gone(pid)
-          check ended
-          if not ended:
-            discard kill(pid.Pid, SIGKILL)
+          checkGone(pid)
         check leftovers().len == 0
         check "passed" notin p.outputStream.readAll
         p.close
 
-    test "a SIGHUP ignored at the start, as under nohup, stays ignored":
+    test "cross-compilation runs nothing and ignored SIGHUP stays ignored":
+      # The foreign target uses its own cache. Give it a separate temporary folder too.
+      let crossTmp = base / "cross-tmp"
+      createDir(crossTmp)
+      const otherOs = when hostOS == "freebsd": "linux" else: "freebsd"
+      let cross = start(["tinput", "--os:" & otherOs], tmpDir = crossTmp)
+
       removeFile(waitingFile)
       removeFile(goFile)
       signal(SIGHUP, SIG_IGN) # the runner inherits it
       let p = start(["twait", "--timeout:60"])
       signal(SIGHUP, SIG_DFL)
-      for _ in 1 .. 600:
-        if not fileExists(waitingFile):
-          sleep(50)
+      waitForFile(waitingFile)
       check fileExists(waitingFile)
       check kill(p.processID.Pid, SIGHUP) == 0
       writeFile(goFile, "")
@@ -324,5 +324,12 @@ removeDir($1)
       check p.waitForExit == 0
       check "1 of 1 passed, 0 FAILED" in output
       p.close
+
+      let crossOutput = cross.outputStream.readAll
+      discard cross.waitForExit
+      cross.close
+      # Whether the compiler can build for this target does not matter here.
+      checkpoint crossOutput
+      check "nothing was run" in crossOutput
 
   removeDir(base)
