@@ -3,8 +3,8 @@
 ## Unreleased
 
 - `build.sh` (recipe 4) also installs PROJ's `geodesic.h`. A PROJ build made by an earlier version
-  is built anew once, at the next compile. With `-d:nimProjStaticNoAutoBuild`, or in a folder named
-  with `-d:nimProjStaticDir`, it is refused until `build.sh` has run again; the message now says
+  is built anew once, at the next compile, also in a folder named with `-d:nimProjStaticDir`. With
+  `-d:nimProjStaticNoAutoBuild` it is refused until `build.sh` has run again; the message now says
   "no finished build of this recipe".
 
 ## 0.3.0

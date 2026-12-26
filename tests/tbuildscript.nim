@@ -513,6 +513,7 @@ fi
     # Seen to fail after removing each required file from completeIn in turn:
     # the compile succeeded with just that file missing.
     # Seen to fail with the Windows guide in the no-auto-build diagnostic.
+    # Seen to fail with the refusal's old words, "no native PROJ build": the recipe 3 cases.
     # Seen to fail with the geodesic.h check removed from either completion check:
     # --where reported complete, or an explicit directory compiled without the header.
     test "the compile-time stamp matches --stamp for each target":
