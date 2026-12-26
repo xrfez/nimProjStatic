@@ -83,8 +83,8 @@ minute) and retries on every error where it can (curl 7.71 and newer).
 `--download` fetches and checks the archives only, to build later without the network.
 Measured on a 32-core machine, with the archives already downloaded: 1 min 32 s to
 1 min 41 s for Linux x86-64 (7 CPU-minutes, so about 8 minutes on 4 cores), 55 to 92 s for
-Windows. It takes about 0.5 GB of disk while building and leaves 25 MB (Linux) or 75 MB
-(Windows) of libraries. Every later compile only reads the finished `BUILD-INFO`.
+Windows. It takes about 0.5 GB of disk while building and leaves about 25 MB of
+libraries for each system. Every later compile only reads the finished `BUILD-INFO`.
 
 Paths of the build machine are kept out of the libraries: the script passes `-g0` and maps
 its build folder with `-ffile-prefix-map` and `-fdebug-prefix-map`; the Windows build also
