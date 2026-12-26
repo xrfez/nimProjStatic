@@ -5,7 +5,7 @@
 ## instead of by name, with a failed copy of a header ignored, with a header
 ## taken out of pack.sh and of the list here, with include/ and lib/ copied
 ## whole with their modes (a read-only build), with the cleanup trap removed,
-## and with gzip writing to OUTFILE itself.
+## with gzip writing to OUTFILE itself, and with PIPE taken out of its traps.
 ## The workflow: with `contents: write`, a tag trigger or a `gh release` step
 ## in native.yml, with `id-token: write` in the job `compare`, and with each
 ## condition of the job `attest` removed.
@@ -168,6 +168,29 @@ when defined(linux):
       doAssert run(["cmp", "-s", archive, explicit])[1] == 0,
         "a failed gzip changed the older archive"
       doAssert leftovers().len == 0, "a failed gzip left " & $leftovers()
+
+    block readerGone: # as with `pack.sh TARGET | head -n 1`
+      let bin = tmp / "silent"
+      createDir(bin)
+      # Without the hash, the size is the first thing written, by the shell itself.
+      writeFile(bin / "sha256sum", "#!/bin/sh\n")
+      setFilePermissions(bin / "sha256sum", {fpUserRead, fpUserExec})
+      discard ok(
+        [
+          "env",
+          "--default-signal=PIPE", # a parent may have it ignored
+          "PATH=" & bin & ":" & getEnv("PATH"),
+          "NIMPROJSTATIC_BUILD_ROOT=" & root,
+          "sh",
+          "-c",
+          "sh \"$1\" \"$2\" piped.tar.gz | true",
+          "sh",
+          script,
+          target,
+        ]
+      )
+      doAssert run(["cmp", "-s", archive, "piped.tar.gz"])[1] == 0
+      doAssert leftovers().len == 0, "a closed pipe left " & $leftovers()
 
     block incomplete:
       for member in ["BUILD-INFO", "include/proj.h"]:

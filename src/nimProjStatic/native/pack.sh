@@ -28,7 +28,7 @@ outfile=${2:-nimProjStatic-native-$version-r$recipe-$target.tar.gz}
 # it: only -f removes them without asking at a terminal.
 tmp=$(mktemp -d -- "$(dirname -- "$outfile")/.nimProjStatic-pack.XXXXXX")
 trap 'rm -rf -- "$tmp"' 0
-trap 'exit 1' HUP INT TERM
+trap 'exit 1' HUP INT PIPE TERM
 stage=$tmp/$target
 mkdir -- "$stage" "$stage/include" "$stage/lib"
 cp -- "$dir/BUILD-INFO" "$here/../LICENSE" "$here/../THIRD-PARTY.md" "$stage/"
