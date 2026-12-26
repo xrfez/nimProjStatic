@@ -154,7 +154,7 @@ the rows after the first leave out that prefix.
 | `compile with --mm:orc (the default since Nim 2.0) or --mm:arc` | remove the `--mm` or `--gc` setting from the command line or the nim.cfg, or set `--mm:orc` or `--mm:arc` (`--mm:atomicArc` works too) |
 | `only Linux and Windows are supported` | compile for one of them |
 | `the Windows build links C++ code compiled by zig` | [use zig](guide/windows.md) |
-| `no native PROJ build for …` | run the command it names, or drop `-d:nimProjStaticNoAutoBuild` |
+| `no finished build of this recipe for …` | run the command it names, or drop `-d:nimProjStaticNoAutoBuild` |
 | `-d:nimProjStaticDir=… is a relative path` | write an absolute path: [one build for several projects](native-build.md#one-build-for-several-projects) |
 | `NIMPROJSTATIC_BUILD_ROOT=… is a relative path` | write an absolute path: [the native build](native-build.md) |
 | `building the native PROJ failed` | read the log it shows; see [the first compile](guide/getting-started.md#the-first-compile) |

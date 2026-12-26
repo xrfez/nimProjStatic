@@ -616,14 +616,44 @@ esac
             ],
           )
         let recipe3 = stamp.replace("recipe=4", "recipe=3")
-        add("recipe 3 refused", recipe3, fails = true, says = @["no native PROJ build"])
-        add("recipe 3 rebuilt", recipe3, flags = "", calls = "--where\n--quiet\n")
+        add(
+          "recipe 3 refused",
+          recipe3,
+          fails = true,
+          says = @["no finished build of this recipe for " & target],
+        )
+        add(
+          "recipe 3 refused in the default folder",
+          recipe3,
+          override = false,
+          fails = true,
+          says = @["no finished build of this recipe for " & target],
+        )
+        add(
+          "recipe 3 refused for windows",
+          windowsStamp.replace("recipe=4", "recipe=3"),
+          flags = " -d:nimProjStaticNoAutoBuild --os:windows --cpu:amd64 --cc:clang",
+          fails = true,
+          says = @["no finished build of this recipe for windows-x86_64"],
+        )
+        add(
+          "recipe 3 rebuilt",
+          recipe3,
+          flags = "",
+          calls = "--where\n--quiet\n",
+          says = @["a few minutes; downloads"],
+        )
         let crlf = stamp.replace("\n", "\r\n")
         add("nim check with stale stamp", crlf, action = "check", calls = "")
         add("rebuild", crlf, flags = "", calls = "--where\n--quiet\n")
         for f in requiredFiles:
           add("missing " & f.extractFilename, stamp, fails = true, missing = f)
-        add("no BUILD-INFO", "", fails = true, says = @["no native PROJ build"])
+        add(
+          "no BUILD-INFO",
+          "",
+          fails = true,
+          says = @["no finished build of this recipe for " & target],
+        )
 
         var commands: seq[string]
         for c in cases:
@@ -863,7 +893,7 @@ esac
     # was written into the command.
     # Seen to fail with `nimProjStaticDir.len == 0` removed: the command given
     # with a DIR named the root too.
-    test "the hint of no native PROJ build names the build root":
+    test "the hint of no finished build names the build root":
       let tmp = createTempDir("nimProjStatic-", "-hint")
       try:
         # A copy of the package, which holds no build.
@@ -908,7 +938,7 @@ esac
         for i, (output, code) in results:
           checkpoint output
           check code != 0
-          check "no native PROJ build" in output
+          check "no finished build of this recipe" in output
           check hints[i] in output
 
         # Copied into a shell, the command looks where the compile looked (with

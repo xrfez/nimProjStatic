@@ -160,10 +160,12 @@ suite "the container":
         "stop on a wrong SHA-256 in contrib/devcontainer/Dockerfile"
       doAssert "test -n \"$good\"" in dockerfile.uncommented,
         "test that a good archive was found in contrib/devcontainer/Dockerfile"
-      let gate = action.find("if [ -z \"$good\" ]")
-      doAssert gate >= 0 and
-        "exit 1" in action[gate ..< action.find("\n        fi\n", gate)],
-        "exit 1 when no archive was good in .github/actions/nim/action.yml"
+      let
+        live = action.uncommented
+        gate = live.find("if [ -z \"$good\" ]")
+      doAssert gate >= 0 and "exit 1" in live[
+        gate ..< live.find("\n        fi\n", gate)
+      ], "exit 1 when no archive was good in .github/actions/nim/action.yml"
 
     test "a job env does not set the version":
       let

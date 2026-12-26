@@ -155,11 +155,11 @@ proc resolveNative*(script, target, version: string): tuple[dir, error: string] 
     if not autoBuild:
       return (
         "",
-        "nimProjStatic: no native PROJ build for " & target & " in " & result.dir &
-          " (-d:nimProjStaticNoAutoBuild is set): " & hint,
+        "nimProjStatic: no finished build of this recipe for " & target & " in " &
+          result.dir & " (-d:nimProjStaticNoAutoBuild is set): " & hint,
       )
     echo "nimProjStatic: building PROJ " & version & " (static, database embedded) for " &
-      target & " into " & result.dir & ": a few minutes the first time; downloads " &
+      target & " into " & result.dir & ": a few minutes; downloads " &
       "pinned sources (see " & NativeBuildGuide & "); log: " &
       lastValue(output, "nimProjStatic-log:")
     (output, code) = gorgeEx(build)
