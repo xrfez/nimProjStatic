@@ -749,6 +749,21 @@ proc drain(job: ptr tuple[stream: Stream, text: string]) {.thread.} =
     job.text.add part
     part = job.stream.readStr(4096)
 
+proc endOf(text: string): string =
+  ## The last 300 bytes of `text`, or all of it when it is shorter: a child's
+  ## stderr can be a megabyte.
+  text[max(0, text.len - 300) .. ^1]
+
+proc wholeFailure(mode, stdoutText, stderrText: string, status: int): string =
+  ## Why a `parts` or `full-pipe` child with these streams and exit `status` was not
+  ## read whole, or "" when it was.
+  let whole = firstPart & restPart(mode)
+  if stdoutText != whole or stderrText != whole or status != 0:
+    result =
+      mode & " was not read whole (exit " & $status & ", " & $stdoutText.len & " and " &
+      $stderrText.len & " of " & $whole.len & " bytes), its stderr ends:\n" &
+      stderrText.endOf
+
 if paramCount() == 0:
   var failures: seq[string] = @[]
   for mode in [
@@ -768,10 +783,9 @@ if paramCount() == 0:
     let status = child.waitForExit()
     child.close()
     if mode in ["parts", "full-pipe"]:
-      let whole = firstPart & restPart(mode)
-      doAssert output.text == whole and errors.text == whole and status == 0,
-        mode & " was not read whole: " & $output.text.len & " and " & $errors.text.len &
-          " of " & $whole.len & " bytes, exit " & $status
+      let why = wholeFailure(mode, output.text, errors.text, status)
+      if why.len > 0:
+        failures.add why
     else:
       stdout.write output.text
       if errors.text.len > 0 or status != 0:

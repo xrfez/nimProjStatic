@@ -25,8 +25,9 @@
 # checksum in the Dockerfile, another OLDEST_NIM_VERSION, `setup-nim-action` or a
 # download from nim-lang.org in ci.yml, one job without the action, and each of
 # the two places renamed in the action and in the Dockerfile. Also with the
-# archive's `sha256sum` check taken out of the action or of the Dockerfile, and
-# with either line commented out.
+# archive's `sha256sum` check taken out of the action or of the Dockerfile, with
+# either line commented out, with `|| true` after either check, with the `exit 1`
+# of the action gone, and with `&& test -n "$good"` gone from the Dockerfile.
 
 import std/unittest
 
@@ -141,7 +142,7 @@ suite "the container":
       doAssert ci.count("uses: ./.github/actions/nim\n") == 6,
         "each of the six jobs that build with Nim uses ./.github/actions/nim"
 
-    test "the action and the image ask the same two places":
+    test "the action and the image ask the same two places and stop on a bad archive":
       let action = readFile(root / ".github" / "actions" / "nim" / "action.yml")
       for place in [
         "https://nim-lang.org/download/",
@@ -150,11 +151,19 @@ suite "the container":
         doAssert place in action, "name " & place & " in .github/actions/nim/action.yml"
         doAssert place in dockerfile,
           "name " & place & " in contrib/devcontainer/Dockerfile"
-      # The whole command of each: zig's and nph's lines have a bare one.
-      doAssert "$archive\" | sha256sum --check --strict" in action.uncommented,
-        "check the Nim archive's SHA-256 in .github/actions/nim/action.yml"
-      doAssert "/tmp/nim.tar.xz\" | sha256sum --check --strict" in dockerfile.uncommented,
-        "check the Nim archive's SHA-256 in contrib/devcontainer/Dockerfile"
+      # A mismatch must not pass: the check ends the loop only when it succeeds, and
+      # nothing is unpacked unless a good archive was found.
+      doAssert "$archive\" | sha256sum --check --strict -; then" in action.uncommented,
+        "stop on a wrong SHA-256 in .github/actions/nim/action.yml"
+      doAssert "/tmp/nim.tar.xz\" | sha256sum --check --strict -; then" in
+        dockerfile.uncommented,
+        "stop on a wrong SHA-256 in contrib/devcontainer/Dockerfile"
+      doAssert "test -n \"$good\"" in dockerfile.uncommented,
+        "test that a good archive was found in contrib/devcontainer/Dockerfile"
+      let gate = action.find("if [ -z \"$good\" ]")
+      doAssert gate >= 0 and
+        "exit 1" in action[gate ..< action.find("\n        fi\n", gate)],
+        "exit 1 when no archive was good in .github/actions/nim/action.yml"
 
     test "a job env does not set the version":
       let
