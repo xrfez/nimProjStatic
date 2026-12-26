@@ -109,8 +109,9 @@ GitHub Actions runtime supports glibc 2.28, and the image receives security upda
 through May 2029. The workflow keeps both archives as artifacts for each target and
 requires the archives to match byte for byte. See the [AlmaLinux support schedule](https://wiki.almalinux.org/release-notes/).
 
-Once the workflow is on the default branch, use **Run workflow** in GitHub Actions
-for a trial. To release the archives, create and push a `native-<PROJ version>-r<recipe>`
+A push to `devel` that changes the workflow or `src/nimProjStatic/native/` runs it as a
+trial, which publishes nothing; so does **Run workflow** in GitHub Actions, once the
+workflow is on the default branch. To release the archives, create and push a `native-<PROJ version>-r<recipe>`
 tag on the commit to build. The version and recipe come from `build.sh --stamp`
 (`proj=` and `recipe=`). After all comparisons pass, a tag-triggered run publishes
 the three archives and `SHA256SUMS` with GitHub attestations. The native release

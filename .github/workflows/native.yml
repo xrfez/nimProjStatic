@@ -1,7 +1,14 @@
 name: Native archives
 
+# On a tag it publishes. On devel, when the way things are built or packed changes, it only
+# builds and compares: GitHub reads path filters for branches, not for tags. By hand (once
+# this file is on the default branch) it does the same.
 on:
   push:
+    branches: [devel]
+    paths:
+      - .github/workflows/native.yml
+      - src/nimProjStatic/native/**
     tags: ['native-*']
   workflow_dispatch:
 
