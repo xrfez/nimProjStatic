@@ -20,6 +20,9 @@
 # a different nph version in the Dockerfile and with docker build appearing
 # only after an inline comment marker in ci.yml.
 #
+# zig in native.yml, which builds the finished libraries: seen to fail with another
+# version there, and with a second line `version:`.
+#
 # Nim's archive, seen to fail with each of these, one at a time: a nightly tag of
 # another series, a checksum that is no SHA-256 (each of the three), another
 # checksum in the Dockerfile, another OLDEST_NIM_VERSION, `setup-nim-action` or a
@@ -103,6 +106,17 @@ suite "the container":
         doAssert ours == theirs,
           "set ARG " & name & "=" & theirs &
             " in contrib/devcontainer/Dockerfile (it says '" & ours & "')"
+
+    test "the native archives are built with CI's zig":
+      let
+        native = readFile(root / ".github" / "workflows" / "native.yml")
+        versions = native.splitLines.filterIt(it.strip.startsWith("version:"))
+        theirs = ci.envValue("ZIG_VERSION:")
+      doAssert versions.len == 1,
+        "native.yml has " & $versions.len & " lines `version:`, not the one of setup-zig"
+      doAssert versions[0].value("version:") == theirs,
+        "set zig's version: '" & theirs & "' in .github/workflows/native.yml (it says" &
+          versions[0].strip[len("version:") .. ^1] & ")"
 
     test "Nim's archive is pinned, and the same in the image":
       for name in ["NIM_NIGHTLY", "NIM_SHA256_LINUX_X64", "NIM_SHA256_LINUX_ARM64"]:
