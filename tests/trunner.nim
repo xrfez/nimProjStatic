@@ -16,7 +16,8 @@
 ## Not held by any test: the memory room (the spare memory that holds back files) when
 ## memory is short, a full disk, and a process group seen gone never being checked again.
 ## The runners started here get `--stop:1`, and no file sleeps longer than its test needs: for a
-## stop that begins with SIGTERM, they have stopped their own files before its SIGKILL.
+## stop that begins with SIGTERM and waits the default 5 s, they have stopped their own files
+## before its SIGKILL.
 ## Not on Windows: signals, and process numbers.
 
 when not defined(windows):
