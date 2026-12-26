@@ -166,7 +166,7 @@ proc resolveNative*(script, target, version: string): tuple[dir, error: string] 
     if code != 0:
       return (
         "",
-        "nimProjStatic: building the native PROJ failed. Needs: cmake (3.16+), " &
+        "nimProjStatic: building the native PROJ failed. Needs: cmake (3.22.1+), " &
           "a C and a C++17 compiler, curl, and zig for Windows. See " & NativeBuildGuide &
           ". The end of the build log:\n" & tailOf(output),
       )

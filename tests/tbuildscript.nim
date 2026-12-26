@@ -316,6 +316,21 @@ exit 2
       finally:
         removeDir(tmp)
 
+    # Seen to fail with 3.16 in build.sh's missing-CMake message.
+    test "missing CMake names the version PROJ requires":
+      let tmp = createTempDir("nimProjStatic-", "-cmake")
+      try:
+        for name in ["sh", "dirname", "uname", "mkdir"]:
+          createSymlink(findExe(name), tmp / name)
+        let env =
+          "PATH=" & quoteShell(tmp) & " NIMPROJSTATIC_BUILD_ROOT=" & quoteShell(tmp)
+        let (output, code) = run(target, env)
+        checkpoint output
+        check code == 1
+        check "'cmake' not found: install CMake 3.22.1 or newer" in output
+      finally:
+        removeDir(tmp)
+
     # Seen to fail with build.sh's "neither curl nor wget" exit removed, with
     # dirname left out of the list below, and with a tool in it that no host has.
     test "wget without curl, and neither":
@@ -392,6 +407,7 @@ exit 2
 
     # Seen to fail with resolveNative's old DIR/../build-TARGET.log expression.
     # Seen to fail with the relative guide path or the guide omitted from the build error.
+    # Seen to fail with 3.16 in the compile-time failure message.
     # Seen to fail with the root skip disabled: the cache log was missing and the
     # compiler named the package log instead.
     test "the compiler names the log written by a first build":
@@ -467,6 +483,7 @@ exit 2
           check fileExists(log)
           check "; log: " & log & "\n" in output
           check "pinned sources (see " & NativeBuildGuide & "); log: " in output
+          check "Needs: cmake (3.22.1+)" in output
           check "for Windows. See " & NativeBuildGuide & ". The end of the build log:" in
             output
       finally:

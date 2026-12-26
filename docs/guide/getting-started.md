@@ -11,7 +11,7 @@ where. That takes some minutes. Later compiles find the finished build and only 
 file. The first compile needs:
 
 - `sh`, `curl` (or `wget`), `sha256sum` (or `shasum`)
-- CMake 3.16 or newer
+- CMake 3.22.1 or newer
 - a C compiler and a C++17 compiler (`cc` and `c++`, or `$CC` and `$CXX`)
 - for Windows: [zig](windows.md)
 - a network connection, for about 15 MB of source archives, each checked against its SHA-256

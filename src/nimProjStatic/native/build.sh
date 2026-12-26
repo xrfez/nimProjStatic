@@ -31,7 +31,7 @@
 # the build folder, then OUTDIR.build.lock beside OUTDIR. The second build waits,
 # then finds the first one's result.
 #
-# Needs: sh, curl or wget, sha256sum (or shasum), cmake >= 3.16, a C and C++17
+# Needs: sh, curl or wget, sha256sum (or shasum), cmake >= 3.22.1, a C and C++17
 # compiler (cc and c++, or $CC and $CXX), and for windows-x86_64 zig. Ninja is
 # used when present.
 #
@@ -185,7 +185,7 @@ need() {
   command -v "$1" >/dev/null 2>&1 || { echo "error: '$1' not found: $2" >&2; exit 1; }
 }
 if [ "$mode" = build ]; then
-  need cmake "install CMake 3.16 or newer"
+  need cmake "install CMake 3.22.1 or newer"
 fi
 if ! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1; then
   echo "error: neither curl nor wget found: install one" >&2; exit 1
