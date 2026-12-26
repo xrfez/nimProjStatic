@@ -1,11 +1,11 @@
 #!/bin/sh
 # Pack a finished build without compiling or downloading anything.
-# Usage: pack.sh TARGET [OUTFILE]
+# Usage: pack.sh TARGET
 set -eu
 export LC_ALL=C
 
-if [ "$#" -lt 1 ] || [ "$#" -gt 2 ] || [ -z "$1" ]; then
-  echo "usage: pack.sh TARGET [OUTFILE]" >&2
+if [ "$#" -ne 1 ] || [ -z "$1" ]; then
+  echo "usage: pack.sh TARGET" >&2
   exit 2
 fi
 
@@ -20,29 +20,19 @@ fi
 
 version=$(sed -n 's/^proj=//p' "$dir/BUILD-INFO")
 recipe=$(sed -n 's/^recipe=//p' "$dir/BUILD-INFO")
-outfile=${2:-nimProjStatic-native-$version-r$recipe-$target.tar.gz}
+archive=nimProjStatic-native-$version-r$recipe-$target.tar
 
-# Stage only the files that belong in the archive, by name: anything else that lies in
-# the build stays out. The temporary folder is beside the destination, so a failed tar or
-# gzip leaves any previous archive intact. Files of a read-only build stay read-only in
-# it: only -f removes them without asking at a terminal.
-tmp=$(mktemp -d -- "$(dirname -- "$outfile")/.nimProjStatic-pack.XXXXXX")
-trap 'rm -rf -- "$tmp"' 0
-trap 'exit 1' HUP INT PIPE TERM
-stage=$tmp/$target
-mkdir -- "$stage" "$stage/include" "$stage/lib"
-cp -- "$dir/BUILD-INFO" "$here/../LICENSE" "$here/../THIRD-PARTY.md" "$stage/"
-for header in geodesic.h proj.h proj_constants.h proj_experimental.h \
-    sqlite3.h sqlite3ext.h zconf.h zlib.h; do
-  cp -- "$dir/include/$header" "$stage/include/"
-done
-for library in libproj.a libsqlite3.a libtiff.a libz.a; do
-  cp -- "$dir/lib/$library" "$stage/lib/"
-done
-
-tar --format=gnu --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
-  --mode='u=rwX,go=rX' -cf "$tmp/archive.tar" -C "$tmp" "$target"
-gzip -n -c -- "$tmp/archive.tar" > "$tmp/archive.tar.gz"
-mv -T -- "$tmp/archive.tar.gz" "$outfile"
-sha256sum -- "$outfile"
-printf 'size: %s bytes\n' "$(wc -c < "$outfile")"
+tar --format=gnu --mtime=@0 --owner=0 --group=0 --numeric-owner \
+  --mode='u=rwX,go=rX' --no-recursion --dereference --hard-dereference \
+  --transform="s|^LICENSE$|$target/LICENSE|;s|^THIRD-PARTY\.md$|$target/THIRD-PARTY.md|" \
+  -cf "$archive" -C "${dir%/*}" "$target" "$target/BUILD-INFO" \
+  -C "$here/.." LICENSE THIRD-PARTY.md -C "${dir%/*}" \
+  "$target/include" "$target/include/geodesic.h" "$target/include/proj.h" \
+  "$target/include/proj_constants.h" "$target/include/proj_experimental.h" \
+  "$target/include/sqlite3.h" "$target/include/sqlite3ext.h" \
+  "$target/include/zconf.h" "$target/include/zlib.h" \
+  "$target/lib" "$target/lib/libproj.a" "$target/lib/libsqlite3.a" \
+  "$target/lib/libtiff.a" "$target/lib/libz.a"
+gzip -nf -- "$archive"
+sha256sum -- "$archive.gz"
+printf 'size: %s bytes\n' "$(wc -c < "$archive.gz")"

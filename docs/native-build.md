@@ -95,11 +95,11 @@ their `.debug$S` sections. Those paths affect the bytes of the static libraries.
 Run `sh src/nimProjStatic/native/pack.sh linux-x86_64` to pack an existing build. The
 script uses `build.sh --where`, honors `NIMPROJSTATIC_BUILD_ROOT`, and refuses an
 incomplete build. Pack each Linux target on a host of that architecture. The script
-needs GNU tar and gzip. By default it writes
+needs GNU tar and gzip. It writes
 `nimProjStatic-native-<PROJ version>-r<recipe>-<target>.tar.gz` in the current directory.
-An optional second argument sets the output path. It prints the archive's SHA-256
-and size. The top-level directory is named for the target and contains `BUILD-INFO`,
-`include/`, `lib/`, `LICENSE`, and `THIRD-PARTY.md`, including the EPSG terms.
+It prints the archive's SHA-256 and size. The top-level directory is named for the
+target and contains `BUILD-INFO`, `include/`, `lib/`, `LICENSE`, and `THIRD-PARTY.md`,
+including the EPSG terms.
 
 The **Native archives** workflow builds `linux-x86_64`, `linux-aarch64`, and
 `windows-x86_64` twice each in separate jobs with fresh build directories and no shared
@@ -116,32 +116,34 @@ artifact, `attested-archives`. **Run workflow** in GitHub Actions, once the work
 the default branch, only builds and compares.
 
 The workflow publishes nothing and has no right to. A maintainer puts the files into the one
-permanent release, `native`, by hand, from a run in which every job is green:
+permanent release, `native`, by hand. Before the first upload, create the release once.
 
 ```sh
-repo=xrfez/nimProjStatic
-gh run list --repo "$repo" --workflow native.yml --branch devel --event push --status success
-gh run download RUN-ID --repo "$repo" --name attested-archives --dir attested
-for archive in attested/*.tar.gz; do
-  gh attestation verify "$archive" --repo "$repo" \
-    --signer-workflow "$repo/.github/workflows/native.yml" \
-    --source-ref refs/heads/devel || echo "NOT VERIFIED: $archive"
-done
+gh release create native --latest=false --repo xrfez/nimProjStatic
 ```
 
-Only when each one verified:
+The tag `native` never moves, and the package's own release stays the latest. Find a green run
+with `gh run list --repo xrfez/nimProjStatic --workflow native.yml --branch devel --event push --status success`.
+Replace `RUN-ID` with its ID and run this block.
 
 ```sh
-gh release upload native attested/*.tar.gz --repo xrfez/nimProjStatic
+(
+  set -e
+  repo=xrfez/nimProjStatic
+  gh run download RUN-ID --repo "$repo" --name attested-archives --dir attested
+  for archive in attested/*.tar.gz; do
+    gh attestation verify "$archive" --repo "$repo" \
+      --signer-workflow "$repo/.github/workflows/native.yml" \
+      --source-ref refs/heads/devel
+  done
+  gh release upload native attested/*.tar.gz --repo "$repo"
+)
 ```
 
 - **A published file is never replaced.** `gh release upload` refuses a name that the release
   already has; do not pass `--clobber`. A changed recipe has a new number (`RECIPE` in
   `build.sh`), so its files have new names. When only some of the targets are new, name
-  those files instead of `attested/*.tar.gz`.
-- **The release is made once**, before the first upload, with
-  `gh release create native --latest=false`: the package's own release stays the latest. The
-  tag `native` never moves.
+  those files in the upload command instead of `attested/*.tar.gz`.
 - **The tag has no digit in its name**, because Nimble can read a tag with a digit in it as a
   version of this package, and would then install that commit as the newest one.
 
