@@ -86,9 +86,10 @@ Measured on a 32-core machine, with the archives already downloaded: 1 min 32 s 
 Windows. It takes about 0.5 GB of disk while building and leaves 25 MB (Linux) or 75 MB
 (Windows) of libraries. Every later compile only reads the finished `BUILD-INFO`.
 
-The script passes `-ffile-prefix-map` and `-fdebug-prefix-map` for its build folder and
-`-g0`. Windows COFF objects can still carry absolute build or Zig temporary paths in
-their `.debug$S` sections. Those paths affect the bytes of the static libraries.
+Paths of the build machine are kept out of the libraries: the script passes `-g0` and maps
+its build folder with `-ffile-prefix-map` and `-fdebug-prefix-map`; the Windows build also
+passes `-s` to zig, which leaves the object's path out of the CodeView records. So the same
+tools give the same libraries, byte for byte, in any build folder.
 
 ## Maintaining the native archives
 
@@ -151,7 +152,7 @@ Anyone can check an archive with the GitHub CLI: that this repository's workflow
 from `devel`, and that no byte has changed since.
 
 ```sh
-gh attestation verify nimProjStatic-native-9.9.0-r4-linux-x86_64.tar.gz \
+gh attestation verify nimProjStatic-native-9.9.0-r5-linux-x86_64.tar.gz \
   --repo xrfez/nimProjStatic \
   --signer-workflow xrfez/nimProjStatic/.github/workflows/native.yml \
   --source-ref refs/heads/devel
