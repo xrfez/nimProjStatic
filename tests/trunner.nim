@@ -10,11 +10,13 @@
 ## temporary folder not caught; a stop without SIGTERM first (the file's own cleanup does
 ## not run); a stop that leaves a group which ignores SIGTERM; `--stop` not read; a SIGHUP
 ## handler set although SIGHUP was ignored; a reject file that compiles or fails with another
-## text; on Linux, a program loading libtiff (a small fake one) not refused.
+## text; on Linux, a program loading libtiff (a small fake one) not refused; a process left alive
+## with the final killTrees gone, which fails the three signal tests by name; a folder left
+## behind by a run with every file passing, with its removeTmp gone, which fails the cross run.
 ## Not held by any test: the memory room (the spare memory that holds back files) when
 ## memory is short, a full disk, and a process group seen gone never being checked again.
-## The runners started here get `--stop:1`, and no file sleeps longer than its test needs: when
-## the runner of this file is stopped, they have stopped their own files before its SIGKILL.
+## The runners started here get `--stop:1`, and no file sleeps longer than its test needs: for a
+## stop that begins with SIGTERM, they have stopped their own files before its SIGKILL.
 ## Not on Windows: signals, and process numbers.
 
 when not defined(windows):
@@ -199,8 +201,14 @@ removeDir($1)
         break
       sleep(50)
 
-  proc checkGone(pid: int) =
-    let ended = gone(pid)
+  template checkGone(pidArg: int) =
+    ## In the calling test: fails it, with the process number, when the process is still alive,
+    ## and kills that process.
+    let
+      pid = pidArg
+      ended = gone(pid)
+    if not ended:
+      checkpoint "process " & $pid & " is still alive"
     check ended
     if not ended:
       discard kill(pid.Pid, SIGKILL)
@@ -323,6 +331,7 @@ removeDir($1)
       checkpoint output
       check p.waitForExit == 0
       check "1 of 1 passed, 0 FAILED" in output
+      check leftovers().len == 0
       p.close
 
       let crossOutput = cross.outputStream.readAll
