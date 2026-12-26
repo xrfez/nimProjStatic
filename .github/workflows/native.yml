@@ -1,0 +1,166 @@
+name: Native archives
+
+on:
+  push:
+    tags: ['native-*']
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  build:
+    if: ${{ !github.event.repository.private }}
+    name: Build ${{ matrix.target }} (${{ matrix.copy }})
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [linux-x86_64, linux-aarch64, windows-x86_64]
+        copy: [1, 2]
+        include:
+          - target: linux-x86_64
+            runner: ubuntu-24.04
+          - target: linux-aarch64
+            runner: ubuntu-24.04-arm
+          - target: windows-x86_64
+            runner: ubuntu-24.04
+    runs-on: ${{ matrix.runner }}
+    # glibc 2.28 is the floor for the Actions Node runtime. AlmaLinux 8 has
+    # CMake 3.26 and a C++17 GCC on both architectures, with security updates.
+    container: almalinux:8
+    permissions:
+      contents: read
+    steps:
+      - name: Install native build tools
+        run: |
+          dnf -y --enablerepo=powertools install \
+            ca-certificates cmake curl gcc gcc-c++ git gzip ninja-build tar unzip xz
+
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: mlugg/setup-zig@v2
+        if: matrix.target == 'windows-x86_64'
+        with:
+          version: '0.17.1'
+          use-cache: false
+
+      - name: Build and pack
+        env:
+          TARGET: ${{ matrix.target }}
+          COPY: ${{ matrix.copy }}
+        run: |
+          set -eu
+          export NIMPROJSTATIC_BUILD_ROOT="$GITHUB_WORKSPACE/build-$COPY"
+          native="$GITHUB_WORKSPACE/src/nimProjStatic/native"
+          sh "$native/build.sh" "$TARGET"
+          mkdir archives
+          cd archives
+          sh "$native/pack.sh" "$TARGET"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-${{ matrix.target }}-${{ matrix.copy }}
+          path: archives/*.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+
+  compare:
+    if: ${{ !github.event.repository.private }}
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: native-*
+          path: archives
+
+      - name: Compare the two archives of each target
+        shell: bash
+        run: |
+          export LC_ALL=C
+          failed=0
+          for target in linux-x86_64 linux-aarch64 windows-x86_64; do
+            first=(archives/native-"$target"-1/*.tar.gz)
+            second=(archives/native-"$target"-2/*.tar.gz)
+            if cmp -s "${first[0]}" "${second[0]}"; then
+              echo "$target: archives are byte-identical"
+            else
+              failed=1
+              echo "::error::$target archives differ. See the two uploaded archives."
+              mkdir "first-$target" "second-$target"
+              tar -xzf "${first[0]}" -C "first-$target"
+              tar -xzf "${second[0]}" -C "second-$target"
+              tar --numeric-owner --full-time -tvzf "${first[0]}" > first.list
+              tar --numeric-owner --full-time -tvzf "${second[0]}" > second.list
+              diff -u first.list second.list || true
+              tar -tzf "${first[0]}" > first.members
+              tar -tzf "${second[0]}" > second.members
+              sort -u first.members second.members > members
+              while IFS= read -r member; do
+                case "$member" in
+                  */) ;;
+                  *)
+                    if ! cmp -s "first-$target/$member" "second-$target/$member"; then
+                      echo "::error::$target archive member differs: $member"
+                    fi ;;
+                esac
+              done < members
+            fi
+          done
+          exit "$failed"
+
+  publish:
+    if: ${{ !github.event.repository.private }}
+    needs: compare
+    runs-on: ubuntu-24.04
+    permissions:
+      attestations: write
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        with:
+          persist-credentials: false
+
+      - name: Check that the tag names this build recipe
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        run: |
+          stamp=$(sh src/nimProjStatic/native/build.sh --stamp linux-x86_64)
+          version=$(printf '%s\n' "$stamp" | sed -n 's/^proj=//p')
+          recipe=$(printf '%s\n' "$stamp" | sed -n 's/^recipe=//p')
+          expected="native-$version-r$recipe"
+          if [ "$GITHUB_REF_NAME" != "$expected" ]; then
+            echo "::error::Expected native release tag $expected"
+            exit 1
+          fi
+
+      - uses: actions/download-artifact@v4
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        with:
+          pattern: native-*-1
+          path: release
+          merge-multiple: true
+
+      - name: Write the checksums
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        working-directory: release
+        run: LC_ALL=C sha256sum *.tar.gz > SHA256SUMS
+
+      - uses: actions/attest-build-provenance@v3
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        with:
+          subject-path: |
+            release/*.tar.gz
+            release/SHA256SUMS
+
+      - name: Publish the native release
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" release/*.tar.gz release/SHA256SUMS \
+            --verify-tag --latest=false --title "Native libraries ${GITHUB_REF_NAME#native-}" \
+            --notes "Static libraries, headers, build stamp, license terms, and SHA-256 checksums."

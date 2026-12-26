@@ -86,10 +86,47 @@ Measured on a 32-core machine, with the archives already downloaded: 1 min 32 s 
 Windows. It takes about 0.5 GB of disk while building and leaves 25 MB (Linux) or 75 MB
 (Windows) of libraries. Every later compile only reads the finished `BUILD-INFO`.
 
-Paths of the build machine are kept out of the libraries: the script passes
-`-ffile-prefix-map` and `-fdebug-prefix-map` for its build folder and `-g0`. The Windows
-archives still name their object files with the full build path in the archive's member
-table; that table is not linked into programs.
+The script passes `-ffile-prefix-map` and `-fdebug-prefix-map` for its build folder and
+`-g0`. Windows COFF objects can still carry absolute build or Zig temporary paths in
+their `.debug$S` sections. Those paths affect the bytes of the static libraries.
+
+## Maintaining the native archives
+
+Run `sh src/nimProjStatic/native/pack.sh linux-x86_64` to pack an existing build. The
+script uses `build.sh --where`, honors `NIMPROJSTATIC_BUILD_ROOT`, and refuses an
+incomplete build. Pack each Linux target on a host of that architecture. The script
+needs GNU tar and gzip. By default it writes
+`nimProjStatic-native-<PROJ version>-r<recipe>-<target>.tar.gz` in the current directory.
+An optional second argument sets the output path. It prints the archive's SHA-256
+and size. The top-level directory is named for the target and contains `BUILD-INFO`,
+`include/`, `lib/`, `LICENSE`, and `THIRD-PARTY.md`, including the EPSG terms.
+
+The **Native archives** workflow builds `linux-x86_64`, `linux-aarch64`, and
+`windows-x86_64` twice each in separate jobs with fresh build directories and no shared
+cache. The Linux builds use AlmaLinux 8 on both architectures for its glibc 2.28 and
+GCC 8 libstdc++ baseline. Its CMake 3.26 meets PROJ's CMake 3.22.1 requirement, the
+GitHub Actions runtime supports glibc 2.28, and the image receives security updates
+through May 2029. The workflow keeps both archives as artifacts for each target and
+requires the archives to match byte for byte. See the [AlmaLinux support schedule](https://wiki.almalinux.org/release-notes/).
+
+Once the workflow is on the default branch, use **Run workflow** in GitHub Actions
+for a trial. To release the archives, create and push a `native-<PROJ version>-r<recipe>`
+tag on the commit to build. The version and recipe come from `build.sh --stamp`
+(`proj=` and `recipe=`). After all comparisons pass, a tag-triggered run publishes
+the three archives and `SHA256SUMS` with GitHub attestations. The native release
+leaves the package's latest release designation in place.
+
+With an archive and its release's `SHA256SUMS` in the same directory, use the matching
+name and tag to verify them. For example:
+
+```sh
+archive=nimProjStatic-native-9.9.0-r4-linux-x86_64.tar.gz
+tag=native-9.9.0-r4
+gh attestation verify "$archive" --repo xrfez/nimProjStatic \
+  --signer-workflow xrfez/nimProjStatic/.github/workflows/native.yml \
+  --source-ref "refs/tags/$tag"
+sha256sum --check --ignore-missing SHA256SUMS
+```
 
 ## Running it yourself
 
