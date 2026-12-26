@@ -2,10 +2,11 @@
 
 ## Unreleased
 
-- `build.sh` (recipe 4) also installs PROJ's `geodesic.h`. A PROJ build made by an earlier version
+- `build.sh` (recipe 5) also installs PROJ's `geodesic.h`. A PROJ build made by an earlier version
   is built anew once, at the next compile, also in a folder named with `-d:nimProjStaticDir`. With
   `-d:nimProjStaticNoAutoBuild` it is refused until `build.sh` has run again; the message now says
-  "no finished build of this recipe".
+  "no finished build of this recipe". Windows builds now produce byte-identical libraries
+  from different build directories with the same toolchain.
 
 ## 0.3.0
 

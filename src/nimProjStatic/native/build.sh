@@ -45,7 +45,7 @@ exec 3>&1 # the real stdout, for the result lines when --quiet redirects the res
 # ----------------------------------------------------------------- pins --
 # Bump RECIPE when the way things are built changes (flags, options), so that
 # libraries built the old way are rebuilt.
-RECIPE=4
+RECIPE=5
 
 PROJ_VERSION=9.9.0
 PROJ_URLS="https://github.com/OSGeo/PROJ/releases/download/$PROJ_VERSION/proj-$PROJ_VERSION.tar.gz https://download.osgeo.org/proj/proj-$PROJ_VERSION.tar.gz"
@@ -435,9 +435,11 @@ fi
 if [ "$target" = windows-x86_64 ]; then
   zt=x86_64-windows-gnu
   mkdir -p "$work/bin"
+  # Zig adds the build or cache path to CodeView records even with -g0.
+  # -s suppresses that path while keeping the COFF object symbols.
   for tool in cc c++ ar ranlib rc; do
     case $tool in
-      cc|c++) printf '#!/bin/sh\nexec zig %s -target %s "$@"\n' "$tool" "$zt" ;;
+      cc|c++) printf '#!/bin/sh\nexec zig %s -target %s -s "$@"\n' "$tool" "$zt" ;;
       *) printf '#!/bin/sh\nexec zig %s "$@"\n' "$tool" ;;
     esac > "$work/bin/zig-$tool"
     chmod +x "$work/bin/zig-$tool"

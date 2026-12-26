@@ -279,6 +279,43 @@ fi
       finally:
         removeDir(root)
 
+    # Seen to fail with the Windows Zig compiler wrappers' -s flag removed.
+    test "Windows compiler wrappers suppress the CodeView object path":
+      let tmp = expandFilename(createTempDir("nimProjStatic-", "-windows-paths"))
+      try:
+        standIns(tmp)
+        writeFile(tmp / "go", "")
+        let zig = tmp / "bin" / "zig"
+        writeFile(
+          zig,
+          """
+#!/bin/sh
+case $1 in
+  cc|c++) printf '%s\n' "$*" >> "$STANDINS/zig-calls"; shift; exec cc "$@" ;;
+  ar) shift; exec ar "$@" ;;
+esac
+exit 2
+""",
+        )
+        setFilePermissions(zig, {fpUserRead, fpUserWrite, fpUserExec})
+        let
+          root = tmp / "build"
+          windows = "windows-x86_64"
+          build = "env KEEP_WORK=1 sh " & quoteShell(script) & " " & windows
+          cpp = root / windows / "work" / "bin" / "zig-c++"
+        let (output, code) = execCmdEx(withStandIns(tmp, "windows", build, root))
+        checkpoint output
+        require code == 0
+        let (cppOutput, cppCode) =
+          execCmdEx(withStandIns(tmp, "cpp", quoteShell(cpp) & " -c probe.cpp", root))
+        checkpoint cppOutput
+        require cppCode == 0
+        let calls = readFile(tmp / "zig-calls")
+        check "cc -target x86_64-windows-gnu -s " in calls
+        check "c++ -target x86_64-windows-gnu -s " in calls
+      finally:
+        removeDir(tmp)
+
     # Seen to fail with build.sh's "neither curl nor wget" exit removed, with
     # dirname left out of the list below, and with a tool in it that no host has.
     test "wget without curl, and neither":
@@ -513,7 +550,8 @@ fi
     # Seen to fail after removing each required file from completeIn in turn:
     # the compile succeeded with just that file missing.
     # Seen to fail with the Windows guide in the no-auto-build diagnostic.
-    # Seen to fail with the refusal's old words, "no native PROJ build": the recipe 3 cases.
+    # Seen to fail with the refusal's old words, "no native PROJ build": the stale recipe cases.
+    # Seen to fail with RECIPE left at 4.
     # Seen to fail with the geodesic.h check removed from either completion check:
     # --where reported complete, or an explicit directory compiled without the header.
     test "the compile-time stamp matches --stamp for each target":
@@ -545,7 +583,7 @@ esac
 
         let (stamp, stampCode) = run("--stamp " & target)
         require stampCode == 0
-        check stamp.value("recipe=") == "4"
+        check stamp.value("recipe=") == "5"
         let (windowsStamp, windowsCode) = run("--stamp windows-x86_64")
         require windowsCode == 0
         writeFile(finished, stamp)
@@ -616,30 +654,30 @@ esac
                 "native-build.md#running-it-yourself)",
             ],
           )
-        let recipe3 = stamp.replace("recipe=4", "recipe=3")
+        let recipe4 = stamp.replace("recipe=5", "recipe=4")
         add(
-          "recipe 3 refused",
-          recipe3,
+          "recipe 4 refused",
+          recipe4,
           fails = true,
           says = @["no finished build of this recipe for " & target],
         )
         add(
-          "recipe 3 refused in the default folder",
-          recipe3,
+          "recipe 4 refused in the default folder",
+          recipe4,
           override = false,
           fails = true,
           says = @["no finished build of this recipe for " & target],
         )
         add(
-          "recipe 3 refused for windows",
-          windowsStamp.replace("recipe=4", "recipe=3"),
+          "recipe 4 refused for windows",
+          windowsStamp.replace("recipe=5", "recipe=4"),
           flags = " -d:nimProjStaticNoAutoBuild --os:windows --cpu:amd64 --cc:clang",
           fails = true,
           says = @["no finished build of this recipe for windows-x86_64"],
         )
         add(
-          "recipe 3 rebuilt",
-          recipe3,
+          "recipe 4 rebuilt",
+          recipe4,
           flags = "",
           calls = "--where\n--quiet\n",
           says = @["a few minutes; downloads"],
