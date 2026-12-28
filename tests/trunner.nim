@@ -45,8 +45,8 @@ when not defined(windows):
   source "tcrash",
     """
 import std/posix
-signal(SIGSEGV, SIG_DFL)
-discard kill(getpid(), SIGSEGV)
+signal(SIGUSR1, SIG_DFL)
+discard kill(getpid(), SIGUSR1)
 """
   source "tbroken", "let x: int = \"broken compile fixture\"\n"
   source "tinput", "doAssert stdin.readAll == \"\"\n"
@@ -253,7 +253,7 @@ removeDir($1)
       check "PASS   talone2" in output
       check "FAIL   tfail (exit 3" in output
       check "this one fails" in output
-      check "FAIL   tcrash (signal 11" in output
+      check "FAIL   tcrash (signal 10" in output
       for name in ["tsleep", "tcleanup", "tignore"]:
         check "FAIL   " & name & " (timed out after " & $limit & "s" in output
       check "could not be stopped" notin output
