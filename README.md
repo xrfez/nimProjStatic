@@ -55,7 +55,6 @@ the compiler.
 
 See [the first compile](docs/guide/getting-started.md#the-first-compile) for all it needs, or
 [build PROJ ahead of time](docs/native-build.md#running-it-yourself).
-On Linux, the static build also supports position-independent executables and shared libraries.
 
 ## Learn more
 
