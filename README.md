@@ -15,9 +15,6 @@ doAssert t.lastOutcome.isClean # no warning
 doAssert t.isBestAnywhere # no missing grid file would do better
 ```
 
-Write EPSG codes as `EPSG:4326`. If PROJ rejects bare digits or legacy `+init=epsg:4326`
-syntax, the error suggests the authority spelling.
-
 | Task | Call |
 |---|---|
 | convert points or arrays between two systems | [`newTransformer`](docs/api.md#newtransformer-1), [`transform`](docs/api.md#transform), [`inverse`](docs/api.md#inverse) |
