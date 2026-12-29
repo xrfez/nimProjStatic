@@ -60,6 +60,56 @@ suite "crs":
         check e.code != 0
         check "PROJ gave no reason" notin e.msg
 
+  # Seen to fail with the original PROJ-only messages.
+  test "failed EPSG shorthand gives the authority spelling":
+    for (definition, code, axes) in [
+      ("4326", "4326", ""),
+      (" 4326 ", "4326", ""),
+      ("99999999", "99999999", ""),
+      ("+init=epsg:27700", "27700", " (x is east and y is north either way)"),
+      ("+init=EPSG:27700 +type=crs", "27700", " (x is east and y is north either way)"),
+      (
+        " \t+INIT = ePsG:27700\t+type=crs ", "27700",
+        " (x is east and y is north either way)",
+      ),
+    ]:
+      checkpoint definition
+      try:
+        discard ctx.newCrs(definition)
+        fail()
+      except ProjDefinitionError as e:
+        check e.code != 0
+        check e.msg.endsWith("write \"EPSG:" & code & "\"" & axes)
+
+  # Seen to fail with each check for the init key, EPSG authority, nonempty
+  # code and digits removed individually.
+  test "unrelated failures give only PROJ's reason":
+    for definition in [
+      "+init=esri:102100", "+other=epsg:27700", "+init=epsg:27700x", "+init=epsg:",
+      "43 26", "foo", "",
+    ]:
+      checkpoint definition
+      try:
+        discard ctx.newCrs(definition)
+        fail()
+      except ProjDefinitionError as e:
+        check "write \"EPSG:" notin e.msg
+        check e.msg.startsWith("cannot read CRS '" & definition & "': ")
+        check e.code != 0
+
+  # Seen to fail with the original PROJ-only messages.
+  test "both transformer inputs give the EPSG spelling on failure":
+    try:
+      discard ctx.newTransformer("4326", "EPSG:27700")
+      fail()
+    except ProjDefinitionError as e:
+      check e.msg.endsWith("write \"EPSG:4326\"")
+    try:
+      discard newTransformer(ctx, "EPSG:4326", "+init=epsg:27700")
+      fail()
+    except ProjDefinitionError as e:
+      check e.msg.endsWith("write \"EPSG:27700\" (x is east and y is north either way)")
+
   test "definitions that are not a CRS":
     for d in [
       "+proj=utm +zone=14", "urn:ogc:def:ellipsoid:EPSG::7030",

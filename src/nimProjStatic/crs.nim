@@ -4,7 +4,7 @@
 ## JSON, a PROJ string with `+type=crs` or a name ("WGS 84"), read with
 ## the context's embedded database.
 
-import std/[options, strutils]
+import std/[options, parseutils, strutils]
 import private/[abi, box, core]
 import errors, context
 
@@ -56,6 +56,21 @@ proc checkName(c: CtxRef, pj: ptr PJ, text, what: string) =
       msg: what & ": name is not whole" & found(c, text, approximate = 1)
     )
 
+func epsgHint(definition: string): string =
+  const prefix = "epsg:"
+  var code = definition.strip
+  var axes = ""
+  var key: string
+  let count = code.parseUntil(key, '=')
+  let init = code.substr(count + 1).strip
+  if cmpIgnoreCase(key.strip, "+init") == 0 and init.toLowerAscii.startsWith(prefix):
+    let digits = init.skipUntil(Whitespace, prefix.len)
+    code = init.substr(prefix.len, prefix.len + digits - 1)
+    axes = " (x is east and y is north either way)"
+  result = ""
+  if code.len > 0 and code.allCharsInSet(Digits):
+    result = ". For EPSG, write \"EPSG:" & code & "\"" & axes
+
 proc newCrs*(ctx: ProjContext, definition: string): Crs =
   ## Reads an authority code ("EPSG:4326", "OGC:CRS84"), a compound code
   ## ("EPSG:2277+5703"), a URN ("urn:ogc:def:crs:EPSG::4326"), an OGC URL,
@@ -63,9 +78,11 @@ proc newCrs*(ctx: ProjContext, definition: string): Crs =
   ## name. "A + B" joins two names.
   ##
   ## Raises `ProjDefinitionError` if PROJ cannot read the text or it describes
-  ## something other than a CRS. If the text is only part of the name found
-  ## (ignoring case and spaces) and has no exact match, the same error lists
-  ## up to five candidates with codes. Check `name` and `id` or use a code.
+  ## something other than a CRS. When PROJ cannot read bare digits or legacy
+  ## `+init=epsg:N` syntax, the error gives the `EPSG:N` spelling.
+  ## If the text is only part of the name found (ignoring case and spaces)
+  ## and has no exact match, the same error lists up to five candidates with
+  ## codes. Check `name` and `id` or use a code.
   runnableExamples:
     import nimProjStatic
     let ctx = newProjContext()
@@ -78,7 +95,9 @@ proc newCrs*(ctx: ProjContext, definition: string): Crs =
   let what = "cannot read CRS '" & definition & "'"
   let pj = proj_create(c.handle, definition.cstring)
   if pj == nil:
-    raise failure(ProjDefinitionError, what, c, proj_context_errno(c.handle))
+    let err = failure(ProjDefinitionError, what, c, proj_context_errno(c.handle))
+    err.msg.add epsgHint(definition)
+    raise err
   if proj_is_crs(pj) == 0:
     proj_destroy(pj)
     var hint = "it is not a CRS"
