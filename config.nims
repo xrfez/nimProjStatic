@@ -13,12 +13,14 @@ let windowsFlags =
   " --clang.linkerexe:" & quoteShell(zigcc) &
   " --passC:\"-target x86_64-windows-gnu\" --passL:\"-target x86_64-windows-gnu\""
 
+const fromSource = when defined(nimProjStaticFromSource): " --from-source" else: ""
+
 task buildNative,
   "Build PROJ for this machine into build/ now (compiling does it by itself)":
-  exec "sh src/nimProjStatic/native/build.sh"
+  exec "sh src/nimProjStatic/native/build.sh" & fromSource
 
 task buildNativeWindows, "Cross-build PROJ for Windows x86-64 with zig into build/":
-  exec "sh src/nimProjStatic/native/build.sh windows-x86_64"
+  exec "sh src/nimProjStatic/native/build.sh" & fromSource & " windows-x86_64"
 
 # --skipParentCfg: this package's builds read no configuration of a project
 # it sits inside (deps/ of another one).

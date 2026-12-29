@@ -124,6 +124,120 @@ esac
       quoteShell(dir / name & "-nimcache") & " --path:" &
       quoteShell(testsDir.parentDir / "src") & " " & flags & " " & quoteShell(program)
 
+  type PrebuiltFixture = object
+    dir, script, root, outDir, tools, mirror, archive, sum: string
+
+  proc sha256(path: string): string =
+    let (output, code) = execCmdEx(quoteShellCommand(["sha256sum", path]))
+    doAssert code == 0, output
+    result = output.splitWhitespace[0]
+
+  proc prebuiltFixture(dir: string): PrebuiltFixture =
+    let
+      seed = dir / "seed"
+      mirror = dir / "mirror"
+      tools = dir / "tools"
+      copy = package(dir / "pkg")
+      (stamp, stampCode) = run("--stamp " & target)
+    doAssert stampCode == 0, stamp
+    let
+      recipe = stamp.value("recipe=")
+      version = stamp.value("proj=")
+      key = version & "-r" & recipe & "-" & target
+      archive = "nimProjStatic-native-" & key & ".tar.gz"
+    standIns(dir)
+    writeFile(dir / "go", "")
+    let (build, buildCode) = execCmdEx(
+      withStandIns(
+        dir,
+        "seed",
+        "timeout 60 sh " & quoteShell(script) & " --from-source " & target,
+        seed,
+      )
+    )
+    doAssert buildCode == 0, build
+    createDir(mirror)
+    let (packed, packCode) = execCmdEx(
+      quoteShellCommand(
+        [
+          "env",
+          "NIMPROJSTATIC_BUILD_ROOT=" & seed,
+          "sh",
+          script.parentDir / "pack.sh",
+          target,
+        ]
+      ),
+      workingDir = mirror,
+    )
+    doAssert packCode == 0, packed
+    for file in walkFiles(seed / "downloads" / "*"):
+      createSymlink(file, mirror / file.extractFilename)
+    removeFile(dir / "builds")
+    let sum = sha256(mirror / archive)
+    let
+      table = "case $PROJ_VERSION-r$RECIPE-$target in\n"
+      contents = readFile(copy)
+    writeFile(
+      copy, contents.replace(table, table & "    " & key & ") echo " & sum & " ;;\n")
+    )
+
+    # A PATH that can install an archive but cannot build from source.
+    createDir(tools)
+    for name in [
+      "sh", "bash", "dirname", "uname", "mkdir", "tar", "gzip", "cat", "rm", "mv", "cp",
+      "sed", "cut", "sha256sum", "tail", "timeout",
+    ]:
+      createSymlink(findExe(name), tools / name)
+    for name in ["curl", "wget"]:
+      createSymlink(dir / "bin" / name, tools / name)
+    writeFile(tools / "cmake", "#!/bin/sh\nexit 1\n")
+    setFilePermissions(tools / "cmake", {fpUserRead, fpUserExec})
+    let getconf = tools / "getconf"
+    writeFile(
+      getconf,
+      """
+#!/bin/sh
+if [ "$FIXTURE_GLIBC" = fail ]; then echo "glibc 2.28"; exit 1; fi
+echo "$FIXTURE_GLIBC"
+""",
+    )
+    setFilePermissions(getconf, {fpUserRead, fpUserExec})
+    createSymlink(getconf, dir / "bin" / "getconf")
+    result = PrebuiltFixture(
+      dir: dir,
+      script: copy,
+      root: dir / "root",
+      outDir: dir / "named output",
+      tools: tools,
+      mirror: mirror,
+      archive: archive,
+      sum: sum,
+    )
+
+  proc environment(
+      f: PrebuiltFixture, withBuildTools = false, glibc = "glibc 2.28"
+  ): string =
+    let path =
+      if withBuildTools:
+        quoteShell(f.dir / "bin") & ":\"$PATH\""
+      else:
+        quoteShell(f.tools)
+    "env PATH=" & path & " FIXTURE_GLIBC=" & quoteShell(glibc) &
+      " JOBS=1 CC=cc CXX=c++ STANDINS=" & quoteShell(f.dir) & " NIMPROJSTATIC_MIRROR=" &
+      quoteShell(f.mirror) & " NIMPROJSTATIC_BUILD_ROOT=" & quoteShell(f.root) & " "
+
+  proc call(
+      f: PrebuiltFixture,
+      args = "",
+      withBuildTools = false,
+      glibc = "glibc 2.28",
+      shell = "sh",
+  ): (string, int) =
+    execCmdEx(
+      f.environment(withBuildTools, glibc) & "timeout 60 " & shell & " " &
+        quoteShell(f.script) & " " & args & " " & target & " " & quoteShell(f.outDir)
+    )
+
   proc start(dir, name, command: string): Process =
     # The command in the background, its output in NAME.out. The process is the
     # command itself, not a shell around it.
@@ -305,7 +419,8 @@ exit 2
         let
           root = tmp / "build"
           windows = "windows-x86_64"
-          build = "env KEEP_WORK=1 sh " & quoteShell(script) & " " & windows
+          build =
+            "env KEEP_WORK=1 sh " & quoteShell(script) & " --from-source " & windows
           cpp = root / windows / "work" / "bin" / "zig-c++"
         let (output, code) = execCmdEx(withStandIns(tmp, "windows", build, root))
         checkpoint output
@@ -330,7 +445,7 @@ exit 2
       try:
         standIns(tmp)
         writeFile(tmp / "go", "")
-        let build = "sh " & quoteShell(script) & " " & target
+        let build = "sh " & quoteShell(script) & " --from-source " & target
         let (output, code) = execCmdEx(withStandIns(tmp, "linux", build, tmp / "build"))
         checkpoint output
         require code == 0
@@ -359,12 +474,263 @@ exit 2
           createSymlink(findExe(name), tmp / name)
         let env =
           "PATH=" & quoteShell(tmp) & " NIMPROJSTATIC_BUILD_ROOT=" & quoteShell(tmp)
-        let (output, code) = run(target, env)
+        let (output, code) = run("--from-source " & target, env)
         checkpoint output
         check code == 1
         check "'cmake' not found: install CMake 3.22.1 or newer" in output
       finally:
         removeDir(tmp)
+
+    # Seen to fail with the source-tool check before the archive attempt.
+    test "a finished archive installs without source build tools":
+      let tmp = expandFilename(createTempDir("nimProjStatic-", "-prebuilt"))
+      defer:
+        removeDir(tmp)
+      let f = prebuiltFixture(tmp)
+      removeFile(f.tools / "cmake")
+      createDir(f.outDir / "include")
+      writeFile(f.outDir / "keep", "user file")
+      writeFile(f.outDir / "include" / "keep.h", "user header")
+      let
+        (before, beforeCode) = f.call("--where")
+        beforeLines = before.strip.splitLines
+      checkpoint before
+      require beforeCode == 0 and beforeLines.len == 4
+      check beforeLines[1] == "nimProjStatic-state: missing"
+      check beforeLines[2] ==
+        "nimProjStatic-log: " & f.root / ("build-" & target & ".log")
+      check beforeLines[3] == "nimProjStatic-archive: " & f.archive
+      check f.call("--stamp") == run("--stamp " & target)
+      let (source, sourceCode) = f.call("--where --from-source")
+      check sourceCode == 0
+      check "nimProjStatic-archive: none (--from-source requested)" in source
+
+      let (downloadOnly, downloadCode) = f.call("--download")
+      checkpoint downloadOnly
+      require downloadCode == 0
+      check "the sources are in" in downloadOnly
+      check not fileExists(f.root / "downloads" / f.archive)
+      check not fileExists(f.outDir / "BUILD-INFO")
+
+      let (output, code) = f.call("--quiet", shell = "bash")
+      checkpoint output
+      require code == 0
+      check "nimProjStatic-state: complete" in output
+      check f.archive & " " & f.sum & "\n" == readFile(f.outDir / "PREBUILT")
+      for file in ["LICENSE", "THIRD-PARTY.md"]:
+        check readFile(f.outDir / file) == readFile(testsDir.parentDir / file)
+      check "user file" == readFile(f.outDir / "keep")
+      check "user header" == readFile(f.outDir / "include" / "keep.h")
+      check not fileExists(tmp / "builds")
+
+    # Seen to fail with the checksum error's exit removed.
+    test "received bytes with the wrong checksum stop the build":
+      let tmp = expandFilename(createTempDir("nimProjStatic-", "-prebuilt-checksum"))
+      defer:
+        removeDir(tmp)
+      let
+        f = prebuiltFixture(tmp)
+        archive = f.mirror / f.archive
+      var bytes = readFile(archive)
+      bytes[0] = char(ord(bytes[0]) xor 1)
+      writeFile(archive, bytes)
+      let
+        got = sha256(archive)
+        (output, code) = f.call()
+      checkpoint output
+      require code == 1
+      for text in [archive, got, f.sum, "nothing was installed", "--from-source"]:
+        check text in output
+      check not fileExists(f.outDir / "BUILD-INFO")
+      check not dirExists(f.outDir / "lib")
+      check not fileExists(f.root / "downloads" / (f.archive & ".part"))
+      check not fileExists(tmp / "builds")
+      check "building from source" notin output
+
+      let (compile, compileCode) = execCmdEx(
+        f.environment() & "timeout 60 " &
+          compileCommand(
+            tmp, "checksum", f.script, "-d:nimProjStaticDir=" & quoteShell(f.outDir)
+          )
+      )
+      checkpoint compile
+      check compileCode == 0 # the probe prints resolveNative's compile-time error
+      check "The end of the build log:" in compile
+      check "SHA-256 " & got & ", expected " & f.sum in compile
+      check "nothing was installed" in compile
+      check not fileExists(tmp / "builds")
+
+    # Seen to fail when a missing archive ends the build, and without the tool check
+    # after the fallback.
+    test "an archive that could not be downloaded falls back to the sources":
+      let tmp = expandFilename(createTempDir("nimProjStatic-", "-prebuilt-missing"))
+      defer:
+        removeDir(tmp)
+      let f = prebuiltFixture(tmp)
+      removeFile(f.tools / "cmake")
+      removeFile(f.mirror / f.archive)
+      let
+        reason = f.archive & " could not be downloaded"
+        (noTools, noToolsCode) = f.call()
+      checkpoint noTools
+      check noToolsCode == 1
+      check reason & ": building from source" in noTools
+      check "'cmake' not found: install CMake 3.22.1 or newer (" & reason & ")" in
+        noTools
+      let (output, code) = f.call(withBuildTools = true)
+      checkpoint output
+      require code == 0
+      check output.count(reason & ": building from source") == 1
+      check "nimProjStatic-state: complete" in output
+      check "build\n" == readFile(tmp / "builds")
+      check not fileExists(f.outDir / "PREBUILT")
+
+    # Seen to fail with the BUILD-INFO move before the libraries and PREBUILT,
+    # and with the removal of the interrupted staging directory omitted.
+    test "an interrupted install is missing until the stamp is moved into place":
+      let tmp = expandFilename(createTempDir("nimProjStatic-", "-prebuilt-interrupted"))
+      defer:
+        removeDir(tmp)
+      let
+        f = prebuiltFixture(tmp)
+        mv = f.tools / "mv"
+      removeFile(mv)
+      writeFile(
+        mv,
+        """
+#!/bin/sh
+case $* in
+  *"/prebuilt.part/"*"/BUILD-INFO"*)
+    # All the files must be in place when the build tries to install the stamp.
+    out=${3%/*}
+    if [ ! -f "$out/PREBUILT" ] || [ ! -f "$out/lib/libproj.a" ]; then
+      echo "stamp moved before the files"
+      exit 8
+    fi
+    echo "interrupted before the stamp"
+    exit 7 ;;
+esac
+exec /bin/mv "$@"
+""",
+      )
+      setFilePermissions(mv, {fpUserRead, fpUserExec})
+      let (output, interrupted) = f.call()
+      checkpoint output
+      check interrupted == 7
+      check "interrupted before the stamp" in output
+      let (where, missing) = f.call("--where")
+      checkpoint where
+      check missing == 0
+      check "nimProjStatic-state: missing" in where
+      removeFile(mv)
+      createSymlink(findExe("mv"), mv)
+      removeFile(f.mirror / f.archive) # the checked copy in downloads/ is enough
+      let (retry, code) = f.call()
+      checkpoint retry
+      require code == 0
+      check "nimProjStatic-state: complete" in retry
+      check not dirExists(f.outDir / "prebuilt.part")
+      check not fileExists(tmp / "builds")
+
+    # Seen to fail without the glibc floor or a successful getconf, and without
+    # the checks for tar or gzip.
+    test "Linux archives need glibc 2.28, tar and gzip":
+      let tmp = expandFilename(createTempDir("nimProjStatic-", "-prebuilt-glibc"))
+      defer:
+        removeDir(tmp)
+      let f = prebuiltFixture(tmp)
+      for libc in ["glibc 2.27", "musl 1.2.5", "glibc 2.28 extra", "fail"]:
+        let (output, code) = f.call("--where", glibc = libc)
+        checkpoint libc & " " & output
+        check code == 0
+        check "nimProjStatic-archive: none (needs glibc 2.28 or newer)" in output
+      for tool in ["tar", "gzip"]:
+        removeFile(f.tools / tool)
+        let (output, code) = f.call("--where")
+        checkpoint output
+        check code == 0
+        check "nimProjStatic-archive: none (needs tar and gzip)" in output
+        createSymlink(findExe(tool), f.tools / tool)
+      let (where, whereCode) = f.call("--where", glibc = "glibc 2.28")
+      checkpoint where
+      check whereCode == 0
+      check "nimProjStatic-archive: " & f.archive in where
+      let (output, code) = f.call(withBuildTools = true, glibc = "glibc 2.27")
+      checkpoint output
+      check code == 0
+      check "building from source (needs glibc 2.28 or newer)" in output
+      check "build\n" == readFile(tmp / "builds")
+      check not fileExists(f.outDir / "PREBUILT")
+
+    # Seen to fail with the recipe left out of the table lookup.
+    test "changing the recipe leaves the earlier archive unused":
+      let tmp = expandFilename(createTempDir("nimProjStatic-", "-prebuilt-recipe"))
+      defer:
+        removeDir(tmp)
+      let
+        f = prebuiltFixture(tmp)
+        (stamp, stampCode) = f.call("--stamp")
+      require stampCode == 0
+      let
+        recipe = stamp.value("recipe=")
+        next = $(parseInt(recipe) + 1)
+      writeFile(
+        f.script, readFile(f.script).replace("RECIPE=" & recipe, "RECIPE=" & next)
+      )
+      let (where, whereCode) = f.call("--where")
+      checkpoint where
+      check whereCode == 0
+      check "nimProjStatic-archive: none (no archive for recipe " & next & ")" in where
+      let (output, code) = f.call(withBuildTools = true)
+      checkpoint output
+      check code == 0
+      check "building from source" notin output
+      check f.archive notin output
+      check "recipe=" & next & "\n" in readFile(f.outDir / "BUILD-INFO")
+      check "build\n" == readFile(tmp / "builds")
+      check not fileExists(f.outDir / "PREBUILT")
+
+    # Seen to fail without the stamp comparison, the checks for both licence files,
+    # or the tar error check.
+    test "a verified archive must unpack and hold the current stamp":
+      let tmp = expandFilename(createTempDir("nimProjStatic-", "-prebuilt-stamp"))
+      defer:
+        removeDir(tmp)
+      let
+        f = prebuiltFixture(tmp)
+        (stamp, stampCode) = f.call("--stamp")
+      require stampCode == 0
+      let pin = stamp.value("sqlite-sha256=")
+      writeFile(f.script, readFile(f.script).replace(pin, repeat('0', pin.len)))
+      let (wrongStamp, stampFailure) = f.call()
+      checkpoint wrongStamp
+      check stampFailure == 1
+      check "does not hold a complete build for this stamp; nothing was installed" in
+        wrongStamp
+      check not fileExists(f.outDir / "BUILD-INFO")
+      check not dirExists(f.outDir / "lib")
+      check not fileExists(f.outDir / "PREBUILT")
+
+      let tar = f.tools / "tar"
+      removeFile(tar)
+      writeFile(f.script, readFile(f.script).replace(repeat('0', pin.len), pin))
+      # Simulate tar failing after extraction, or an archive missing a licence file.
+      for (problem, afterTar) in [
+        ("tar", "exit 1"),
+        ("LICENSE", "rm \"$4\"/*/LICENSE"),
+        ("THIRD-PARTY.md", "rm \"$4\"/*/THIRD-PARTY.md"),
+      ]:
+        writeFile(tar, "#!/bin/sh\n/bin/tar \"$@\" || exit\n" & afterTar & "\n")
+        setFilePermissions(tar, {fpUserRead, fpUserWrite, fpUserExec})
+        let (badTar, tarFailure) = f.call()
+        checkpoint problem & " " & badTar
+        check tarFailure == 1
+        check "does not hold a complete build for this stamp; nothing was installed" in
+          badTar
+        check not fileExists(f.outDir / "BUILD-INFO")
+        check not dirExists(f.outDir / "lib")
+        check not fileExists(f.outDir / "PREBUILT")
+      check not fileExists(tmp / "builds")
 
     # Seen to fail with build.sh's "neither curl nor wget" exit removed, with
     # dirname left out of the list below, and with a tool in it that no host has.
@@ -575,7 +941,10 @@ exit 2
           proc call(args: string): (string, int) =
             execCmdEx(
               withStandIns(
-                tmp, "call", "sh " & quoteShell(copy) & " " & args, root = tmp / "root"
+                tmp,
+                "call",
+                "sh " & quoteShell(copy) & " --from-source " & args,
+                root = tmp / "root",
               )
             )
 
@@ -1062,7 +1431,7 @@ esac
         createDir(output)
         createSymlink(output, link)
         proc byHand(script, args: string): string =
-          "sh " & quoteShell(script) & " " & args
+          "sh " & quoteShell(script) & " --from-source " & args
 
         running.add start(
           tmp,
@@ -1148,7 +1517,10 @@ esac
               dir,
               name,
               withStandIns(
-                dir, name, "sh " & quoteShell(script) & " " & target & outDir, root
+                dir,
+                name,
+                "sh " & quoteShell(script) & " --from-source " & target & outDir,
+                root,
               ),
             )
             if name == "holder":
@@ -1229,7 +1601,7 @@ case $FULL$1 in owner*/build.lock) /bin/mkdir "$1/owner" ;; esac
           createDir(result)
 
         proc byHand(args: string, outDir = ""): string =
-          result = "sh " & quoteShell(script) & " " & args & " " & target
+          result = "sh " & quoteShell(script) & " --from-source " & args & " " & target
           if outDir.len > 0:
             result.add " " & quoteShell(outDir)
 

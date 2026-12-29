@@ -1,8 +1,8 @@
 #!/bin/sh
 # Builds PROJ as static libraries, with its database (proj.db) embedded, for
-# one target, from pinned source releases checked by SHA-256.
+# one target, from a finished archive or the pinned sources, checked by SHA-256.
 #
-#   sh build.sh [--where | --download | --stamp] [--quiet] [TARGET] [OUTDIR]
+#   sh build.sh [--where | --download | --stamp] [--quiet] [--from-source] [TARGET] [OUTDIR]
 #
 # The Nim code runs this by itself during compilation when the libraries for
 # the target are missing; running it by hand (or `nim buildNative`) does the
@@ -17,13 +17,16 @@
 #          (or cache) folder. NIMPROJSTATIC_BUILD_ROOT=DIR chooses that folder.
 #
 # --where  Build nothing: print "nimProjStatic-dir: DIR",
-#          "nimProjStatic-state: complete|missing" and "nimProjStatic-log: LOG".
+#          "nimProjStatic-state: complete|missing", "nimProjStatic-log: LOG",
+#          and "nimProjStatic-archive: NAME" or "nimProjStatic-archive: none (WHY)".
 # --download  Only download the pinned sources into the build folder's
 #          downloads/ and check them (to build later without the network).
 # --stamp  Print the BUILD-INFO a finished build of this recipe has, for any
 #          TARGET on any computer.
 # --quiet  Write the build's output to build-TARGET.log in the build folder and
 #          print only its last lines, on failure.
+# --from-source  Use the pinned sources, even if a finished archive is available
+#                or the output folder already holds an installed one.
 #
 # The build is finished when OUTDIR has the required libraries and headers and
 # the current BUILD-INFO. The stamp is written last.
@@ -31,9 +34,10 @@
 # the build folder, then OUTDIR.build.lock beside OUTDIR. The second build waits,
 # then finds the first one's result.
 #
-# Needs: sh, curl or wget, sha256sum (or shasum), cmake >= 3.22.1, a C and C++17
-# compiler (cc and c++, or $CC and $CXX), and for windows-x86_64 zig. Ninja is
-# used when present.
+# Needs: sh, curl or wget, sha256sum (or shasum). Finished archives require tar
+# and gzip, and on Linux, glibc at least 2.28. A source build needs cmake >= 3.22.1,
+# a C and C++17 compiler (cc and c++, or $CC and $CXX), and for windows-x86_64 zig.
+# Ninja is used when present.
 #
 # Environment: JOBS (parallel jobs, default: all cores), KEEP_WORK=1 (keep the
 # intermediate build trees, about 0.5 to 1 GB per target),
@@ -43,8 +47,8 @@ set -eu
 exec 3>&1 # the real stdout, for the result lines when --quiet redirects the rest
 
 # ----------------------------------------------------------------- pins --
-# Bump RECIPE when the way things are built changes (flags, options), so that
-# libraries built the old way are rebuilt.
+# Bump RECIPE when the way things are built changes (flags, options),
+# or a pin changes, so that libraries built the old way are rebuilt.
 RECIPE=6
 
 PROJ_VERSION=9.9.0
@@ -65,15 +69,24 @@ TIFF_VERSION=4.7.1
 TIFF_URLS="https://download.osgeo.org/libtiff/tiff-$TIFF_VERSION.tar.gz"
 TIFF_SHA256=f698d94f3103da8ca7438d84e0344e453fe0ba3b7486e04c5bf7a9a3fabe9b69
 
+# Published archives are immutable. Add checksums only after the files are uploaded.
+GLIBC_MIN=28 # glibc 2.x baseline of the Linux image in native.yml
+prebuilt_sha256() {
+  case $PROJ_VERSION-r$RECIPE-$target in
+  esac
+}
+
 # ------------------------------------------------------------ arguments --
 mode=build
 quiet=0
+from_source=0
 while [ $# -gt 0 ]; do
   case $1 in
     --where) mode=where ;;
     --download) mode=download ;;
     --stamp) mode=stamp ;;
     --quiet) quiet=1 ;;
+    --from-source) from_source=1 ;;
     --) shift; break ;;
     -*) echo "error: unknown option '$1'" >&2; exit 2 ;;
     *) break ;;
@@ -134,6 +147,11 @@ complete_in() { # complete_in <dir>: the stamp and required libraries and header
     [ -f "$1/include/proj.h" ] && [ -f "$1/include/geodesic.h" ]
 }
 
+complete() { # use OUTDIR by default, or check the package build/ while choosing it
+  complete_in "${1:-$out}" &&
+    { [ "$from_source" = 0 ] || [ ! -e "${1:-$out}/PREBUILT" ]; }
+}
+
 # Where things go: the package's build/ if it holds a complete build (even
 # read-only) or can be written, else a cache.
 can_write() { # can_write <path>: the path, or its nearest existing parent, is writable
@@ -143,7 +161,7 @@ can_write() { # can_write <path>: the path, or its nearest existing parent, is w
 }
 if [ -n "${NIMPROJSTATIC_BUILD_ROOT:-}" ]; then
   root=$NIMPROJSTATIC_BUILD_ROOT
-elif [ -z "${2:-}" ] && complete_in "$pkg/build/$target"; then
+elif [ -z "${2:-}" ] && complete "$pkg/build/$target"; then
   root=$pkg/build
 elif can_write "$pkg/build"; then
   root=$pkg/build
@@ -157,7 +175,30 @@ out=${2:-$root/$target}
 case $out in /*) ;; *) out=$PWD/$out ;; esac
 log=$root/build-$target.log
 
-complete() { complete_in "$out"; }
+if [ "$mode" = stamp ]; then
+  stamp_text
+  exit 0
+fi
+
+glibc_compatible() {
+  libc=$(getconf GNU_LIBC_VERSION 2>/dev/null) || return 1
+  case $libc in 'glibc 2.'*) minor=${libc#glibc 2.} ;; *) return 1 ;; esac
+  case $minor in ''|*[!0-9]*) return 1 ;; esac
+  [ "$minor" -ge "$GLIBC_MIN" ] 2>/dev/null
+}
+
+archive=nimProjStatic-native-$PROJ_VERSION-r$RECIPE-$target.tar.gz
+prebuilt_sum=$(prebuilt_sha256)
+nofetch=
+if [ "$from_source" = 1 ]; then
+  nofetch="--from-source requested"
+elif [ -z "$prebuilt_sum" ]; then
+  nofetch="no archive for recipe $RECIPE"
+elif ! command -v tar >/dev/null 2>&1 || ! command -v gzip >/dev/null 2>&1; then
+  nofetch="needs tar and gzip"
+elif [ "${target#linux-}" != "$target" ] && ! glibc_compatible; then
+  nofetch="needs glibc 2.$GLIBC_MIN or newer"
+fi
 
 report() {
   echo "nimProjStatic-dir: $out" >&3
@@ -168,10 +209,8 @@ report() {
 if [ "$mode" = where ]; then
   report
   echo "nimProjStatic-log: $log" >&3
-  exit 0
-fi
-if [ "$mode" = stamp ]; then
-  stamp_text
+  if [ -n "$nofetch" ]; then echo "nimProjStatic-archive: none ($nofetch)" >&3
+  else echo "nimProjStatic-archive: $archive" >&3; fi
   exit 0
 fi
 if [ "$mode" = build ] && complete; then
@@ -184,20 +223,26 @@ fi
 need() {
   command -v "$1" >/dev/null 2>&1 || { echo "error: '$1' not found: $2" >&2; exit 1; }
 }
-if [ "$mode" = build ]; then
-  need cmake "install CMake 3.22.1 or newer"
-fi
-if ! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1; then
-  echo "error: neither curl nor wget found: install one" >&2; exit 1
-fi
-if [ "$mode" = build ] && [ "$target" = windows-x86_64 ]; then
-  need zig "the Windows target is cross-built with zig (https://ziglang.org)"
-fi
-CC=${CC:-cc}
-CXX=${CXX:-c++}
-if [ "$mode" = build ]; then
+need_download_tool() {
+  if ! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1; then
+    echo "error: neither curl nor wget found: install one" >&2; exit 1
+  fi
+}
+need_build_tools() {
+  need cmake "install CMake 3.22.1 or newer${1:+ ($1)}"
+  need_download_tool
+  if [ "$target" = windows-x86_64 ]; then
+    need zig "the Windows target is cross-built with zig (https://ziglang.org)"
+  fi
+  CC=${CC:-cc}
+  CXX=${CXX:-c++}
   need "$CC" "install a C compiler or set CC"
   need "$CXX" "install a C++17 compiler or set CXX"
+}
+if [ "$mode" = build ] && [ -n "$nofetch" ]; then
+  need_build_tools "${prebuilt_sum:+$nofetch}"
+else
+  need_download_tool
 fi
 case $root$out in
   *\'*) echo "error: the build folders must not contain a single quote: $root $out" >&2
@@ -322,10 +367,6 @@ fi
 dl=$root/downloads
 mkdir -p "$dl"
 
-if [ -z "${JOBS:-}" ]; then
-  JOBS=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
-fi
-
 sha256() {
   if command -v sha256sum >/dev/null 2>&1; then
     sha256sum "$1" | cut -d' ' -f1
@@ -358,6 +399,14 @@ download() { # download <url> <file>: with curl, else wget
   fi
 }
 
+receive() { # receive <url or path> <file>
+  case $1 in
+    http://*|https://*) download "$1" "$2" ;;
+    file://*) cp "${1#file://}" "$2" 2>/dev/null ;;
+    *) cp "$1" "$2" 2>/dev/null ;;
+  esac
+}
+
 fetch() { # fetch <file name> <sha256> <urls...>: into $dl, verified
   name=$1; want=$2; shift 2
   f=$dl/$name
@@ -370,11 +419,7 @@ fetch() { # fetch <file name> <sha256> <urls...>: into $dl, verified
   for url in "$@"; do
     echo "== download $url"
     rm -f "$f.part"
-    case $url in
-      http://*|https://*) download "$url" "$f.part" || continue ;;
-      file://*) cp "${url#file://}" "$f.part" 2>/dev/null || continue ;;
-      *) cp "$url" "$f.part" 2>/dev/null || continue ;;
-    esac
+    receive "$url" "$f.part" || continue
     got=$(sha256 "$f.part")
     if [ "$got" = "$want" ]; then
       mv "$f.part" "$f"
@@ -385,6 +430,54 @@ fetch() { # fetch <file name> <sha256> <urls...>: into $dl, verified
   rm -f "$f.part"
   echo "error: could not download $name with SHA-256 $want" >&2
   exit 1
+}
+
+fetch_prebuilt() {
+  file=$dl/$archive
+  if [ -f "$file" ] && [ "$(sha256 "$file")" = "$prebuilt_sum" ]; then
+    return 0
+  fi
+  set -- "https://github.com/xrfez/nimProjStatic/releases/download/native/$archive"
+  if [ -n "${NIMPROJSTATIC_MIRROR:-}" ]; then
+    set -- "${NIMPROJSTATIC_MIRROR%/}/$archive" "$@"
+  fi
+  for url in "$@"; do
+    echo "== download $url"
+    rm -f "$file.part" || exit 1
+    receive "$url" "$file.part" || continue
+    got=$(sha256 "$file.part")
+    if [ "$got" = "$prebuilt_sum" ]; then
+      mv "$file.part" "$file" || exit 1
+      return 0
+    fi
+    rm -f "$file.part"
+    echo "error: $url: SHA-256 $got, expected $prebuilt_sum; nothing was installed. Use --from-source (-d:nimProjStaticFromSource in Nim)." >&2
+    exit 1
+  done
+  rm -f "$file.part"
+  return 1
+}
+
+install_prebuilt() {
+  stage=$out/prebuilt.part
+  staged=$stage/$target
+  rm -f "$out/BUILD-INFO" "$out/PREBUILT"
+  if [ -d "$stage" ]; then rm -r "$stage"; fi
+  mkdir "$stage"
+  if ! tar -xzf "$dl/$archive" -C "$stage" || ! complete_in "$staged" ||
+      [ ! -f "$staged/LICENSE" ] || [ ! -f "$staged/THIRD-PARTY.md" ]; then
+    echo "error: $archive does not hold a complete build for this stamp; nothing was installed." >&2
+    exit 1
+  fi
+  mkdir -p "$out/lib" "$out/include"
+  mv -f "$staged"/lib/* "$out/lib/"
+  mv -f "$staged"/include/* "$out/include/"
+  mv -f "$staged/LICENSE" "$staged/THIRD-PARTY.md" "$out/"
+  printf '%s %s\n' "$archive" "$prebuilt_sum" > "$out/PREBUILT"
+  mv -f "$staged/BUILD-INFO" "$out/BUILD-INFO"
+  rm -r "$stage"
+  echo "== installed $archive in $out"
+  report
 }
 
 unpack() { # unpack <archive> <want sha256> <directory it creates>
@@ -400,6 +493,18 @@ unpack() { # unpack <archive> <want sha256> <directory it creates>
   fi
 }
 
+if [ "$mode" = build ] && [ -n "$prebuilt_sum" ]; then
+  if [ -n "$nofetch" ]; then
+    echo "== building from source ($nofetch)"
+  elif fetch_prebuilt; then
+    install_prebuilt
+    exit 0
+  else
+    echo "== $archive could not be downloaded: building from source"
+    need_build_tools "$archive could not be downloaded"
+  fi
+fi
+
 fetch "proj-$PROJ_VERSION.tar.gz" "$PROJ_SHA256" $PROJ_URLS
 fetch "sqlite-amalgamation-$SQLITE_ID.zip" "$SQLITE_SHA256" $SQLITE_URLS
 fetch "zlib-$ZLIB_VERSION.tar.gz" "$ZLIB_SHA256" $ZLIB_URLS
@@ -410,7 +515,10 @@ if [ "$mode" = download ]; then
 fi
 
 # From here on a build is running: no stamp until it is finished.
-rm -f "$out/BUILD-INFO"
+rm -f "$out/BUILD-INFO" "$out/PREBUILT"
+if [ -z "${JOBS:-}" ]; then
+  JOBS=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
+fi
 srcroot=$root/src
 work=$out/work
 mkdir -p "$out" "$srcroot" "$work" "$root/host"
