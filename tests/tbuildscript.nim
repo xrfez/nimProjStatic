@@ -283,6 +283,7 @@ fi
         removeDir(root)
 
     # Seen to fail with the Windows Zig compiler wrappers' -s flag removed.
+    # Seen to fail when the Windows archiver is given Linux's D modifier.
     test "Windows compiler wrappers suppress the CodeView object path":
       let tmp = expandFilename(createTempDir("nimProjStatic-", "-windows-paths"))
       try:
@@ -316,6 +317,9 @@ exit 2
         let calls = readFile(tmp / "zig-calls")
         check "cc -target x86_64-windows-gnu -s " in calls
         check "c++ -target x86_64-windows-gnu -s " in calls
+        let archiveCalls = readFile(tmp / "ar-calls").splitLines
+        check "rcs libsqlite3.a" in archiveCalls
+        check "rcs libz.a" in archiveCalls
       finally:
         removeDir(tmp)
 
