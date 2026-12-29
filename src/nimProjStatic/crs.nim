@@ -4,7 +4,7 @@
 ## JSON, a PROJ string with `+type=crs` or a name ("WGS 84"), read with
 ## the context's embedded database.
 
-import std/[options, parseutils, strutils]
+import std/[options, strutils]
 import private/[abi, box, core]
 import errors, context
 
@@ -57,19 +57,56 @@ proc checkName(c: CtxRef, pj: ptr PJ, text, what: string) =
     )
 
 func epsgHint(definition: string): string =
-  const prefix = "epsg:"
-  var code = definition.strip
-  var axes = ""
-  var key: string
-  let count = code.parseUntil(key, '=')
-  let init = code.substr(count + 1).strip
-  if cmpIgnoreCase(key.strip, "+init") == 0 and init.toLowerAscii.startsWith(prefix):
-    let digits = init.skipUntil(Whitespace, prefix.len)
-    code = init.substr(prefix.len, prefix.len + digits - 1)
-    axes = " (x is east and y is north either way)"
-  result = ""
-  if code.len > 0 and code.allCharsInSet(Digits):
-    result = ". For EPSG, write \"EPSG:" & code & "\"" & axes
+  # +units=m on an init code names another CRS (EPSG:2277 is US survey feet).
+  # Hint only for digits, or init=epsg:N plus type=crs and no_defs.
+  # PROJ's old form drops spaces around '=' and a leading '+'.
+  let text = definition.strip
+  if text.len > 0 and text.allCharsInSet(Digits):
+    result = "; write \"EPSG:" & text & "\""
+  else:
+    var parts: seq[string] = @[]
+    var word = ""
+    for raw in text.splitWhitespace:
+      if word.len == 0:
+        word = raw
+      elif word[^1] == '=' or raw[0] == '=':
+        word.add raw
+      else:
+        parts.add word
+        word = raw
+    if word.len > 0:
+      parts.add word
+    var code = ""
+    var plain = true
+    for part in parts:
+      var key = part
+      if key.len > 0 and key[0] == '+':
+        key = key.substr(1)
+      let eq = key.find('=')
+      if eq < 0:
+        if cmpIgnoreCase(key, "no_defs") != 0:
+          plain = false
+      else:
+        let name = key.substr(0, eq - 1)
+        let value = key.substr(eq + 1)
+        if cmpIgnoreCase(name, "init") == 0:
+          let colon = value.find(':')
+          if code.len != 0 or colon < 1:
+            plain = false
+          elif cmpIgnoreCase(value.substr(0, colon - 1), "epsg") != 0:
+            plain = false
+          else:
+            let digits = value.substr(colon + 1)
+            if digits.len == 0:
+              plain = false
+            elif not digits.allCharsInSet(Digits):
+              plain = false
+            else:
+              code = digits
+        elif cmpIgnoreCase(name, "type") != 0 or cmpIgnoreCase(value, "crs") != 0:
+          plain = false
+    if plain and code.len > 0:
+      result = "; write \"EPSG:" & code & "\""
 
 proc newCrs*(ctx: ProjContext, definition: string): Crs =
   ## Reads an authority code ("EPSG:4326", "OGC:CRS84"), a compound code
@@ -78,11 +115,12 @@ proc newCrs*(ctx: ProjContext, definition: string): Crs =
   ## name. "A + B" joins two names.
   ##
   ## Raises `ProjDefinitionError` if PROJ cannot read the text or it describes
-  ## something other than a CRS. When PROJ cannot read bare digits or legacy
-  ## `+init=epsg:N` syntax, the error gives the `EPSG:N` spelling.
-  ## If the text is only part of the name found (ignoring case and spaces)
-  ## and has no exact match, the same error lists up to five candidates with
-  ## codes. Check `name` and `id` or use a code.
+  ## something other than a CRS. When the text is only digits, or
+  ## `init=epsg:N` (a leading `+` is optional) and nothing else but `type=crs`
+  ## and `no_defs`, the error ends with `write "EPSG:N"`. Any other parameter
+  ## leaves PROJ's reason. If the text is only part of the name found
+  ## (ignoring case and spaces) and has no exact match, the same error lists
+  ## up to five candidates with codes. Check `name` and `id` or use a code.
   runnableExamples:
     import nimProjStatic
     let ctx = newProjContext()
