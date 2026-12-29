@@ -316,6 +316,37 @@ proc datumOf(ctx: ptr PJ_CONTEXT, crs: ptr PJ): ptr PJ =
     if result == nil:
       result = proj_crs_get_datum(ctx, crs)
 
+proc matches(
+    ctx: ptr PJ_CONTEXT, a, b: ptr PJ, criterion: PJ_COMPARISON_CRITERION
+): bool =
+  # Whether PROJ finds a and b to be the same; frees both.
+  result = proj_is_equivalent_to_with_ctx(ctx, a, b, criterion) != 0
+  proj_destroy(b)
+  proj_destroy(a)
+
+proc haveSameDatum(ctx: ptr PJ_CONTEXT, src, dst: ptr PJ): bool =
+  # By id: EPSG:6326 is an ensemble in EPSG's systems and a datum in those of a
+  # PROJ string or a .prj, which PJ_COMP_STRICT calls different.
+  let a = datumOf(ctx, src)
+  let b = datumOf(ctx, dst)
+  if proj_get_id_code(a, 0) != nil:
+    # A WKT can give a known id to a datum with another ellipsoid or meridian.
+    # The ellipsoid strictly: PROJ takes variants of Clarke 1880 for equivalent.
+    # The meridian not: a .prj's "Degree" is not strictly EPSG's "degree".
+    result =
+      proj_get_id_code(a, 0) == proj_get_id_code(b, 0) and
+      proj_get_id_auth_name(a, 0) == proj_get_id_auth_name(b, 0) and
+      ctx.matches(
+        proj_get_ellipsoid(ctx, src), proj_get_ellipsoid(ctx, dst), PJ_COMP_STRICT
+      ) and
+      ctx.matches(
+        proj_get_prime_meridian(ctx, src),
+        proj_get_prime_meridian(ctx, dst),
+        PJ_COMP_EQUIVALENT,
+      )
+  proj_destroy(b)
+  proj_destroy(a)
+
 proc preservesDatum(ctx: ptr PJ_CONTEXT, op: ptr PJ, ballpark: bool): bool =
   let kind = proj_get_type(op)
   if ballpark:
@@ -337,14 +368,7 @@ proc preservesDatum(ctx: ptr PJ_CONTEXT, op: ptr PJ, ballpark: bool): bool =
     # A no-op alone is insufficient: a zero shift can still change the datum.
     let src = proj_get_source_crs(ctx, op)
     let dst = proj_get_target_crs(ctx, op)
-    let a = datumOf(ctx, src)
-    let b = datumOf(ctx, dst)
-    result =
-      a != nil and b != nil and proj_get_id_code(a, 0) != nil and
-      proj_get_id_code(b, 0) != nil and
-      proj_is_equivalent_to_with_ctx(ctx, a, b, PJ_COMP_STRICT) != 0
-    proj_destroy(b)
-    proj_destroy(a)
+    result = haveSameDatum(ctx, src, dst)
     proj_destroy(dst)
     proj_destroy(src)
 

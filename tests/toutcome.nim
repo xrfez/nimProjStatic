@@ -5,7 +5,7 @@
 import std/[options, strutils, unittest]
 import nimProjStatic
 from nimProjStatic/private/abi import proj_create, proj_destroy
-from nimProjStatic/private/core import handle, state
+from nimProjStatic/private/core import handle, pj, state
 import nimProjStatic/transform {.all.}
 import fixtures
 
@@ -14,6 +14,30 @@ let
   texas = Coord(x: -99.0, y: 30.0)
   alaska = Coord(x: -150.0, y: 61.0)
   europe = Coord(x: 10.0, y: 50.0)
+
+  esriUtm32 = """PROJCS["own",GEOGCS["GCS_WGS_1984",DATUM["D_WGS_1984",
+    SPHEROID["WGS_1984",6378137.0,298.257223563]],PRIMEM["Greenwich",0.0],
+    UNIT["Degree",0.0174532925199433]],PROJECTION["Transverse_Mercator"],
+    PARAMETER["False_Easting",500000.0],PARAMETER["False_Northing",0.0],
+    PARAMETER["Central_Meridian",9.0],PARAMETER["Scale_Factor",0.9996],
+    PARAMETER["Latitude_Of_Origin",0.0],UNIT["Meter",1.0]]"""
+
+func lonLatWkt(datum, id: string, meridian = "\"Greenwich\",0"): string =
+  # A 2D geographic CRS whose DATUM or ENSEMBLE holds `datum` and has the id.
+  let keyword = if "MEMBER" in datum: "ENSEMBLE" else: "DATUM"
+  "GEOGCRS[\"own\"," & keyword & "[" & datum & ",ID[" & id & "]],PRIMEM[" & meridian &
+    """,ANGLEUNIT["degree",0.0174532925199433]],CS[ellipsoidal,2],
+    AXIS["latitude",north],AXIS["longitude",east],
+    ANGLEUNIT["degree",0.0174532925199433]]"""
+
+const
+  wgs84Id = "\"EPSG\",6326"
+  wgs84Datum =
+    """"World Geodetic System 1984",ELLIPSOID["WGS 84",6378137,298.257223563]"""
+  besselEnsemble = """"World Geodetic System 1984 ensemble",
+    MEMBER["World Geodetic System 1984 (Transit)"],
+    MEMBER["World Geodetic System 1984 (G730)"],
+    ELLIPSOID["Bessel 1841",6377397.155,299.1528128],ENSEMBLEACCURACY[2.0]"""
 
 suite "outcome":
   test "an array with a point the operations do not cover":
@@ -410,8 +434,11 @@ suite "outcome":
     check bound.lastOutcome.heightUntransformed == 0
 
   test "WGS 84 projections from PROJ strings report zero accuracy":
-    # Fails when the raw unknown accuracy of a conversion is reported.
+    # Fails when the raw unknown accuracy of a conversion is reported; from
+    # EPSG:4979 and EPSG:4978 when the ensemble and the datum of WGS 84 are
+    # compared strictly.
     let ctx = newProjContext()
+    let toXyz = ctx.newTransformer("EPSG:4979", "EPSG:4978")
     for (definition, code, point) in [
       (
         "+proj=utm +zone=31 +datum=WGS84 +type=crs",
@@ -439,6 +466,93 @@ suite "outcome":
       check t.lastOutcome.isClean and t.lastOutcome.worstAccuracy == some(0.0)
       check t.lastUsedOperation.get.accuracy == some(0.0)
       check t.candidates[t.lastOutcome.operation].accuracy == some(0.0)
+      let gps = Coord(x: point.x, y: point.y, z: 1000.0)
+      for (source, input) in [("EPSG:4979", gps), ("EPSG:4978", toXyz.transform(gps))]:
+        checkpoint source
+        let high = ctx.newTransformer(source, definition)
+        let q = high.transform(input)
+        check abs(q.x - expected.x) < 1e-6 and abs(q.y - expected.y) < 1e-6
+        check abs(q.z - 1000.0) < 1e-6
+        check not high.heightUntransformed
+        check high.lastOutcome.heightUntransformed == 0 and high.lastOutcome.isClean
+        check high.lastOutcome.worstAccuracy == some(0.0)
+
+  test "WGS 84 is one datum, as ensemble and as datum":
+    # EPSG's systems have the ensemble EPSG:6326, a PROJ string or a .prj the
+    # datum EPSG:6326. Fails when the two datums are compared strictly, and the
+    # .prj also when the prime meridians are ("Degree" is not "degree").
+    let ctx = newProjContext()
+    let gps = Coord(x: 8.2, y: 47.0, z: 1000.0)
+    let xyz = ctx.newTransformer("EPSG:4979", "EPSG:4978").transform(gps)
+    for (source, input) in [("EPSG:4979", gps), ("EPSG:4978", xyz)]:
+      for (target, z) in [
+        ("+proj=longlat +datum=WGS84 +type=crs", gps.z),
+        ("+proj=geocent +datum=WGS84 +type=crs", xyz.z),
+        (lonLatWkt(wgs84Datum, wgs84Id), gps.z),
+        (esriUtm32, gps.z),
+      ]:
+        checkpoint source & " to " & target
+        let t = ctx.newTransformer(source, target)
+        let back = ctx.newTransformer(target, source)
+        check not t.heightUntransformed
+        template checkClean(tr, convert: untyped) =
+          check abs(tr.convert(input).z - z) < 1e-6
+          check tr.lastOutcome.isClean
+          check tr.lastOutcome.worstAccuracy == some(0.0)
+          var xs = [input.x]
+          var ys = [input.y]
+          var zs = [input.z]
+          let o = tr.convert(xs, ys, zs)
+          check o.isClean and o.worstAccuracy == some(0.0)
+
+        checkClean(t, transform)
+        checkClean(back, inverse)
+
+  test "a datum near to another one is still another datum":
+    # The two WKTs fail when their guard in haveSameDatum is removed: the
+    # authority of the id, the ellipsoid.
+    let ctx = newProjContext()
+    let place = Coord(x: 8.2, y: 47.0, z: 1000.0)
+    for (source, target) in [
+      ("EPSG:4979", "EPSG:9057"), # WGS 84 (G1762)
+      ("EPSG:4979", "EPSG:9755"), # WGS 84 (G2139)
+      ("EPSG:7912", "EPSG:9990"), # ITRF2014, ITRF2020
+      ("EPSG:4979", lonLatWkt(wgs84Datum, "\"MINE\",6326")),
+      ("EPSG:4979", lonLatWkt(besselEnsemble, wgs84Id)),
+    ]:
+      checkpoint source & " to " & target
+      let t = ctx.newTransformer(source, target)
+      check t.heightUntransformed
+      discard t.transform(place)
+      check t.lastOutcome.heightUntransformed == 1 and not t.lastOutcome.isClean
+    let nad = ctx.newTransformer("EPSG:6319", "EPSG:4269") # NAD83(2011), NAD83
+    discard nad.transform(Coord(x: texas.x, y: texas.y, z: 1000.0))
+    check nad.lastOutcome.heightUntransformed == 1
+
+  test "one datum id with another ellipsoid or prime meridian is not one datum":
+    # Each line fails when its guard in haveSameDatum is removed. PROJ calls
+    # most such operations a ballpark, which would hide that: asked directly.
+    let ctx = newProjContext()
+    proc same(a, b: string): bool =
+      haveSameDatum(ctx.state.handle, ctx.newCrs(a).pj, ctx.newCrs(b).pj)
+
+    let wgs84 = lonLatWkt(wgs84Datum, wgs84Id)
+    check same("EPSG:4326", wgs84) and same(wgs84, "EPSG:4326")
+    check not same("EPSG:4326", lonLatWkt(besselEnsemble, wgs84Id))
+    check not same("EPSG:4326", lonLatWkt(wgs84Datum, wgs84Id, "\"Paris\",2.33722917"))
+    check not same("EPSG:4326", lonLatWkt(wgs84Datum, "\"MINE\",6326"))
+    check not same("EPSG:4326", "EPSG:9057") # by the code of the id alone
+    # Six centimetres apart, and equivalent for PROJ.
+    check not same(
+      lonLatWkt(
+        """"Carthage",ELLIPSOID["Clarke 1880 (IGN)",6378249.2,293.466021293627]""",
+        "\"EPSG\",6223",
+      ),
+      lonLatWkt(
+        """"Carthage",ELLIPSOID["Clarke 1880 mod.",6378249.145,293.4663]""",
+        "\"EPSG\",6223",
+      ),
+    )
 
   test "geocentric WGS 84 conversions report zero accuracy":
     # Fails when PROJ's geographic/geocentric conversion keeps unknown accuracy.
