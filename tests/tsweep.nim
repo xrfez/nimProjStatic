@@ -151,8 +151,8 @@ proc point(r: var Rand, c: Case, side: int): (float, float, float) =
     of 1:
       y = Inf
     of 2:
+      # out of the domain
       (if c.geographic: y = 200.0 else: x = 1e30)
-    # out of the domain
     of 3:
       if c.geographic: # the edges of the CONUS and Alaska grids
         x =

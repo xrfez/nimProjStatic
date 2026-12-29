@@ -404,13 +404,14 @@ proc onSeek(
     let base =
       case whence
       of 0:
+        # SEEK_SET
         0'i64
-      # SEEK_SET
       of 1:
+        # SEEK_CUR
         int64(h.pos)
-      # SEEK_CUR
       else:
-        int64(h.size) # SEEK_END
+        # SEEK_END
+        int64(h.size)
     let p = base + offset
     result = cint(p >= 0)
     if p >= 0:
