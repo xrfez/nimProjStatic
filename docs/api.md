@@ -969,7 +969,8 @@ A grid file an operation needs.
 Operation = object
   name*: string              ## its name
   definition*: string        ## PROJ pipeline string; "" when PROJ cannot write one
-  accuracy*: Option[float]   ## stated accuracy in metres; none when unknown
+  accuracy*: Option[float] ## Stated accuracy in metres. If PROJ gives none, 0.0 for an operation
+                           ## known to keep the same datum. Otherwise none means unknown.
   ballpark*: bool            ## a ballpark operation: datum differences ignored,
                              ## errors of metres to hundreds of metres
   available*: bool           ## PROJ can run it (every grid it needs is found)

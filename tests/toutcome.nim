@@ -4,6 +4,9 @@
 
 import std/[options, strutils, unittest]
 import nimProjStatic
+from nimProjStatic/private/abi import proj_create, proj_destroy
+from nimProjStatic/private/core import handle, state
+import nimProjStatic/transform {.all.}
 import fixtures
 
 let
@@ -372,8 +375,7 @@ suite "outcome":
           let timed = tr.convert(xs, ys, zs, [2025.0], used)
           check timed.heightUntransformed == 0
           check abs(zs[0] - gps.z) < 1e-6
-          if target == "EPSG:32632":
-            check timed.isClean
+          check timed.isClean
 
         checkHeight(t, transform)
         checkHeight(back, inverse)
@@ -406,6 +408,96 @@ suite "outcome":
     check bound.lastOutcome.heightUntransformed == 1
     discard bound.transform(Coord(x: 6_379_137.0))
     check bound.lastOutcome.heightUntransformed == 0
+
+  test "WGS 84 projections from PROJ strings report zero accuracy":
+    # Fails when the raw unknown accuracy of a conversion is reported.
+    let ctx = newProjContext()
+    for (definition, code, point) in [
+      (
+        "+proj=utm +zone=31 +datum=WGS84 +type=crs",
+        "EPSG:32631",
+        Coord(x: 4.0, y: 46.0),
+      ),
+      (
+        "+proj=tmerc +lat_0=0 +lon_0=3 +k=0.9996 +x_0=500000 +y_0=0 " &
+          "+datum=WGS84 +type=crs",
+        "EPSG:32631",
+        Coord(x: 4.0, y: 46.0),
+      ),
+      (
+        "+proj=aeqd +lat_0=53 +lon_0=24 +x_0=5837287.82 +y_0=2121415.696 " &
+          "+datum=WGS84 +type=crs",
+        "EPSG:27704",
+        Coord(x: 25.0, y: 54.0),
+      ),
+    ]:
+      checkpoint definition
+      let t = ctx.newTransformer("EPSG:4326", definition)
+      let expected = ctx.newTransformer("EPSG:4326", code).transform(point)
+      let p = t.transform(point)
+      check abs(p.x - expected.x) < 1e-6 and abs(p.y - expected.y) < 1e-6
+      check t.lastOutcome.isClean and t.lastOutcome.worstAccuracy == some(0.0)
+      check t.lastUsedOperation.get.accuracy == some(0.0)
+      check t.candidates[t.lastOutcome.operation].accuracy == some(0.0)
+
+  test "geocentric WGS 84 conversions report zero accuracy":
+    # Fails when PROJ's geographic/geocentric conversion keeps unknown accuracy.
+    let ctx = newProjContext()
+    let gps = Coord(x: 8.2, y: 47.0, z: 1000.0)
+    let geocentric = ctx.newTransformer("EPSG:4979", "EPSG:4978")
+    let xyz = geocentric.transform(gps)
+    check geocentric.lastOutcome.isClean
+    for target in ["EPSG:4979", "EPSG:4326", "EPSG:32632"]:
+      checkpoint target
+      let t = ctx.newTransformer("EPSG:4978", target)
+      var xs = [xyz.x]
+      var ys = [xyz.y]
+      var zs = [xyz.z]
+      let o = t.transform(xs, ys, zs)
+      check abs(zs[0] - gps.z) < 1e-6
+      check o.isClean and o.worstAccuracy == some(0.0)
+      check t.lastUsedOperation.get.accuracy == some(0.0)
+
+  test "an unidentified datum keeps unknown accuracy":
+    # Fails if conversions of unknown datums or ballparks acquire zero accuracy.
+    let ctx = newProjContext()
+    let point = Coord(x: 4.0, y: 46.0)
+    let unknown = "+proj=utm +zone=31 +ellps=GRS80 +type=crs"
+    for source in ["EPSG:4326", "+proj=longlat +ellps=GRS80 +type=crs"]:
+      let t = ctx.newTransformer(source, unknown)
+      discard t.transform(point)
+      check t.lastOutcome.failed == 0 and t.lastOutcome.unknownAccuracy == 1
+      check not t.lastOutcome.isClean and t.lastUsedOperation.get.accuracy.isNone
+
+  test "matching datum metadata alone cannot prove a conversion":
+    # Fails if the classifier accepts a nonzero geographic offset just
+    # because both endpoint CRS carry the same datum, or accepts a ballpark no-op.
+    let ctx = newProjContext()
+    let crs = ctx.newCrs("+proj=longlat +datum=WGS84 +type=crs").toWkt
+    let h = ctx.state.handle
+    for offset in [0, 1]:
+      let wkt =
+        "COORDINATEOPERATION[\"Shift on WGS 84\",SOURCECRS[" & crs & "],TARGETCRS[" & crs &
+        "]," & """
+        METHOD["Geographic2D offsets",ID["EPSG",9619]],
+        PARAMETER["Latitude offset",""" &
+        $offset & """,
+          ANGLEUNIT["arc-second",4.84813681109536E-06],ID["EPSG",8601]],
+        PARAMETER["Longitude offset",0,
+          ANGLEUNIT["arc-second",4.84813681109536E-06],ID["EPSG",8602]]]
+        """
+      let op = proj_create(h, wkt.cstring)
+      require op != nil
+      defer:
+        proj_destroy(op)
+      check preservesDatum(h, op, ballpark = false) == (offset == 0)
+      check not preservesDatum(h, op, ballpark = true)
+
+  test "a NAD27 datum change to NAD83 / UTM keeps its stated accuracy":
+    # Fails if zero replaces a stated accuracy or projection hides a datum change.
+    let t = newProjContext([gridDir]).newTransformer("EPSG:4267", "EPSG:26914")
+    discard t.transform(texas)
+    check t.lastOutcome.isClean and t.lastOutcome.worstAccuracy == some(0.15)
 
   test "the world is unbounded, as PROJ has it":
     # A ballpark's area is the world; PROJ takes it for a latitude of 91 too.

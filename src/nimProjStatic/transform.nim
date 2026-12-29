@@ -74,7 +74,9 @@ type
     ## order change (2D) + NAD27 to NAD83 (1) + axis order change (2D)").
     name*: string ## its name
     definition*: string ## PROJ pipeline string; "" when PROJ cannot write one
-    accuracy*: Option[float] ## stated accuracy in metres; none when unknown
+    accuracy*: Option[float]
+      ## Stated accuracy in metres. If PROJ gives none, 0.0 for an operation
+      ## known to keep the same datum. Otherwise none means unknown.
     ballpark*: bool
       ## a ballpark operation: datum differences ignored,
       ## errors of metres to hundreds of metres
@@ -314,13 +316,17 @@ proc datumOf(ctx: ptr PJ_CONTEXT, crs: ptr PJ): ptr PJ =
     if result == nil:
       result = proj_crs_get_datum(ctx, crs)
 
-proc preservesDatum(ctx: ptr PJ_CONTEXT, op: ptr PJ): bool =
+proc preservesDatum(ctx: ptr PJ_CONTEXT, op: ptr PJ, ballpark: bool): bool =
   let kind = proj_get_type(op)
-  if kind == PJ_TYPE_CONCATENATED_OPERATION:
+  if ballpark:
+    result = false
+  elif kind == PJ_TYPE_CONCATENATED_OPERATION:
     result = true
     for i in 0.cint ..< proj_concatoperation_get_step_count(ctx, op):
       let step = proj_concatoperation_get_step(ctx, op, i)
-      result = preservesDatum(ctx, step)
+      result = preservesDatum(
+        ctx, step, proj_coordoperation_has_ballpark_transformation(ctx, step) != 0
+      )
       proj_destroy(step)
       if not result:
         break
@@ -328,7 +334,7 @@ proc preservesDatum(ctx: ptr PJ_CONTEXT, op: ptr PJ): bool =
       cstr(proj_as_proj_string(ctx, op, PJ_PROJ_5, nil.ConstCStringArray)) ==
       "+proj=noop":
     # PROJ describes WGS 84 3D to 2D as a null offset, a transformation.
-    # A no-op alone is insufficient: ballparks can also compute nothing.
+    # A no-op alone is insufficient: a zero shift can still change the datum.
     let src = proj_get_source_crs(ctx, op)
     let dst = proj_get_target_crs(ctx, op)
     let a = datumOf(ctx, src)
@@ -336,27 +342,30 @@ proc preservesDatum(ctx: ptr PJ_CONTEXT, op: ptr PJ): bool =
     result =
       a != nil and b != nil and proj_get_id_code(a, 0) != nil and
       proj_get_id_code(b, 0) != nil and
-      proj_is_equivalent_to_with_ctx(ctx, a, b, PJ_COMP_STRICT) != 0 and
-      proj_coordoperation_has_ballpark_transformation(ctx, op) == 0
+      proj_is_equivalent_to_with_ctx(ctx, a, b, PJ_COMP_STRICT) != 0
     proj_destroy(b)
     proj_destroy(a)
     proj_destroy(dst)
     proj_destroy(src)
 
-proc operationOf(c: CtxRef, op: ptr PJ): Operation =
+proc operationOf(c: CtxRef, op: ptr PJ): tuple[operation: Operation, sameDatum: bool] =
   let acc = proj_coordoperation_get_accuracy(c.handle, op)
+  let ballpark = proj_coordoperation_has_ballpark_transformation(c.handle, op) != 0
+  result.sameDatum = preservesDatum(c.handle, op, ballpark)
   var areaName: ptr ConstChar
   let area = statedArea(c, op, 0, addr areaName) # the one PROJ judges it by
-  result = Operation(
+  result.operation = Operation(
     name: cstr(proj_get_name(op)),
     definition:
       cstr(proj_as_proj_string(c.handle, op, PJ_PROJ_5, nil.ConstCStringArray)),
     accuracy:
       if acc >= 0:
         some(float(acc))
+      elif result.sameDatum:
+        some(0.0)
       else:
         none(float),
-    ballpark: proj_coordoperation_has_ballpark_transformation(c.handle, op) != 0,
+    ballpark: ballpark,
     available: proj_coordoperation_is_instantiable(c.handle, op) != 0,
     timeDependent:
       proj_coordoperation_requires_per_coordinate_input_time(c.handle, op) != 0,
@@ -414,8 +423,9 @@ proc searchOperations(
       if op != nil:
         try:
           if not into.hasName(cstr(proj_get_name(op))):
-            sameDatum.add preservesDatum(c.handle, op)
-            into.add operationOf(c, op)
+            let candidate = operationOf(c, op)
+            sameDatum.add candidate.sameDatum
+            into.add candidate.operation
         finally:
           proj_destroy(op)
   finally:

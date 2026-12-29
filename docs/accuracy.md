@@ -38,6 +38,9 @@ Every array transform returns an `Outcome`; a point transform records one (`last
 | `worstAccuracy` | the worst stated accuracy, in metres, of the operations used |
 | `operation`, `mixed` | not counts: the index in `candidates` of the operation every transformed point used; -1 when none was transformed or they used more than one (`mixed`); -2 for an operation not among the candidates (not seen) |
 
+A conversion that keeps the same datum reports 0.0 m when PROJ gives no accuracy.
+This includes a WGS 84 map projection defined with a PROJ string.
+
 `isClean` is true when no point failed and the counts from `ballpark` to `unknownAccuracy` are
 0, except `outsideCrs`: a point a little outside the area of its CRS is clean. The array forms
 with a `used` array give the operation of each point (an index in `candidates`, -1 for a point
