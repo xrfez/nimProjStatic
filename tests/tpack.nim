@@ -9,6 +9,7 @@
 ## condition of the job `attest` removed, and with a version name in place of the
 ## checksum of an action or of the image, and with `ug-s` removed from pack.sh's
 ## --mode (setgid folders).
+## Seen to fail when the native.yml build command omits `--from-source`.
 
 when defined(linux):
   import std/[assertions, os, osproc, strutils, tempfiles]
@@ -44,6 +45,9 @@ when defined(linux):
         yaml = readFile(repo / ".github" / "workflows" / "native.yml")
         attest = yaml.find("\n  attest:\n")
       doAssert attest >= 0, "native.yml has no job `attest`"
+      doAssert yaml.count("build.sh") == 1 and
+        "sh \"$native/build.sh\" --from-source \"$TARGET\"\n" in yaml,
+        "native.yml must call build.sh once, with --from-source"
       for word in ["contents: write", "write-all", "gh release", "tags:"]:
         doAssert word notin yaml, "native.yml must not publish: it has `" & word & "`"
       doAssert ": write" notin yaml[0 ..< attest] and yaml.count(": write") == 2,

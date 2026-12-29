@@ -60,13 +60,14 @@ jobs:
           set -eu
           export NIMPROJSTATIC_BUILD_ROOT="$GITHUB_WORKSPACE/build-$COPY"
           native="$GITHUB_WORKSPACE/src/nimProjStatic/native"
-          sh "$native/build.sh" "$TARGET"
+          sh "$native/build.sh" --from-source "$TARGET"
           mkdir archives
           cd archives
           sh "$native/pack.sh" "$TARGET"
 
-      # Linking a PIE catches absolute relocations in the embedded PROJ resources.
-      - name: Link and run a Linux PIE
+      # The PIE checks the embedded PROJ resources at runtime. The shared link
+      # checks every archive member for missing PIC, including on aarch64.
+      - name: Link and run a Linux PIE and link a shared library
         if: startsWith(matrix.target, 'linux-')
         env:
           TARGET: ${{ matrix.target }}
@@ -111,6 +112,10 @@ jobs:
             "$TARGET/lib/libz.a" "$TARGET/lib/libsqlite3.a" \
             -lstdc++ -lm -lpthread -ldl -o pie-check
           ./pie-check
+          gcc -shared -Wl,-z,text,-z,defs -Wl,--whole-archive \
+            "$TARGET/lib/libproj.a" "$TARGET/lib/libtiff.a" \
+            "$TARGET/lib/libz.a" "$TARGET/lib/libsqlite3.a" \
+            -Wl,--no-whole-archive -lstdc++ -lm -lpthread -ldl -o shared-check.so
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
