@@ -147,6 +147,7 @@ suite "outcome":
       discard t.transform(xs, ys, zs, [2010.0])
 
   test "a height that is not transformed":
+    # Seen to fail with either axis check or the check for a supplied zs removed.
     # WGS 84 (2D) into WGS 84 + EGM2008 height: z comes through as given.
     let ctx = newProjContext()
     let t = ctx.newTransformer("EPSG:4326", "EPSG:9518")
@@ -165,13 +166,96 @@ suite "outcome":
     discard t3.transform(Coord(x: 10.0, y: 50.0, z: 100.0))
     check t3.lastOutcome.heightUntransformed == 0
     check t3.lastOutcome.ballpark == 1
-    # The other way round, inverse counts it.
+    # Both directions count it when exactly one CRS has a height.
     discard t.inverse(Coord(x: 10.0, y: 50.0, z: 100.0))
-    check t.lastOutcome.heightUntransformed == 0
+    check t.lastOutcome.heightUntransformed == 1
     let back = ctx.newTransformer("EPSG:9518", "EPSG:4326")
-    check not back.heightUntransformed
+    check back.heightUntransformed
     discard back.inverse(Coord(x: 10.0, y: 50.0, z: 100.0))
     check back.lastOutcome.heightUntransformed == 1
+
+  test "a height the destination cannot hold":
+    # Seen to fail with the dimension-loss rule, zero check, direction, or
+    # geocentric source omitted. Failed or refused points must never count.
+    let ctx = newProjContext()
+    let t = ctx.newTransformer("EPSG:4979", "EPSG:2056")
+    let back = ctx.newTransformer("EPSG:2056", "EPSG:4979")
+    let bern = Coord(x: 7.44, y: 46.95, z: 1000.0)
+    check t.heightUntransformed
+    let swiss = t.transform(bern)
+    check swiss.z == bern.z
+    check t.lastOutcome.heightUntransformed == 1
+    check not t.lastOutcome.isClean
+
+    template checkHeights(tr, convert, p: untyped) =
+      for epoch in [NoEpoch, 2025.0]:
+        discard tr.convert(Coord(x: p.x, y: p.y, z: p.z, t: epoch))
+        check tr.lastOutcome.heightUntransformed == 1
+        check not tr.lastOutcome.isClean
+        discard tr.convert(Coord(x: p.x, y: p.y, t: epoch))
+        check tr.lastOutcome.heightUntransformed == 0
+        check tr.lastOutcome.isClean
+        expect ProjTransformError:
+          discard tr.convert(Coord(x: p.x, y: p.y, z: NaN, t: epoch))
+        check tr.lastOutcome.failed == 1 and tr.lastOutcome.heightUntransformed == 0
+        var xs = [p.x, p.x, p.x]
+        var ys = [p.y, p.y, p.y]
+        var zs = [p.z, 0.0, NaN]
+        let o = tr.convert(xs, ys, zs, epoch = epoch)
+        check o.failed == 1 and o.heightUntransformed == 1
+        check tr.lastOutcome == o
+        xs = [p.x, p.x, p.x]
+        ys = [p.y, p.y, p.y]
+        zs = [p.z, 0.0, 0.0]
+        var used: array[3, int16]
+        let timed = tr.convert(xs, ys, zs, [2025.0, NoEpoch, 2026.0], used)
+        check timed.failed == 0 and timed.heightUntransformed == 1
+        check not timed.isClean and tr.lastOutcome == timed
+        xs = [p.x, p.x, p.x]
+        ys = [p.y, p.y, p.y]
+        let noZ = tr.convert(xs, ys, used, epoch = epoch)
+        check noZ.heightUntransformed == 0 and noZ.isClean
+        check tr.lastOutcome == noZ
+
+    checkHeights(t, transform, bern)
+    checkHeights(back, inverse, bern)
+    discard t.inverse(swiss)
+    check t.lastOutcome.heightUntransformed == 1
+    discard back.transform(swiss)
+    check back.lastOutcome.heightUntransformed == 1
+
+    template checkRefused(tr, convert: untyped) =
+      expect ProjTransformError:
+        discard tr.convert(Coord(x: 2.35, y: 48.86, z: bern.z))
+      check tr.lastOutcome.failed == 1 and tr.lastOutcome.heightUntransformed == 0
+      var xs = [bern.x, 2.35, bern.x]
+      var ys = [bern.y, 48.86, 100.0]
+      var zs = [bern.z, bern.z, bern.z]
+      let refused = tr.convert(xs, ys, zs)
+      check refused.failed == 2 and refused.heightUntransformed == 1
+      check refused.outsideArea + refused.outsideCrs == 1
+
+    let strict = ctx.newTransformer("EPSG:4979", "EPSG:2056", refuseOutsideArea = true)
+    let strictBack =
+      ctx.newTransformer("EPSG:2056", "EPSG:4979", refuseOutsideArea = true)
+    checkRefused(strict, transform)
+    checkRefused(strictBack, inverse)
+
+    let horizontal = ctx.newTransformer("EPSG:4326", "EPSG:2056")
+    check not horizontal.heightUntransformed
+    check horizontal.transform(bern).z == bern.z
+    check horizontal.lastOutcome.heightUntransformed == 0
+    check horizontal.lastOutcome.isClean
+    let compound = ctx.newTransformer("EPSG:4979", "EPSG:2056+5728")
+    check not compound.heightUntransformed
+    discard compound.transform(bern)
+    check compound.lastOutcome.failed == 0 and
+      compound.lastOutcome.heightUntransformed == 0
+    # Seen to fail when a destination with only a height axis counts as 2D.
+    let vertical = ctx.newTransformer("EPSG:4979", "EPSG:5728", allowOtherAxes = true)
+    check not vertical.heightUntransformed
+    discard vertical.transform(bern)
+    check vertical.lastOutcome.heightUntransformed == 0
 
   test "the array form reports what PROJ did, point by point":
     # Every point, over a continent, against PROJ's own transform of it.
@@ -249,7 +333,7 @@ suite "outcome":
     let o = strict.transform(xs, ys)
     check o.failed == 1 and o.outsideArea == 1 and xs[1] == Inf
 
-  test "a geocentric CRS has no untransformed height":
+  test "a geocentric CRS computes Z, and a 2D destination has nowhere for height":
     # Its Z is computed from z, taken as the ellipsoidal height.
     let ctx = newProjContext()
     let t = ctx.newTransformer("EPSG:4326", "EPSG:4978")
@@ -259,8 +343,22 @@ suite "outcome":
     check abs(b.x - a.x - 100.0) < 1e-6
     check t.lastOutcome.heightUntransformed == 0
     let back = ctx.newTransformer("EPSG:4978", "EPSG:4326")
-    discard back.inverse(Coord(x: 10.0, y: 50.0, z: 100.0))
+    check back.heightUntransformed
+    let xyz = back.inverse(Coord(x: 10.0, y: 50.0, z: 100.0))
     check back.lastOutcome.heightUntransformed == 0
+    discard back.transform(xyz)
+    check back.lastOutcome.heightUntransformed == 1
+    discard t.inverse(xyz)
+    check t.lastOutcome.heightUntransformed == 1
+    discard back.transform(b) # the supplied geocentric Z is zero
+    check back.lastOutcome.heightUntransformed == 0
+    # Seen to fail when only the outer CRS type is checked for geocentric XYZ.
+    let bound = ctx.newTransformer(
+      "+proj=geocent +ellps=GRS80 +towgs84=1,2,3 +units=m +type=crs", "EPSG:4326"
+    )
+    check bound.heightUntransformed
+    discard bound.transform(xyz)
+    check bound.lastOutcome.heightUntransformed == 1
 
   test "the world is unbounded, as PROJ has it":
     # A ballpark's area is the world; PROJ takes it for a latitude of 91 too.

@@ -18,11 +18,13 @@
 - **No PROJ pipelines.** A transformer goes from one CRS to another, and PROJ chooses the
   operation. An operation given by its own string (`+proj=pipeline …`) or code is refused
   (`ProjDefinitionError`).
-- **Heights.** A height is transformed only when the source CRS has a third coordinate. From a
-  CRS without heights into one with them, z comes out as it went in, and
-  `Outcome.heightUntransformed` counts the point. The arrays without `zs` use z = 0 and give
-  no height. A geoid model needs its grid file, like any grid. A vertical CRS on its own is
-  refused (`ProjAxisError`) unless `allowOtherAxes = true`.
+- **Heights.** From a 2D CRS into a CRS with heights, the supplied z passes through and
+  `Outcome.heightUntransformed` counts the point. From a CRS with heights or geocentric XYZ
+  into a CRS with neither, the count includes each successful point with nonzero input z. Any counted
+  point makes `isClean` false. Between two 2D CRS, z is carried along without a warning. Arrays
+  without `zs` supply no height. Use a destination with a height axis, such as the compound
+  `EPSG:2056+5728`, and check that its required grid is available. A vertical CRS on its own
+  is refused (`ProjAxisError`) unless `allowOtherAxes = true`.
 - **Axes that say one thing and mean another.** ESRI:102470 to ESRI:102489 (the
   Cape_Lo and Hartebeesthoek94_Lo systems) state east, north, but their scale factor is -1:
   x runs west and y south. Any CRS with a negative scale factor is refused (`ProjAxisError`) unless

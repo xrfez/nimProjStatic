@@ -126,8 +126,10 @@ type
       ## by a time-dependent operation, without an epoch: at the
       ## operation's reference epoch
     heightUntransformed*: int
-      ## a height out that is the height in, not a
-      ## height of the CRS out (`heightUntransformed`)
+      ## successful points with z supplied from a 2D CRS into a CRS with
+      ## heights, or nonzero z from a CRS with heights or geocentric XYZ into
+      ## a CRS with neither. For a height in the destination CRS, use a
+      ## destination with heights, such as `EPSG:2056+5728`, and check its grid.
     unknownAccuracy*: int ## by an operation of unknown stated accuracy
     worstAccuracy*: Option[float]
       ## the worst stated accuracy (metres) of the
@@ -195,10 +197,8 @@ type
     axes: array[2, seq[Axis]] # of normal
     degrees: array[2, bool] # normal is longitude, latitude in degrees
     geocentric: array[2, bool] # normal is geocentric
-    third: array[2, bool]
-      # normal has a third coordinate (a height,
-      # or geocentric Z)
-    up: array[2, bool] # normal has a height axis
+    heightMissing: array[2, bool] # by input side, the output needs a height
+    heightDropped: array[2, bool] # by input side, the output cannot hold a height
     area: Option[LonLatBox]
     allowBallpark: bool
     refuseOutside: bool # refuseOutsideArea
@@ -810,6 +810,12 @@ proc newTransformer*(
     if op.name == first:
       fixed = i
   c.clearLog()
+  let up = [srcAxes.hasUp, dstAxes.hasUp]
+  let third = [srcAxes.len >= 3, dstAxes.len >= 3]
+  let heightOrGeocentricZ = [
+    srcAxes.anyIt(it.direction in ["up", "down", "geocentricZ"]),
+    dstAxes.anyIt(it.direction in ["up", "down", "geocentricZ"]),
+  ]
   result = Transformer(
     h: OpHandle(ctx: c, pj: pj),
     source: source,
@@ -821,8 +827,6 @@ proc newTransformer*(
       proj_get_type(src.pj) == PJ_TYPE_GEOCENTRIC_CRS,
       proj_get_type(dst.pj) == PJ_TYPE_GEOCENTRIC_CRS,
     ],
-    third: [srcAxes.len >= 3, dstAxes.len >= 3],
-    up: [srcAxes.hasUp, dstAxes.hasUp],
     area: area,
     allowBallpark: allowBallpark,
     refuseOutside: refuseOutsideArea,
@@ -831,6 +835,11 @@ proc newTransformer*(
     gridDirCount: c.gridDirs.len,
     st: st,
   )
+  for side in 0 .. 1:
+    let other = 1 - side
+    result.heightMissing[side] = up[other] and not third[side]
+    result.heightDropped[side] =
+      heightOrGeocentricZ[side] and not heightOrGeocentricZ[other]
 
 proc newTransformer*(
     ctx: ProjContext,
@@ -907,14 +916,14 @@ proc area*(t: Transformer): Option[LonLatBox] {.inline.} =
   t.area
 
 proc heightUntransformed*(t: Transformer): bool {.inline.} =
-  ## True when the target CRS has a height axis and the source CRS has no
-  ## third coordinate (WGS 84 to WGS 84 + EGM2008 height): the z out of
-  ## `transform` is the z given, not a height in the target CRS. `inverse`
-  ## the other way round. A geocentric CRS has no height axis (its Z is
-  ## computed, with z taken as the ellipsoidal height) and counts as having
-  ## a third coordinate. Counted per point in `Outcome.heightUntransformed`.
+  ## True when `transform` can report an untransformed height. From a 2D CRS
+  ## into one with heights, any supplied z is counted. From a CRS with
+  ## heights or geocentric XYZ into a CRS with neither, a supplied nonzero z is counted.
+  ## `inverse` applies these rules with source and target swapped. The
+  ## per-point count is in `Outcome.heightUntransformed`. Use a destination
+  ## with a height axis, such as `EPSG:2056+5728`, and check for its grid.
   discard t.ctxChecked
-  t.up[1] and not t.third[0]
+  t.heightMissing[0] or t.heightDropped[0]
 
 proc complete(t: Transformer) =
   # Runs the full search the first time a report needs it, in the grid
@@ -1605,7 +1614,7 @@ proc onePoint(
     t: Transformer,
     dir: static PJ_DIRECTION,
     c: var PJ_COORD,
-    hasZ: bool,
+    countHeight, countNonzeroHeight: bool,
     o: var Outcome,
 ): int =
   # Transforms c in place and records it in o; returns the candidate used,
@@ -1660,7 +1669,7 @@ proc onePoint(
   elif o.worstAccuracy.isNone or accuracy.get > o.worstAccuracy.get:
     o.worstAccuracy = accuracy
   result = used
-  if hasZ and t.up[1 - inputSide] and not t.third[inputSide]:
+  if countHeight or (countNonzeroHeight and input.v[2] != 0.0):
     inc o.heightUntransformed
   if result != o.operation and not o.mixed:
     if o.operation == -1 and o.points - o.failed == 1:
@@ -1675,10 +1684,11 @@ proc transformPoint(t: Transformer, p: Coord, dir: static PJ_DIRECTION): Coord =
   var c: PJ_COORD
   c.v = [p.x, p.y, p.z, p.t]
   var o = Outcome(operation: -1)
-  let used = t.onePoint(dir, c, true, o)
+  const side = ord(dir == PJ_INV)
+  let used = t.onePoint(dir, c, t.heightMissing[side], t.heightDropped[side], o)
   t.st.last = o
   t.st.lastIndex = used
-  t.st.lastSide = ord(dir == PJ_INV)
+  t.st.lastSide = side
   t.st.lastBox = InputBox(low: [p.x, p.y, p.z], high: [p.x, p.y, p.z])
   if o.failed > 0:
     let what =
@@ -1789,6 +1799,8 @@ proc transformArrays(
   result = Outcome(operation: -1)
   var last = -1
   const side = ord(dir == PJ_INV)
+  let countHeight = nz >= 0 and t.heightMissing[side]
+  let countNonzeroHeight = t.heightDropped[side]
   let maxY =
     if t.degrees[side]:
       90 + areaTolerance
@@ -1802,7 +1814,7 @@ proc transformArrays(
     var c: PJ_COORD
     c.v = [x[i], y[i], (if nz >= 0: z[i] else: 0.0), (if nt >= 0: times[i]
       else: epoch)]
-    last = t.onePoint(dir, c, nz >= 0, result)
+    last = t.onePoint(dir, c, countHeight, countNonzeroHeight, result)
     if last >= known:
       box.addTransformed(x[i], y[i], z[i], maxY, geocentric)
     elif abs(y[i]) <= maxY and (nz >= 0 or not geocentric):

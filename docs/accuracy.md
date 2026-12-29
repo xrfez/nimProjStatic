@@ -16,10 +16,9 @@ it. Three things can make that choice much worse than the caller thinks:
 - **A time-dependent operation without an epoch.** PROJ runs it at the operation's
   reference epoch.
 
-And a fourth thing is not the choice of operation at all: from a CRS without heights into one
-with heights, the height that comes out is the height that went in.
-
-This package tells each of these.
+The report also flags missing height axes. A 2D source supplies no height in its own CRS, and
+a 2D destination has no place for a height. To transform heights, use a destination with a
+height axis, such as `EPSG:2056+5728`, and check that any required grid is available.
 
 ## Per call: the `Outcome`
 
@@ -34,7 +33,7 @@ Every array transform returns an `Outcome`; a point transform records one (`last
 | `farOutsideCrs` | of `outsideCrs`, those further outside than the area is wide (west, east) or high (south, north) |
 | `furthestOutsideCrs` | not a count: about how many metres outside its CRS's area the furthest point of `outsideCrs` is; 0 when none is outside |
 | `noEpoch` | through a time-dependent operation, with no epoch given (`Coord.t`, `epoch`, `epochs`) |
-| `heightUntransformed` | with a height out that is the height in (`Transformer.heightUntransformed`) |
+| `heightUntransformed` | successful transforms with z supplied from a 2D CRS into a CRS with heights, or with nonzero z supplied from a CRS with heights or geocentric XYZ into a CRS with neither (`Transformer.heightUntransformed`) |
 | `unknownAccuracy` | through an operation whose accuracy is not stated |
 | `worstAccuracy` | the worst stated accuracy, in metres, of the operations used |
 | `operation`, `mixed` | not counts: the index in `candidates` of the operation every transformed point used; -1 when none was transformed or they used more than one (`mixed`); -2 for an operation not among the candidates (not seen) |

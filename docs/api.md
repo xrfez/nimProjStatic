@@ -1012,8 +1012,10 @@ Outcome = object
                              ## 0 when no point is outside
   noEpoch*: int ## by a time-dependent operation, without an epoch: at the
                 ## operation's reference epoch
-  heightUntransformed*: int  ## a height out that is the height in, not a
-                             ## height of the CRS out (`heightUntransformed`)
+  heightUntransformed*: int ## successful points with z supplied from a 2D CRS into a CRS with
+                            ## heights, or nonzero z from a CRS with heights or geocentric XYZ into
+                            ## a CRS with neither. For a height in the destination CRS, use a
+                            ## destination with heights, such as `EPSG:2056+5728`, and check its grid.
   unknownAccuracy*: int      ## by an operation of unknown stated accuracy
   worstAccuracy*: Option[float] ## the worst stated accuracy (metres) of the
                                 ## operations used; none when none is known
@@ -1200,12 +1202,12 @@ Raises `ProjThreadError`.
 proc heightUntransformed(t: Transformer): bool
 ```
 
-True when the target CRS has a height axis and the source CRS has no
-third coordinate (WGS 84 to WGS 84 + EGM2008 height): the z out of
-`transform` is the z given, not a height in the target CRS. `inverse`
-the other way round. A geocentric CRS has no height axis (its Z is
-computed, with z taken as the ellipsoidal height) and counts as having
-a third coordinate. Counted per point in `Outcome.heightUntransformed`.
+True when `transform` can report an untransformed height. From a 2D CRS
+into one with heights, any supplied z is counted. From a CRS with
+heights or geocentric XYZ into a CRS with neither, a supplied nonzero z is counted.
+`inverse` applies these rules with source and target swapped. The
+per-point count is in `Outcome.heightUntransformed`. Use a destination
+with a height axis, such as `EPSG:2056+5728`, and check for its grid.
 
 Raises `ProjThreadError`.
 
