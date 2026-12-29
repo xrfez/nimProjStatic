@@ -320,7 +320,8 @@ exit 2
         removeDir(tmp)
 
     # Seen to fail when the Linux deterministic archive modifier is omitted.
-    test "Linux builds request deterministic archives":
+    # Seen to fail with PROJ_OBJECT_LIBRARIES_POSITION_INDEPENDENT_CODE omitted.
+    test "Linux builds request deterministic archives and PIC for PROJ resources":
       let tmp = expandFilename(createTempDir("nimProjStatic-", "-linux-archives"))
       try:
         standIns(tmp)
@@ -341,6 +342,8 @@ exit 2
             check archive & "APPEND=<CMAKE_AR> qD <TARGET> <LINK_FLAGS> <OBJECTS>" in
               flags
             check archive & "FINISH=<CMAKE_RANLIB> -D <TARGET>" in flags
+        let projFlags = readFile(tmp / "proj.configure").splitLines
+        check "-DPROJ_OBJECT_LIBRARIES_POSITION_INDEPENDENT_CODE=ON" in projFlags
       finally:
         removeDir(tmp)
 
@@ -596,7 +599,7 @@ exit 2
     # the compile succeeded with just that file missing.
     # Seen to fail with the Windows guide in the no-auto-build diagnostic.
     # Seen to fail with the refusal's old words, "no native PROJ build": the stale recipe cases.
-    # Seen to fail with RECIPE left at 4.
+    # Seen to fail with RECIPE left at 5.
     # Seen to fail with the geodesic.h check removed from either completion check:
     # --where reported complete, or an explicit directory compiled without the header.
     test "the compile-time stamp matches --stamp for each target":
@@ -628,7 +631,7 @@ esac
 
         let (stamp, stampCode) = run("--stamp " & target)
         require stampCode == 0
-        check stamp.value("recipe=") == "5"
+        check stamp.value("recipe=") == "6"
         let (windowsStamp, windowsCode) = run("--stamp windows-x86_64")
         require windowsCode == 0
         writeFile(finished, stamp)
@@ -699,30 +702,30 @@ esac
                 "native-build.md#running-it-yourself)",
             ],
           )
-        let recipe4 = stamp.replace("recipe=5", "recipe=4")
+        let recipe5 = stamp.replace("recipe=6", "recipe=5")
         add(
-          "recipe 4 refused",
-          recipe4,
+          "recipe 5 refused",
+          recipe5,
           fails = true,
           says = @["no finished build of this recipe for " & target],
         )
         add(
-          "recipe 4 refused in the default folder",
-          recipe4,
+          "recipe 5 refused in the default folder",
+          recipe5,
           override = false,
           fails = true,
           says = @["no finished build of this recipe for " & target],
         )
         add(
-          "recipe 4 refused for windows",
-          windowsStamp.replace("recipe=5", "recipe=4"),
+          "recipe 5 refused for windows",
+          windowsStamp.replace("recipe=6", "recipe=5"),
           flags = " -d:nimProjStaticNoAutoBuild --os:windows --cpu:amd64 --cc:clang",
           fails = true,
           says = @["no finished build of this recipe for windows-x86_64"],
         )
         add(
-          "recipe 4 rebuilt",
-          recipe4,
+          "recipe 5 rebuilt",
+          recipe5,
           flags = "",
           calls = "--where\n--quiet\n",
           says = @["a few minutes; downloads"],

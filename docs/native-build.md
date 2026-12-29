@@ -27,6 +27,8 @@ PROJ's CMake options:
 - `EMBED_PROJ_DATA_PATH=OFF`: no path of the building machine is compiled in.
 - `ENABLE_CURL=OFF`: no network code. `ENABLE_TIFF=ON`: GeoTIFF grids.
 - `BUILD_SHARED_LIBS=OFF`, `CMAKE_POSITION_INDEPENDENT_CODE=ON`, no apps, tests or examples.
+- `PROJ_OBJECT_LIBRARIES_POSITION_INDEPENDENT_CODE=ON`: PROJ sets PIC separately for the
+  object that holds the embedded database so it can be linked into a PIE or shared library.
 
 ## When it runs
 
@@ -156,7 +158,7 @@ Anyone can check an archive with the GitHub CLI: that this repository's workflow
 from `devel`, and that no byte has changed since.
 
 ```sh
-gh attestation verify nimProjStatic-native-9.9.0-r5-linux-x86_64.tar.gz \
+gh attestation verify nimProjStatic-native-9.9.0-r6-linux-x86_64.tar.gz \
   --repo xrfez/nimProjStatic \
   --signer-workflow xrfez/nimProjStatic/.github/workflows/native.yml \
   --source-ref refs/heads/devel

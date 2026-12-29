@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-- `build.sh` (recipe 5) also installs PROJ's `geodesic.h`. A PROJ build made by an earlier version
+- Native recipe 6 fixes linker errors for the embedded database in Linux PIE executables and shared libraries.
+- `build.sh` also installs PROJ's `geodesic.h`. A PROJ build made by an earlier version
   is built anew once, at the next compile, also in a folder named with `-d:nimProjStaticDir`. With
   `-d:nimProjStaticNoAutoBuild` it is refused until `build.sh` has run again; the message now says
   "no finished build of this recipe". Linux and Windows builds now produce byte-identical libraries

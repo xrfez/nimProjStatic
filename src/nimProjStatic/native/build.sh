@@ -45,7 +45,7 @@ exec 3>&1 # the real stdout, for the result lines when --quiet redirects the res
 # ----------------------------------------------------------------- pins --
 # Bump RECIPE when the way things are built changes (flags, options), so that
 # libraries built the old way are rebuilt.
-RECIPE=5
+RECIPE=6
 
 PROJ_VERSION=9.9.0
 PROJ_URLS="https://github.com/OSGeo/PROJ/releases/download/$PROJ_VERSION/proj-$PROJ_VERSION.tar.gz https://download.osgeo.org/proj/proj-$PROJ_VERSION.tar.gz"
@@ -558,10 +558,12 @@ cp "$work/tiffinst/lib/libtiff.a" "$out/lib/"
 # grid file from disk at all; the Nim code points every context at the embedded
 # database explicitly, so a proj.db elsewhere on the machine is never read.
 # EMBED_PROJ_DATA_PATH=OFF: no build-machine path is baked in. No network code.
+# proj_resources overrides the global CMake PIC setting with its own option.
 echo "== PROJ $PROJ_VERSION"
 cmake_configure "$proj_src" "$work/proj" -DCMAKE_BUILD_TYPE=Release \
   "-DCMAKE_INSTALL_PREFIX=$work/projinst" -DCMAKE_INSTALL_LIBDIR=lib \
   -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DBUILD_SHARED_LIBS=OFF \
+  -DPROJ_OBJECT_LIBRARIES_POSITION_INDEPENDENT_CODE=ON \
   -DEMBED_RESOURCE_FILES=ON -DUSE_ONLY_EMBEDDED_RESOURCE_FILES=OFF \
   -DEMBED_PROJ_DATA_PATH=OFF \
   -DENABLE_CURL=OFF -DENABLE_TIFF=ON -DBUILD_APPS=OFF -DBUILD_TESTING=OFF \
