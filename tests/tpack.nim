@@ -7,7 +7,8 @@
 ## The workflow: with `contents: write`, a tag trigger or a `gh release` step
 ## in native.yml, with `id-token: write` in the job `compare`, and with each
 ## condition of the job `attest` removed, and with a version name in place of the
-## checksum of an action or of the image.
+## checksum of an action or of the image, and with `ug-s` removed from pack.sh's
+## --mode (setgid folders).
 
 when defined(linux):
   import std/[assertions, os, osproc, strutils, tempfiles]
@@ -132,12 +133,13 @@ when defined(linux):
       for member in walkDirRec(copy, yieldFilter = {pcFile, pcDir}):
         discard ok(["touch", "-t", "203001020304.05", member])
       discard ok(["touch", "-t", "203001020304.05", copy])
+      discard ok(["chmod", "g+s", copy, copy / "include", copy / "lib"])
       discard ok(["chmod", "-R", "a-w", copy])
       let (movedOutput, movedCode) = pack(root, [target])
       discard ok(["chmod", "-R", "u+w", copy])
       doAssert movedCode == 0, movedOutput
       doAssert run(["cmp", "-s", archive, first])[1] == 0,
-        "packing a touched, read-only copy with stray files changed the archive bytes"
+        "packing a touched, read-only, setgid copy with stray files changed the archive bytes"
 
     block incomplete:
       for member in ["BUILD-INFO", "include/proj.h"]:

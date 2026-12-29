@@ -23,7 +23,7 @@ recipe=$(sed -n 's/^recipe=//p' "$dir/BUILD-INFO")
 archive=nimProjStatic-native-$version-r$recipe-$target.tar
 
 tar --format=gnu --mtime=@0 --owner=0 --group=0 --numeric-owner \
-  --mode='u=rwX,go=rX' --no-recursion --dereference --hard-dereference \
+  --mode='ug-s,u=rwX,go=rX' --no-recursion --dereference --hard-dereference \
   --transform="s|^LICENSE$|$target/LICENSE|;s|^THIRD-PARTY\.md$|$target/THIRD-PARTY.md|" \
   -cf "$archive" -C "${dir%/*}" "$target" "$target/BUILD-INFO" \
   -C "$here/.." LICENSE THIRD-PARTY.md -C "${dir%/*}" \
