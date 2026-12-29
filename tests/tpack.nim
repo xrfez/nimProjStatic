@@ -6,7 +6,8 @@
 ## stray headers or libraries packed with the named files.
 ## The workflow: with `contents: write`, a tag trigger or a `gh release` step
 ## in native.yml, with `id-token: write` in the job `compare`, and with each
-## condition of the job `attest` removed.
+## condition of the job `attest` removed, and with a version name in place of the
+## checksum of an action or of the image.
 
 when defined(linux):
   import std/[assertions, os, osproc, strutils, tempfiles]
@@ -53,6 +54,16 @@ when defined(linux):
       ]:
         doAssert condition in yaml[attest .. ^1],
           "the job `attest` of native.yml must ask for " & condition
+      for line in yaml.splitLines:
+        for (key, prefix, digits) in [
+          ("uses:", "@", 40), ("container:", "@sha256:", 64)
+        ]:
+          if key in line:
+            let
+              at = line.find(prefix)
+              pin = line.substr(at + prefix.len).split(' ')[0]
+            doAssert at >= 0 and pin.len == digits and pin.allCharsInSet(HexDigits),
+              "native.yml names a tool without its checksum: " & line.strip
 
     block usage:
       for args in [@[], @[""], @[target, "out"]]:

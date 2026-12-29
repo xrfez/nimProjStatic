@@ -106,9 +106,13 @@ The **Native archives** workflow builds `linux-x86_64`, `linux-aarch64`, and
 `windows-x86_64` twice each in separate jobs with fresh build directories and no shared
 cache. The Linux builds use AlmaLinux 8 on both architectures for its glibc 2.28 and
 GCC 8 libstdc++ baseline. Its CMake 3.26 meets PROJ's CMake 3.22.1 requirement, the
-GitHub Actions runtime supports glibc 2.28, and the image receives security updates
-through May 2029. The workflow keeps both archives as artifacts for each target and
+GitHub Actions runtime supports glibc 2.28, and the distribution receives security
+updates through May 2029. The workflow keeps both archives as artifacts for each target and
 requires the archives to match byte for byte. See the [AlmaLinux support schedule](https://wiki.almalinux.org/release-notes/).
+
+The workflow names each action by its full commit and the image by its digest, with the
+version in a comment. The packages `dnf` installs are not pinned. A maintainer raises the
+pins by hand with a new PROJ version.
 
 A push to `devel` that changes the workflow or `src/nimProjStatic/native/` runs it. When
 all comparisons pass, such a run also attests the first archive of each target (GitHub's
