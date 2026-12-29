@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fixed: a Linux shared library (`--app:lib`) that used PROJ at module level, such as
+  `let ctx = newProjContext()`, killed the program that loaded it (SIGSEGV).
 - Native recipe 6 fixes linker errors for the embedded database in Linux PIE executables and shared libraries.
 - `build.sh` also installs PROJ's `geodesic.h`. A PROJ build made by an earlier version
   is built anew once, at the next compile, also in a folder named with `-d:nimProjStaticDir`. With

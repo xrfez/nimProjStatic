@@ -85,6 +85,12 @@ const
       " " & quoteShell(libDir & "libsqlite3.a")
 
 {.passC: "-I" & quoteShell(nativeDir & "/include").}
+when defined(linux) and compileOption("app", "lib"):
+  # A shared library's module-level code runs from a constructor of Nim's, and
+  # constructors run in link order: libproj.a goes before Nim's objects so that
+  # PROJ's run first. -u draws its members in that early.
+  {.link: libDir & "libproj.a".}
+  {.passL: "-Wl,-u,proj_context_create".}
 # Order matters for a static link: PROJ, then what it uses.
 {.
   passL:
