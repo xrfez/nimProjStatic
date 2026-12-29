@@ -446,6 +446,7 @@ if [ "$target" = windows-x86_64 ]; then
   done
   tcc=$work/bin/zig-cc
   tar_=$work/bin/zig-ar
+  archive_d=
   cat > "$work/toolchain.cmake" <<EOF
 set(CMAKE_SYSTEM_NAME Windows)
 set(CMAKE_SYSTEM_PROCESSOR x86_64)
@@ -459,6 +460,8 @@ EOF
 else
   tcc=$CC
   tar_=ar
+  # The deterministic default differs across GNU binutils builds.
+  archive_d=D
   pic=-fPIC
 fi
 
@@ -479,6 +482,11 @@ cmake_configure() {
     set -- "-DCMAKE_TOOLCHAIN_FILE=$work/toolchain.cmake" "$@"
   else
     set -- "-DCMAKE_C_COMPILER=$CC" "-DCMAKE_CXX_COMPILER=$CXX" "$@"
+    for lang in C CXX; do
+      set -- "-DCMAKE_${lang}_ARCHIVE_CREATE=<CMAKE_AR> qc$archive_d <TARGET> <LINK_FLAGS> <OBJECTS>" \
+        "-DCMAKE_${lang}_ARCHIVE_APPEND=<CMAKE_AR> q$archive_d <TARGET> <LINK_FLAGS> <OBJECTS>" \
+        "-DCMAKE_${lang}_ARCHIVE_FINISH=<CMAKE_RANLIB> -$archive_d <TARGET>" "$@"
+    done
   fi
   if command -v ninja >/dev/null 2>&1; then
     set -- -G Ninja "$@"
@@ -502,7 +510,7 @@ cc_ -O2 -DSQLITE_THREADSAFE=1 -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_ENABLE_RTREE
   -DSQLITE_TEMP_STORE=3 -DSQLITE_OMIT_RANDOMNESS \
   $pic -c "$sqlite_src/sqlite3.c" -o "$work/sqlite/sqlite3.o"
 rm -f "$out/lib/libsqlite3.a"
-"$tar_" rcs "$out/lib/libsqlite3.a" "$work/sqlite/sqlite3.o"
+"$tar_" "rcs$archive_d" "$out/lib/libsqlite3.a" "$work/sqlite/sqlite3.o"
 cp "$sqlite_src/sqlite3.h" "$sqlite_src/sqlite3ext.h" "$out/include/"
 host_sqlite=$root/host/sqlite3-$SQLITE_VERSION
 if [ ! -x "$host_sqlite" ]; then
@@ -526,7 +534,7 @@ for c in adler32 compress crc32 deflate gzclose gzlib gzread gzwrite infback \
   cc_ -O2 $zlib_flags "-I$zlib_src" -c "$zlib_src/$c.c" -o "$work/zlib/$c.o"
 done
 rm -f "$out/lib/libz.a"
-"$tar_" rcs "$out/lib/libz.a" "$work/zlib"/*.o
+"$tar_" "rcs$archive_d" "$out/lib/libz.a" "$work/zlib"/*.o
 cp "$zlib_src/zlib.h" "$zlib_src/zconf.h" "$out/include/"
 
 # ----------------------------------------------------------------- tiff --

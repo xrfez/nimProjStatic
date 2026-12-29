@@ -70,6 +70,8 @@ case $1 in
     mkdir "${name%.tar.gz}"
     cd "${name%.tar.gz}"
     touch sqlite3.h sqlite3ext.h zlib.h zconf.h ;;
+  -S)
+    printf '%s\n' "$@" > "$STANDINS/${4##*/}.configure" ;;
   --build)
     case $2 in
       */proj)
@@ -86,7 +88,8 @@ esac
       "cc":
         "while [ $# -gt 1 ]; do [ \"$1\" = -o ] && : > \"$2\"; shift; done\nexit 0\n",
       "c++": "exit 1\n",
-      "ar": ": > \"$2\"\n",
+      "ar":
+        "printf '%s %s\\n' \"$1\" \"${2##*/}\" >> \"$STANDINS/ar-calls\"\n: > \"$2\"\n",
       "curl": "exit 1\n",
       "wget": "exit 1\n",
       "sleep": "echo poll >> \"$POLLS\"\nexec /bin/sleep 0.1\n",
@@ -313,6 +316,31 @@ exit 2
         let calls = readFile(tmp / "zig-calls")
         check "cc -target x86_64-windows-gnu -s " in calls
         check "c++ -target x86_64-windows-gnu -s " in calls
+      finally:
+        removeDir(tmp)
+
+    # Seen to fail when the Linux deterministic archive modifier is omitted.
+    test "Linux builds request deterministic archives":
+      let tmp = expandFilename(createTempDir("nimProjStatic-", "-linux-archives"))
+      try:
+        standIns(tmp)
+        writeFile(tmp / "go", "")
+        let build = "sh " & quoteShell(script) & " " & target
+        let (output, code) = execCmdEx(withStandIns(tmp, "linux", build, tmp / "build"))
+        checkpoint output
+        require code == 0
+        let calls = readFile(tmp / "ar-calls").splitLines
+        check "rcsD libsqlite3.a" in calls
+        check "rcsD libz.a" in calls
+        for library in ["tiff", "proj"]:
+          let flags = readFile(tmp / (library & ".configure")).splitLines
+          for language in ["C", "CXX"]:
+            let archive = "-DCMAKE_" & language & "_ARCHIVE_"
+            check archive & "CREATE=<CMAKE_AR> qcD <TARGET> <LINK_FLAGS> <OBJECTS>" in
+              flags
+            check archive & "APPEND=<CMAKE_AR> qD <TARGET> <LINK_FLAGS> <OBJECTS>" in
+              flags
+            check archive & "FINISH=<CMAKE_RANLIB> -D <TARGET>" in flags
       finally:
         removeDir(tmp)
 
