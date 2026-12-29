@@ -2,9 +2,9 @@
 
 ## Unreleased
 
-- Breaking: `isClean` is now false when a successful point supplies nonzero z from a CRS with
-  heights or geocentric XYZ into a CRS with neither. `heightUntransformed` counts these points in
-  `transform` and `inverse`.
+- Breaking: `heightUntransformed` counts successful points with nonzero z from a CRS with
+  heights or geocentric XYZ into a CRS with neither unless the operation keeps the same datum.
+  Counted points make `isClean` false in `transform` and `inverse`.
 - Compile with `-d:nimProjStaticFromSource` to require a source build, including over a
   finished archive marked `PREBUILT`.
 - When PROJ rejects bare digits, the CRS error keeps PROJ's reason and suggests `EPSG:N`.

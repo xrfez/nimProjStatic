@@ -333,7 +333,7 @@ suite "outcome":
     let o = strict.transform(xs, ys)
     check o.failed == 1 and o.outsideArea == 1 and xs[1] == Inf
 
-  test "a geocentric CRS computes Z, and a 2D destination has nowhere for height":
+  test "a geocentric CRS computes Z":
     # Its Z is computed from z, taken as the ellipsoidal height.
     let ctx = newProjContext()
     let t = ctx.newTransformer("EPSG:4326", "EPSG:4978")
@@ -342,16 +342,61 @@ suite "outcome":
     let b = t.transform(Coord(x: 0.0, y: 0.0, z: 100.0))
     check abs(b.x - a.x - 100.0) < 1e-6
     check t.lastOutcome.heightUntransformed == 0
-    let back = ctx.newTransformer("EPSG:4978", "EPSG:4326")
-    check back.heightUntransformed
-    let xyz = back.inverse(Coord(x: 10.0, y: 50.0, z: 100.0))
-    check back.lastOutcome.heightUntransformed == 0
-    discard back.transform(xyz)
-    check back.lastOutcome.heightUntransformed == 1
-    discard t.inverse(xyz)
-    check t.lastOutcome.heightUntransformed == 1
-    discard back.transform(b) # the supplied geocentric Z is zero
-    check back.lastOutcome.heightUntransformed == 0
+
+  test "GPS height is retained by a conversion on the same datum":
+    # Fails with the original dimension-only rule or without checking each
+    # step of a concatenated operation.
+    let ctx = newProjContext()
+    let gps = Coord(x: 8.2, y: 47.0, z: 1000.0)
+    let xyz = ctx.newTransformer("EPSG:4979", "EPSG:4978").transform(gps)
+    for (source, input) in [("EPSG:4979", gps), ("EPSG:4978", xyz)]:
+      for target in ["EPSG:4326", "EPSG:32632"]:
+        checkpoint source & " to " & target
+        let t = ctx.newTransformer(source, target)
+        let back = ctx.newTransformer(target, source, refuseOutsideArea = true)
+        check not t.heightUntransformed
+        template checkHeight(tr, convert: untyped) =
+          let p = tr.convert(input)
+          check abs(p.z - gps.z) < 1e-6
+          check tr.lastOutcome.heightUntransformed == 0
+          var xs = [input.x]
+          var ys = [input.y]
+          var zs = [input.z]
+          let o = tr.convert(xs, ys, zs)
+          check o.heightUntransformed == 0
+          check tr.lastOutcome == o
+          xs = [input.x]
+          ys = [input.y]
+          zs = [input.z]
+          var used: array[1, int16]
+          let timed = tr.convert(xs, ys, zs, [2025.0], used)
+          check timed.heightUntransformed == 0
+          check abs(zs[0] - gps.z) < 1e-6
+          if target == "EPSG:32632":
+            check timed.isClean
+
+        checkHeight(t, transform)
+        checkHeight(back, inverse)
+
+  test "geocentric height is counted when the operation changes datum":
+    # A chain can contain conversions and still change datum. Even a
+    # zero-shift transformation to a different datum is not a conversion.
+    let ctx = newProjContext()
+    let xyz = ctx.newTransformer("EPSG:4979", "EPSG:4978").transform(
+        Coord(x: 8.2, y: 47.0, z: 1000.0)
+      )
+    for target in ["EPSG:2056", "EPSG:4258"]:
+      checkpoint target
+      let t = ctx.newTransformer("EPSG:4978", target)
+      let back = ctx.newTransformer(target, "EPSG:4978")
+      check t.heightUntransformed
+      discard t.transform(xyz)
+      check t.lastOutcome.heightUntransformed == 1 and not t.lastOutcome.isClean
+      var xs = [xyz.x]
+      var ys = [xyz.y]
+      var zs = [xyz.z]
+      let o = back.inverse(xs, ys, zs)
+      check o.heightUntransformed == 1 and not o.isClean
     # Seen to fail when only the outer CRS type is checked for geocentric XYZ.
     let bound = ctx.newTransformer(
       "+proj=geocent +ellps=GRS80 +towgs84=1,2,3 +units=m +type=crs", "EPSG:4326"
@@ -359,6 +404,8 @@ suite "outcome":
     check bound.heightUntransformed
     discard bound.transform(xyz)
     check bound.lastOutcome.heightUntransformed == 1
+    discard bound.transform(Coord(x: 6_379_137.0))
+    check bound.lastOutcome.heightUntransformed == 0
 
   test "the world is unbounded, as PROJ has it":
     # A ballpark's area is the world; PROJ takes it for a latitude of 91 too.

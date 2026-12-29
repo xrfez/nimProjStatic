@@ -20,8 +20,10 @@
   (`ProjDefinitionError`).
 - **Heights.** From a 2D CRS into a CRS with heights, the supplied z passes through and
   `Outcome.heightUntransformed` counts the point. From a CRS with heights or geocentric XYZ
-  into a CRS with neither, the count includes each successful point with nonzero input z. Any counted
-  point makes `isClean` false. Between two 2D CRS, z is carried along without a warning. Arrays
+  into a CRS with neither, the count includes each successful point with nonzero input z
+  unless the operation keeps the same datum. Any counted point makes `isClean` false.
+  GPS coordinates converted to WGS 84 / UTM keep their ellipsoidal height. Between two 2D CRS,
+  z is carried along without a warning. Arrays
   without `zs` supply no height. Use a destination with a height axis, such as the compound
   `EPSG:2056+5728`, and check that its required grid is available. A vertical CRS on its own
   is refused (`ProjAxisError`) unless `allowOtherAxes = true`.

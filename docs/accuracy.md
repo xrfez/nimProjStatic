@@ -33,7 +33,7 @@ Every array transform returns an `Outcome`; a point transform records one (`last
 | `farOutsideCrs` | of `outsideCrs`, those further outside than the area is wide (west, east) or high (south, north) |
 | `furthestOutsideCrs` | not a count: about how many metres outside its CRS's area the furthest point of `outsideCrs` is; 0 when none is outside |
 | `noEpoch` | through a time-dependent operation, with no epoch given (`Coord.t`, `epoch`, `epochs`) |
-| `heightUntransformed` | successful transforms with z supplied from a 2D CRS into a CRS with heights, or with nonzero z supplied from a CRS with heights or geocentric XYZ into a CRS with neither (`Transformer.heightUntransformed`) |
+| `heightUntransformed` | successful points with z supplied from 2D into a CRS with heights, or nonzero z from heights or geocentric XYZ into 2D unless the datum stays the same |
 | `unknownAccuracy` | through an operation whose accuracy is not stated |
 | `worstAccuracy` | the worst stated accuracy, in metres, of the operations used |
 | `operation`, `mixed` | not counts: the index in `candidates` of the operation every transformed point used; -1 when none was transformed or they used more than one (`mixed`); -2 for an operation not among the candidates (not seen) |
