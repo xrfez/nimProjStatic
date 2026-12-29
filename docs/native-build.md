@@ -110,7 +110,8 @@ cache. The Linux builds use AlmaLinux 8 on both architectures for its glibc 2.28
 GCC 8 libstdc++ baseline. Its CMake 3.26 meets PROJ's CMake 3.22.1 requirement, the
 GitHub Actions runtime supports glibc 2.28, and the distribution receives security
 updates through May 2029. The workflow keeps both archives as artifacts for each target and
-requires the archives to match byte for byte. See the [AlmaLinux support schedule](https://wiki.almalinux.org/release-notes/).
+requires the archives to match byte for byte. Before uploading each Linux archive, it links and
+runs a PIE that transforms a point with the embedded database. See the [AlmaLinux support schedule](https://wiki.almalinux.org/release-notes/).
 
 The workflow names each action by its full commit and the image by its digest, with the
 version in a comment. The packages `dnf` installs are not pinned. A maintainer raises the
