@@ -8,10 +8,10 @@ release (named with each), not restated.
 The native build (`src/nimProjStatic/native/build.sh`) downloads these releases, checks
 their SHA-256, and compiles them; this repository does not contain them.
 
-## PROJ 9.9.0
+## PROJ 9.9.1
 
 <https://proj.org>, the coordinate transformation engine and its database.
-From `COPYING` in `proj-9.9.0.tar.gz`:
+From `COPYING` in `proj-9.9.1.tar.gz`:
 
 ```text
 
@@ -50,7 +50,7 @@ Copyright information can be found in source files.
  DEALINGS IN THE SOFTWARE.
 ```
 
-PROJ 9.9.0 compiles in its own copy of JSON for Modern C++ (nlohmann/json
+PROJ 9.9.1 compiles in its own copy of JSON for Modern C++ (nlohmann/json
 3.9.1). From `include/proj/internal/vendor/nlohmann/json.hpp`:
 
 ```text
@@ -79,7 +79,7 @@ SOFTWARE.
 
 ### Other components inside `libproj.a`
 
-Found by searching the PROJ 9.9.0 source tree for licence headers (`SPDX-License-Identifier`,
+Found by searching the PROJ 9.9.1 source tree for licence headers (`SPDX-License-Identifier`,
 "Licensed under", "Permission is hereby granted", "Copyright"); the files are named so the
 text can be checked against the release. Everything else in the library is PROJ's own code
 under the MIT terms of `COPYING` above.
@@ -346,8 +346,8 @@ From <https://www.apache.org/licenses/LICENSE-2.0.txt>:
 ## EPSG Geodetic Parameter Dataset
 
 The PROJ database (`proj.db`) embedded in every program built with this library
-contains the EPSG Geodetic Parameter Dataset (EPSG Dataset), version v13.102
-(2026-08-27; `data/sql/metadata.sql` of the PROJ 9.9.0 release, also returned by
+contains the EPSG Geodetic Parameter Dataset (EPSG Dataset), version v13.108
+(2026-11-30; `data/sql/metadata.sql` of the PROJ 9.9.1 release, also returned by
 `databaseMetadata("EPSG.VERSION")`).
 
 **The EPSG Dataset is owned by IOGP (the International Association of Oil and Gas
@@ -397,10 +397,10 @@ The other registries in `proj.db`, ESRI's names and definitions ("ArcGIS Pro 3.6
 `data/sql/ignf.sql`), are part of the same PROJ release; it states no terms for them
 beyond its `COPYING` above.
 
-## SQLite 3.54.1
+## SQLite 3.55.0
 
 <https://sqlite.org>, the database engine PROJ reads `proj.db` with. Public
-domain. From `sqlite3.c` in `sqlite-amalgamation-3540100.zip`:
+domain. From `sqlite3.c` in `sqlite-amalgamation-3550000.zip`:
 
 ```text
 ** The author disclaims copyright to this source code.  In place of
@@ -411,10 +411,10 @@ domain. From `sqlite3.c` in `sqlite-amalgamation-3540100.zip`:
 **    May you share freely, never taking more than you give.
 ```
 
-## libtiff 4.7.1
+## libtiff 4.7.2
 
 <https://libtiff.gitlab.io/libtiff/>, used by PROJ to read GeoTIFF grid files
-(built with the deflate codec only). From `LICENSE.md` in `tiff-4.7.1.tar.gz`:
+(built with the deflate codec only). From `LICENSE.md` in `tiff-4.7.2.tar.gz`:
 
 ```text
 # LibTIFF license
@@ -468,15 +468,15 @@ IMPLIED WARRANTIES, INCLUDING, WITHOUT LIMITATION, THE IMPLIED
 WARRANTIES OF MERCHANTIBILITY AND FITNESS FOR A PARTICULAR PURPOSE.
 ```
 
-## zlib 1.3.1
+## zlib 1.4
 
 <https://zlib.net>, the deflate codec libtiff uses. From `LICENSE` in
-`zlib-1.3.1.tar.gz`:
+`zlib-1.4.tar.gz`:
 
 ```text
 Copyright notice:
 
- (C) 1995-2022 Jean-loup Gailly and Mark Adler
+ (C) 1995-2026 Jean-loup Gailly and Mark Adler
 
   This software is provided 'as-is', without any express or implied
   warranty.  In no event will the authors be held liable for any damages

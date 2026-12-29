@@ -49,25 +49,25 @@ exec 3>&1 # the real stdout, for the result lines when --quiet redirects the res
 # ----------------------------------------------------------------- pins --
 # Bump RECIPE when the way things are built changes (flags, options),
 # or a pin changes, so that libraries built the old way are rebuilt.
-RECIPE=6
+RECIPE=7
 
-PROJ_VERSION=9.9.0
+PROJ_VERSION=9.9.1
 PROJ_URLS="https://github.com/OSGeo/PROJ/releases/download/$PROJ_VERSION/proj-$PROJ_VERSION.tar.gz https://download.osgeo.org/proj/proj-$PROJ_VERSION.tar.gz"
-PROJ_SHA256=791a0610547eeabb17006cfd49cdbd2034f3240f47ed5e88a1031811f4e2bcf3
+PROJ_SHA256=26b62002f5ab5c8b0ea77172b7dcff32e01a69b080e473f3a3b8bf2de5e23fc6
 
-SQLITE_VERSION=3.54.1
-SQLITE_ID=3540100
+SQLITE_VERSION=3.55.0
+SQLITE_ID=3550000
 SQLITE_URLS="https://www.sqlite.org/2026/sqlite-amalgamation-$SQLITE_ID.zip https://www2.sqlite.org/2026/sqlite-amalgamation-$SQLITE_ID.zip https://www3.sqlite.org/2026/sqlite-amalgamation-$SQLITE_ID.zip"
-SQLITE_SHA256=0a9c8e34352dad46006aa82836d5383bff9dc6bc9ce5a60553c05aa30e6ad1f9
+SQLITE_SHA256=c3408626159420e3096ff78825648787eb92e3e1250ecbae1ea096cfeb1fd782
 
-ZLIB_VERSION=1.3.1
-ZLIB_URLS="https://github.com/madler/zlib/releases/download/v$ZLIB_VERSION/zlib-$ZLIB_VERSION.tar.gz https://zlib.net/fossils/zlib-$ZLIB_VERSION.tar.gz"
-ZLIB_SHA256=9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23
+ZLIB_VERSION=1.4
+ZLIB_URLS="https://github.com/madler/zlib/releases/download/v$ZLIB_VERSION/zlib-$ZLIB_VERSION.tar.gz https://zlib.net/zlib-$ZLIB_VERSION.tar.gz https://zlib.net/fossils/zlib-$ZLIB_VERSION.tar.gz"
+ZLIB_SHA256=02dd159783677a749c04adbdd02b55b8a2bcc7e054f51b76b549199a916ad584
 
-TIFF_VERSION=4.7.1
+TIFF_VERSION=4.7.2
 # libtiff has one official download site (its GitLab releases link to it).
 TIFF_URLS="https://download.osgeo.org/libtiff/tiff-$TIFF_VERSION.tar.gz"
-TIFF_SHA256=f698d94f3103da8ca7438d84e0344e453fe0ba3b7486e04c5bf7a9a3fabe9b69
+TIFF_SHA256=672bd7d10aee4606171afb864f3570b83340f6a33e2c186dc0512f7145ffdf6a
 
 # Published archives are immutable. Add checksums only after the files are uploaded.
 GLIBC_MIN=28 # glibc 2.x baseline of the Linux image in native.yml

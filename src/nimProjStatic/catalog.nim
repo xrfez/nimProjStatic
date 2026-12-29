@@ -44,7 +44,7 @@ proc crsCatalog*(
   ##
   ## The list is plain data, safe to keep and to sort or filter by name; make
   ## the CRS itself with `ctx.newCrs(info.id)`. Kinds are filtered here, after
-  ## PROJ's list is read, which takes about 70 ms (release build, EPSG v13.102)
+  ## PROJ's list is read, which takes about 90 ms (release build, EPSG v13.108)
   ## whatever `kinds` is; build the list once and keep it. Raises
   ## `ProjError` when PROJ cannot read its database, and `ProjThreadError` on
   ## another thread than the context's.
@@ -146,8 +146,8 @@ proc findCrs*(
   ## It lists and never chooses: the list may hold systems that differ in
   ## unit, datum or axes. Make the one chosen with `ctx.newCrs(info.id)`.
   ##
-  ## Every call reads the whole list: a call takes about 70 ms (release build,
-  ## EPSG v13.102). To search at each keystroke, keep the list of `crsCatalog`
+  ## Every call reads the whole list: a call takes about 90 ms (release build,
+  ## EPSG v13.108). To search at each keystroke, keep the list of `crsCatalog`
   ## and filter that.
   ##
   ## Raises `ValueError` when `words` is blank and there is no `place`, or when

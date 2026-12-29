@@ -165,7 +165,7 @@ suite "scale factors":
     check abs(f.convergence) < 1e-9
 
   test "PROJ's own test values":
-    # PROJ 9.9.0, test/unit/gie_self_tests.cpp, TEST(gie, proj_factors).
+    # PROJ 9.9.1, test/unit/gie_self_tests.cpp, TEST(gie, proj_factors).
     let feet = ctx.newCrs(
       "+proj=tmerc +lat_0=31 +lon_0=-110.166666666667 +k=0.9999 " &
         "+x_0=213360 +y_0=0 +ellps=GRS80 +units=ft +type=crs"

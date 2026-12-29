@@ -27,7 +27,7 @@ doAssert t.isBestAnywhere # no missing grid file would do better
 
 Why this one:
 
-- PROJ 9.9.0 and EPSG dataset v13.102, fixed when you compile, not what the machine has.
+- PROJ 9.9.1 and EPSG dataset v13.108, fixed when you compile, not what the machine has.
 - Grids are read only from folders you name; no system PROJ data is read.
 - x is east and y north; a CRS for which that is false is refused unless you allow it.
 - It says when a result is coarse: NAD27 to NAD83 in Texas without `us_noaa_conus.tif` is
@@ -40,7 +40,7 @@ other than Linux (x86-64, aarch64) and Windows (x86-64, [cross-built](docs/guide
 Cost:
 
 - The first compile takes minutes and needs CMake, a C++ compiler and a network connection.
-- About 17 MB is added to the program.
+- About 17 MiB is added to the program.
 
 ## Install
 

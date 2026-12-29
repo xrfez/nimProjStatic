@@ -10,7 +10,7 @@ proc sqlite3_libversion_number(): cint {.importc, cdecl.}
 proc sqlite3_libversion(): cstring {.importc, cdecl.}
 
 const MinSqliteVersion* = 3011000
-  ## PROJ 9.9.0's minimum: `find_package(SQLite3 3.11 REQUIRED)` in its
+  ## PROJ 9.9.1's minimum: `find_package(SQLite3 3.11 REQUIRED)` in its
   ## CMakeLists.txt, and "at least 3.11 should be used" in
   ## `SQLiteHandle::open` (src/iso19111/factory.cpp).
 
@@ -25,7 +25,7 @@ proc sqliteProblem*(): string =
   ## SQLite starts), which `sqlite3_threadsafe` does not report and which
   ## makes PROJ's use from several threads unsafe; and the compile options
   ## of the program's SQLite beyond these two (none else matters to PROJ
-  ## 9.9.0, which uses no R*Tree, so `SQLITE_ENABLE_RTREE` is not needed).
+  ## 9.9.1, which uses no R*Tree, so `SQLITE_ENABLE_RTREE` is not needed).
   ## Nor does that SQLite get this package's SQLITE_TEMP_STORE=3: it may keep
   ## temporary data in its temporary directory.
   if sqlite3_threadsafe() == 0:

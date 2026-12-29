@@ -10,6 +10,7 @@
 ## checksum of an action or of the image, and with `ug-s` removed from pack.sh's
 ## --mode (setgid folders).
 ## Seen to fail when the native.yml build command omits `--from-source`.
+## Seen to fail with the checkout's old build selected despite a build-root override.
 
 when defined(linux):
   import std/[assertions, os, osproc, strutils, tempfiles]
@@ -20,7 +21,13 @@ when defined(linux):
       native = repo / "src" / "nimProjStatic" / "native"
       script = native / "pack.sh"
       target = when defined(arm64): "linux-aarch64" else: "linux-x86_64"
-      linked = repo / "build" / target
+      buildRootOverride = getEnv("NIMPROJSTATIC_BUILD_ROOT")
+      nativeRoot =
+        if buildRootOverride.len > 0:
+          buildRootOverride
+        else:
+          repo / "build"
+      built = nativeRoot / target
       tmp = createTempDir("tpack-", "")
       root = tmp / "other build"
       copy = root / target
@@ -77,7 +84,7 @@ when defined(linux):
           "invalid arguments accepted: " & output
 
     var version, recipe: string
-    for line in lines(linked / "BUILD-INFO"):
+    for line in lines(built / "BUILD-INFO"):
       if line.startsWith("proj="):
         version = line.substr("proj=".len)
       elif line.startsWith("recipe="):
@@ -86,7 +93,7 @@ when defined(linux):
       "nimProjStatic-native-" & version & "-r" & recipe & "-" & target & ".tar.gz"
 
     block contents:
-      let (output, code) = pack(repo / "build", [target])
+      let (output, code) = pack(nativeRoot, [target])
       doAssert code == 0, output
       doAssert ok(["sha256sum", archive]) in output, "archive hash missing from output"
       doAssert $getFileSize(tmp / archive) & " bytes" in output,
@@ -118,20 +125,20 @@ when defined(linux):
           readFile(repo / name).strip(), name & " differs from the repository copy"
       # pack.sh and the list above name the files: build.sh may come to install more.
       for folder in ["include", "lib"]:
-        for file in walkDir(linked / folder, relative = true):
+        for file in walkDir(built / folder, relative = true):
           doAssert target / folder / file.path in members,
             "name " & folder & "/" & file.path & " in pack.sh and here"
 
     block reproducible:
       let first = "first.tar.gz"
       moveFile(tmp / archive, tmp / first)
-      let (output, code) = pack(repo / "build", [target])
+      let (output, code) = pack(nativeRoot, [target])
       doAssert code == 0, output
       doAssert run(["cmp", "-s", archive, first])[1] == 0,
         "repacking changed the archive bytes"
 
       removeFile(tmp / archive)
-      copyDir(linked, copy)
+      copyDir(built, copy)
       for stray in ["build.log", "lib/stray.o", "include/stray.h"]:
         writeFile(copy / stray, "not part of the package")
       for member in walkDirRec(copy, yieldFilter = {pcFile, pcDir}):

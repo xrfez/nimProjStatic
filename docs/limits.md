@@ -63,14 +63,14 @@
   none can be given in the wrong CRS. `isBestAnywhere` needs no point either.
 - **Codes.** A CRS without an identifier is never given one. `getEpsgMatches`
   [suggests EPSG codes](guide/find-a-crs.md#a-crs-without-a-code) for you to check.
-- **Database.** PROJ 9.9.0 with EPSG dataset v13.102, fixed when you compile. A newer code
+- **Database.** PROJ 9.9.1 with EPSG dataset v13.108, fixed when you compile. A newer code
   needs a newer version of this package. `ctx.databaseMetadata("EPSG.VERSION")` tells which
   you have.
 
 ## What a program gets
 
-- About 17 MB added to the executable (16.8 MB stripped on Linux, 16.9 MB on Windows),
-  mostly the embedded database.
+- About 17 MiB added to an executable that makes and uses a transformer (16.9 MiB in a
+  stripped Linux release build, 16.4 MiB on Windows), mostly the embedded database.
 - Run-time dependencies on Linux: libstdc++, libm, libgcc_s and libc only.
 - PROJ opens no file but the grid files below the directories you give (a link there only to
   a place that is below one of them too) and its own small files compiled into the library

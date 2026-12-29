@@ -116,7 +116,7 @@ esac
     writeFile(
       program,
       "import nimProjStatic/private/nativebuild\n" & "const native = resolveNative(" &
-        script.escape & ", " & target.escape & ", \"9.9.0\")\n" &
+        script.escape & ", " & target.escape & ", \"9.9.1\")\n" &
         "static: echo \"dir=\", native.dir, \"\\nerror=\", native.error\n",
     )
     quoteShell(getCurrentCompilerExe()) &
@@ -320,7 +320,7 @@ suite "the native build script":
           check code == 0
           check "removing the lock" in o
           check not dirExists(root / "build.lock")
-          check fileExists(root / "downloads" / "proj-9.9.0.tar.gz")
+          check fileExists(root / "downloads" / "proj-9.9.1.tar.gz")
         finally:
           removeDir(root)
 
@@ -391,7 +391,7 @@ fi
         check dirExists(root / "build.lock")
         removeDir(root / "build.lock")
         check p.waitForExit() == 0
-        check fileExists(root / "downloads" / "tiff-4.7.1.tar.gz")
+        check fileExists(root / "downloads" / "tiff-4.7.2.tar.gz")
         p.close()
       finally:
         removeDir(root)
@@ -769,7 +769,7 @@ exec /bin/mv "$@"
         checkpoint o
         check code == 0
         check "not found" notin o
-        check fileExists(root / "downloads" / "zlib-1.3.1.tar.gz")
+        check fileExists(root / "downloads" / "zlib-1.4.tar.gz")
       finally:
         removeDir(tools)
         removeDir(root)
@@ -812,7 +812,7 @@ exec /bin/mv "$@"
     # Seen to fail with the root skip disabled: the cache log was missing and the
     # compiler named the package log instead.
     test "the compiler names the log written by a first build":
-      const version = "9.9.0"
+      const version = "9.9.1"
       let tmp = createTempDir("nimProjStatic-", "-log")
       try:
         let tools = tmp / "bin"
@@ -972,7 +972,7 @@ exec /bin/mv "$@"
     # the compile succeeded with just that file missing.
     # Seen to fail with the Windows guide in the no-auto-build diagnostic.
     # Seen to fail with the refusal's old words, "no native PROJ build": the stale recipe cases.
-    # Seen to fail with RECIPE left at 5.
+    # Seen to fail with RECIPE left at 6.
     # Seen to fail with the geodesic.h check removed from either completion check:
     # --where reported complete, or an explicit directory compiled without the header.
     test "the compile-time stamp matches --stamp for each target":
@@ -1004,7 +1004,7 @@ esac
 
         let (stamp, stampCode) = run("--stamp " & target)
         require stampCode == 0
-        check stamp.value("recipe=") == "6"
+        check stamp.value("recipe=") == "7"
         let (windowsStamp, windowsCode) = run("--stamp windows-x86_64")
         require windowsCode == 0
         writeFile(finished, stamp)
@@ -1075,30 +1075,30 @@ esac
                 "native-build.md#running-it-yourself)",
             ],
           )
-        let recipe5 = stamp.replace("recipe=6", "recipe=5")
+        let recipe6 = stamp.replace("recipe=7", "recipe=6")
         add(
-          "recipe 5 refused",
-          recipe5,
+          "recipe 6 refused",
+          recipe6,
           fails = true,
           says = @["no finished build of this recipe for " & target],
         )
         add(
-          "recipe 5 refused in the default folder",
-          recipe5,
+          "recipe 6 refused in the default folder",
+          recipe6,
           override = false,
           fails = true,
           says = @["no finished build of this recipe for " & target],
         )
         add(
-          "recipe 5 refused for windows",
-          windowsStamp.replace("recipe=6", "recipe=5"),
+          "recipe 6 refused for windows",
+          windowsStamp.replace("recipe=7", "recipe=6"),
           flags = " -d:nimProjStaticNoAutoBuild --os:windows --cpu:amd64 --cc:clang",
           fails = true,
           says = @["no finished build of this recipe for windows-x86_64"],
         )
         add(
-          "recipe 5 rebuilt",
-          recipe5,
+          "recipe 6 rebuilt",
+          recipe6,
           flags = "",
           calls = "--where\n--quiet\n",
           says = @["a few minutes; downloads"],
@@ -1369,7 +1369,7 @@ esac
         writeFile(
           program,
           "import nimProjStatic/private/nativebuild\n" & "const native = resolveNative(" &
-            copiedScript.escape & ", " & target.escape & ", \"9.9.0\")\n" &
+            copiedScript.escape & ", " & target.escape & ", \"9.9.1\")\n" &
             "{.error: native.error.}\n",
         )
         proc compile(cache, buildRoot, flags: string): string =

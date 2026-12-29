@@ -5,10 +5,10 @@ copies their headers:
 
 | Library | Version | How |
 |---|---|---|
-| `libsqlite3.a` | SQLite 3.54.1 | the amalgamation, `-DSQLITE_THREADSAFE=1 -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_ENABLE_RTREE -DSQLITE_TEMP_STORE=3 -DSQLITE_OMIT_RANDOMNESS` (temporary data in memory, so no temporary directory is looked for; no `/dev/urandom`, whose seed only names temporary files and feeds `random()`) |
-| `libz.a` | zlib 1.3.1 | its 15 sources compiled directly (zlib's CMake fails under zig's resource compiler) |
-| `libtiff.a` | libtiff 4.7.1 | CMake, the deflate codec only, no tools |
-| `libproj.a` | PROJ 9.9.0 | CMake, see below |
+| `libsqlite3.a` | SQLite 3.55.0 | the amalgamation, `-DSQLITE_THREADSAFE=1 -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_ENABLE_RTREE -DSQLITE_TEMP_STORE=3 -DSQLITE_OMIT_RANDOMNESS` (temporary data in memory, so no temporary directory is looked for; no `/dev/urandom`, whose seed only names temporary files and feeds `random()`) |
+| `libz.a` | zlib 1.4 | its 15 sources compiled directly (zlib's CMake fails under zig's resource compiler) |
+| `libtiff.a` | libtiff 4.7.2 | CMake, the deflate codec only, no tools |
+| `libproj.a` | PROJ 9.9.1 | CMake, see below |
 
 Each archive is downloaded once into `build/downloads/` and must match the SHA-256 pinned in
 the script; a mismatch is refused and the next URL tried. An unpacked source tree is reused
@@ -159,7 +159,7 @@ Anyone can check an archive with the GitHub CLI: that this repository's workflow
 from `devel`, and that no byte has changed since.
 
 ```sh
-gh attestation verify nimProjStatic-native-9.9.0-r6-linux-x86_64.tar.gz \
+gh attestation verify nimProjStatic-native-9.9.1-r7-linux-x86_64.tar.gz \
   --repo xrfez/nimProjStatic \
   --signer-workflow xrfez/nimProjStatic/.github/workflows/native.yml \
   --source-ref refs/heads/devel
@@ -221,13 +221,13 @@ must be thread-safe (`SQLITE_THREADSAFE=1` or `2`; PROJ opens its database with
 not suit PROJ, or `""`. With this define, `newProjContext` calls it first and raises
 `ProjError` carrying that reason when it is not empty, before PROJ opens its database (a
 SQLite built with `SQLITE_THREADSAFE=0` would otherwise be used by several threads). The
-check is two calls into SQLite (about 4 ns, against about 8 ms for the context itself) and is
+check is two calls into SQLite (about 6 ns, against about 9 ms for the context itself) and is
 made on every call, not cached; without the define it is compiled out, as the bundled SQLite
 is known to suit PROJ.
 
 What the check cannot see: a program that switches its SQLite to single-thread mode at run
 time (`sqlite3_config(SQLITE_CONFIG_SINGLETHREAD)`), which `sqlite3_threadsafe()` does not
-report; and the program's other compile options. PROJ 9.9.0 needs none of them (it uses no
+report; and the program's other compile options. PROJ 9.9.1 needs none of them (it uses no
 R*Tree, so `SQLITE_ENABLE_RTREE` is not required), but that SQLite does not get the bundled
 one's `SQLITE_TEMP_STORE=3` and `SQLITE_OMIT_RANDOMNESS`: it may use its temporary
 directory and read `/dev/urandom`.
@@ -238,19 +238,15 @@ native build's source folder into a program, once thread-safe and once with
 
 ## Where each checksum comes from
 
-The pins in `build.sh` are SHA-256 of the archives as first downloaded by the author of this
-package, then compared with what the upstream publishes:
+The pins in `build.sh` record the archives' SHA-256 hashes. The comparisons below were made
+on 2026-12-29.
 
 | Archive | SHA-256 pinned | Compared with |
 |---|---|---|
-| `proj-9.9.0.tar.gz` | `791a0610...e2bcf3` | The release asset on GitHub (the pinned copy) and `download.osgeo.org/proj/` give the same SHA-256. The folder also has `proj-9.9.0.tar.gz.md5` (`50ed234d73d68f7bf4378e9a020a40a7`), which the file matches: MD5 only, and on the same host as the file. No signature is published. |
-| `sqlite-amalgamation-3540100.zip` | `0a9c8e34...30ad1f9` | `www.sqlite.org/download.html` publishes SHA3-256, not SHA-256: `92281c86e2957f9b9305890f9ac04204caa7b677cc868dc326d942689df28e30`; the downloaded file's SHA3-256 (computed with Python's `hashlib`) is the same. The SHA-256 pinned here is therefore our own computation of a file whose SHA3-256 the upstream confirms. |
-| `zlib-1.3.1.tar.gz` | `9a93b2b7...72df23` | The GitHub release asset (pinned) and `zlib.net/fossils/zlib-1.3.1.tar.gz` give the same SHA-256. The release also has a detached signature (`.asc`, GPG), not verified here: no `gpg` on the build machine. zlib.net's front page now lists only zlib 1.4 with its hashes, so it no longer states one for 1.3.1. |
-| `tiff-4.7.1.tar.gz` | `f698d94f...fe9b69` | Downloaded twice from `download.osgeo.org/libtiff/` (the second time on 2026-11-29, after 502 errors and stalled transfers), both with this SHA-256. The folder has `tiff-4.7.1.tar.gz.sig` (GPG), not verified (no `gpg`, and the signing key is not in hand); the release page on libtiff.gitlab.io lists no checksum. So this one is "our first download, repeated", and no upstream checksum. |
-
-The sources' comparison dates are 2026-11-29. A pin that is only ours (libtiff) is no weaker
-than the others against corruption in transit, which the SHA-256 check does catch, but it
-does not prove that the upstream site served what its maintainers released.
+| `proj-9.9.1.tar.gz` | `26b62002...e23fc6` | The GitHub release asset and `download.osgeo.org/proj/` give the same SHA-256. |
+| `sqlite-amalgamation-3550000.zip` | `c3408626...fd782` | The archive's SHA3-256 matches `www.sqlite.org/download.html` (`d1ae05ff834bde94ce8d795034d3727ea12fae09711b96703539ba580b824214`). |
+| `zlib-1.4.tar.gz` | `02dd1597...ad584` | The archive's SHA-256 matches `zlib.net`. |
+| `tiff-4.7.2.tar.gz` | `672bd7d1...fdf6a` | SHA-256 computed from the archive served by `download.osgeo.org/libtiff/`. |
 
 ## The result
 

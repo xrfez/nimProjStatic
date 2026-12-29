@@ -10,6 +10,7 @@
 ## bound parts kept, the base or a compound's parts not destroyed, a refused
 ## base's error dropped; `isEquivalentTo` made to ignore the order of projected
 ## axes.
+## The ties test failed with the EPSG v13.102 list, which lacked EPSG:23914.
 
 import std/[algorithm, sequtils, strutils, typedthreads, unittest]
 import nimProjStatic
@@ -130,10 +131,11 @@ suite "identify":
     check crs(crs("EPSG:2277").toWkt).matches == @[("EPSG:2277", 100)]
 
   test "ties are all there, in PROJ's order":
+    # EPSG v13.108 added NATRF2022e2020 / UTM zone 14N (EPSG:23914).
     var expected: seq[(string, int)]
     for code in [
       6369, 4487, 26914, 6343, 3158, 22214, 22314, 22414, 22614, 22714, 22814, 3744,
-      3721, 31968,
+      3721, 23914, 31968,
     ]:
       expected.add ("EPSG:" & $code, 70)
     check crs(noDatum).matches == expected

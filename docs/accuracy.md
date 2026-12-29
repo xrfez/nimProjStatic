@@ -168,11 +168,12 @@ Both use the area of interest passed to `newTransformer` and the same spatial cr
 transformer; grids added to the context later need a new transformer. The full search looks for
 grids in the folders the context had when the transformer was made, whenever it runs.
 
-The full search is the expensive one: making a transformer from EPSG:4979 (WGS 84, 3D) to
-EPSG:9518 (WGS 84 + EGM2008 height) takes 0.12 s, and its first report 3.6 s more (PROJ
-combines every geoid model it knows; release build, EPSG v13.102); NAD27 to NAD83, 0.25 s and
-0.13 s; WGS 84 to UTM, 0.03 s and 0.02 s. Writing the pipelines of the candidates costs 6 to
-9 ms.
+Making a transformer from EPSG:4979 (WGS 84, 3D) to EPSG:9518 (WGS 84 + EGM2008 height)
+takes 0.25 s of CPU time. Its first report takes another 6.7 s as PROJ combines every geoid
+model it knows. Creation and the first report take 0.43 s and 0.21 s for NAD27 to NAD83,
+and 0.05 s and 0.03 s for WGS 84 to UTM zone 14N. These are medians from a Linux x86-64
+release build with EPSG v13.108. Writing the candidate pipelines took about 12 ms for the
+height transformation and 20 ms for NAD27 to NAD83.
 
 ## How PROJ picks per point
 

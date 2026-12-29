@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Native recipe 7 bundles PROJ 9.9.1, EPSG v13.108 (2026-11-30), SQLite 3.55.0,
+  zlib 1.4 and libtiff 4.7.2. The new EPSG dataset adds CRSs such as EPSG:23914
+  (NATRF2022e2020 / UTM zone 14N) and updates the available operations.
+  PROJ fixes axis handling for engineering and derived projected CRSs and operation selection
+  between compound CRSs with the same vertical datum and different units. The zlib, libtiff
+  and PROJ updates fix memory errors when reading damaged or hostile files.
 - Fixed: a Linux shared library (`--app:lib`) that used PROJ at module level, such as
   `let ctx = newProjContext()`, killed the program that loaded it (SIGSEGV).
 - Native recipe 6 fixes linker errors for the embedded database in Linux PIE executables and shared libraries.

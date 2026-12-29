@@ -224,7 +224,13 @@ proc checkAlone(tmp: string) =
     doAssert not accepts(tmp, grid.substr(0, n - 1)), $n & " bytes accepted"
   doAssert not accepts(tmp, grid.substr(0, grid.len - 2))
   # PROJ's own test grids (BigTIFF, big-endian, tiles, sub-grids, overviews).
-  let projTests = testsDir.parentDir / "build" / "src" / "proj-9.9.0" / "data" / "tests"
+  let buildRootOverride = getEnv("NIMPROJSTATIC_BUILD_ROOT")
+  let buildRoot =
+    if buildRootOverride.len > 0:
+      buildRootOverride
+    else:
+      testsDir.parentDir / "build"
+  let projTests = buildRoot / "src" / "proj-9.9.1" / "data" / "tests"
   var intact = 0
   for path in walkFiles(projTests / "*.tif"):
     let content = readFile(path)

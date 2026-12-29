@@ -89,7 +89,7 @@ then listed with the rest, marked in `CrsInfo.deprecated`).
 
 The list is plain data, safe to keep and to sort or filter by name; make
 the CRS itself with `ctx.newCrs(info.id)`. Kinds are filtered here, after
-PROJ's list is read, which takes about 70 ms (release build, EPSG v13.102)
+PROJ's list is read, which takes about 90 ms (release build, EPSG v13.108)
 whatever `kinds` is; build the list once and keep it. Raises
 `ProjError` when PROJ cannot read its database, and `ProjThreadError` on
 another thread than the context's.
@@ -124,8 +124,8 @@ bodies use `crsCatalog(body = ...)`.
 It lists and never chooses: the list may hold systems that differ in
 unit, datum or axes. Make the one chosen with `ctx.newCrs(info.id)`.
 
-Every call reads the whole list: a call takes about 70 ms (release build,
-EPSG v13.102). To search at each keystroke, keep the list of `crsCatalog`
+Every call reads the whole list: a call takes about 90 ms (release build,
+EPSG v13.108). To search at each keystroke, keep the list of `crsCatalog`
 and filter that.
 
 Raises `ValueError` when `words` is blank and there is no `place`, or when
@@ -221,7 +221,7 @@ Raises `ProjThreadError`.
 proc projVersion(): string
 ```
 
-The PROJ release compiled into this package, such as "9.9.0".
+The PROJ release compiled into this package, such as "9.9.1".
 
 Raises nothing.
 
@@ -233,7 +233,7 @@ proc databaseMetadata(ctx: ProjContext; key: string): string
 
 A value from the embedded database's metadata table, or "" when it has
 no `key`. Keys include "EPSG.VERSION" (the EPSG dataset's version, such as
-"v12.029"), "EPSG.DATE" and "PROJ.VERSION".
+"v13.108"), "EPSG.DATE" and "PROJ.VERSION".
 
 Raises `ProjThreadError`.
 
@@ -1102,13 +1102,13 @@ looked up now: a grid directory added to the context later needs a new
 transformer.
 
 Making one costs PROJ's search of the operations it can run, twice
-(once for the list, once inside PROJ): 0.03 s for WGS 84 to UTM, 0.25 s
-for NAD27 to NAD83, 0.12 s for EPSG:4979 (WGS 84, 3D) to EPSG:9518
+(once for the list, once inside PROJ): 0.05 s for WGS 84 to UTM, 0.43 s
+for NAD27 to NAD83, 0.25 s for EPSG:4979 (WGS 84, 3D) to EPSG:9518
 (WGS 84 + EGM2008 height). The full search the report needs
-(`candidates`) runs the first time a report is asked for: 0.13 s more for
-NAD27 to NAD83, 3.6 s for EPSG:4979 to EPSG:9518 (release build, EPSG
-v13.102); with `onlyBest` it runs at once, PROJ choosing from it, and
-when creation fails it runs too, to name the grids.
+(`candidates`) runs the first time a report is asked for: 0.21 s more for
+NAD27 to NAD83, 6.7 s for EPSG:4979 to EPSG:9518 (Linux x86-64 release
+build, EPSG v13.108). With `onlyBest` it runs at once, PROJ choosing from
+it, and when creation fails it runs too, to name the grids.
 
 Raises `ProjThreadError`, `ValueError`, `ProjOperationError`, `ProjAxisError`.
 
@@ -1226,8 +1226,8 @@ area of interest, if one was given), including those it cannot run
    `betterAt`, `betterIn`, `betterAnywhere`, `isBestAnywhere`,
    `missingGridsAnywhere`), or when the transformer is made with
    `onlyBest` (PROJ then chooses from it). From EPSG:4979 (WGS 84, 3D)
-   to EPSG:9518 (WGS 84 + EGM2008 height) it takes 3.6 s (release build,
-   EPSG v13.102).
+   to EPSG:9518 (WGS 84 + EGM2008 height) it takes 6.7 s (Linux x86-64
+   release build, EPSG v13.108).
 
 Whenever the full search runs, it looks for grids in the directories the
 context had when the transformer was made, not in those added since

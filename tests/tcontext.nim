@@ -89,11 +89,13 @@ proc makeCrs(): Crs =
   result = ctx.newCrs("EPSG:2277")
 
 suite "context":
+  # Seen to fail with the PROJ and EPSG metadata expected for recipe 6.
   test "version and embedded database":
-    check projVersion() == "9.9.0"
+    check projVersion() == "9.9.1"
     let ctx = newProjContext()
-    check ctx.databaseMetadata("EPSG.VERSION").len > 0
-    check ctx.databaseMetadata("PROJ.VERSION").len > 0
+    check ctx.databaseMetadata("EPSG.VERSION") == "v13.108"
+    check ctx.databaseMetadata("EPSG.DATE") == "2026-11-30"
+    check ctx.databaseMetadata("PROJ.VERSION") == "9.9.1"
     check ctx.databaseMetadata("no such key") == ""
 
   test "grid directories are absolute, in order, and must exist":

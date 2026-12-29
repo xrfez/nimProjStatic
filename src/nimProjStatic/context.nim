@@ -61,7 +61,7 @@ proc gridDirectories*(ctx: ProjContext): seq[string] =
   ctx.state.gridDirs
 
 proc projVersion*(): string =
-  ## The PROJ release compiled into this package, such as "9.9.0".
+  ## The PROJ release compiled into this package, such as "9.9.1".
   runnableExamples:
     doAssert projVersion().len > 0
   let i = proj_info()
@@ -70,7 +70,7 @@ proc projVersion*(): string =
 proc databaseMetadata*(ctx: ProjContext, key: string): string =
   ## A value from the embedded database's metadata table, or "" when it has
   ## no `key`. Keys include "EPSG.VERSION" (the EPSG dataset's version, such as
-  ## "v12.029"), "EPSG.DATE" and "PROJ.VERSION".
+  ## "v13.108"), "EPSG.DATE" and "PROJ.VERSION".
   runnableExamples:
     let ctx = newProjContext()
     doAssert ctx.databaseMetadata("EPSG.VERSION").len > 0

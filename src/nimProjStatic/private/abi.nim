@@ -18,7 +18,7 @@ when not checkOnly:
   import std/strutils
 
 const
-  ProjVersion* = "9.9.0" ## The PROJ release the native build must hold.
+  ProjVersion* = "9.9.1" ## The PROJ release the native build must hold.
 
   cpuName =
     when defined(amd64):

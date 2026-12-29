@@ -77,7 +77,7 @@ suite "apidoc":
       replaceOnce(
         pkg / "src/nimProjStatic/context.nim",
         "proc projVersion*(): string =\n" &
-          "  ## The PROJ release compiled into this package, such as \"9.9.0\".\n",
+          "  ## The PROJ release compiled into this package, such as \"9.9.1\".\n",
         "proc projVersion*(): string =\n",
       )
       var msg = ""
