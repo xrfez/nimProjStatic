@@ -25,10 +25,6 @@ doAssert t.isBestAnywhere # no missing grid file would do better
 | get suggested EPSG codes for a file's WKT | [`newCrs`](docs/api.md#newcrs), then [`getEpsgMatches`](docs/api.md#getepsgmatches) |
 | read what a system is, given as a code, a name, WKT or a PROJ string (with `+type=crs`) | [`newCrs`](docs/api.md#newcrs), then [`name`](docs/api.md#name), [`id`](docs/api.md#id-1), [`axes`](docs/api.md#axes), [`toWkt`](docs/api.md#towkt) |
 
-To transform heights, use a destination with a height axis and check that any required grid is available.
-The accuracy report flags supplied heights that the destination cannot hold. See
-[Heights](docs/limits.md#what-it-cannot-do).
-
 Why this one:
 
 - PROJ 9.9.1 and EPSG dataset v13.108, fixed when you compile, not what the machine has.
