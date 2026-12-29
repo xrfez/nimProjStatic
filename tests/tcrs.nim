@@ -80,8 +80,7 @@ suite "crs":
         )
         check e.msg.endsWith("; write \"EPSG:" & code & "\"")
 
-  # Seen to fail with the old init hint, and with each of the nonempty and
-  # digits checks removed on its own.
+  # Seen to fail with the nonempty check and the digits check removed, each alone.
   test "unrelated failures give only PROJ's reason":
     for definition in [
       "+init=epsg:27700", "+init=EPSG:27700 +type=crs", "init=epsg:4326",
@@ -103,7 +102,7 @@ suite "crs":
         check e.msg.startsWith("cannot read CRS '" & definition & "': ")
         check e.code != 0
 
-  # Seen to fail with the old init hint and with the digit hint removed.
+  # Seen to fail with the digit hint removed.
   test "transformer text arguments use the same hint rule":
     try:
       discard ctx.newTransformer("4326", "EPSG:27700")
