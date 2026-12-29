@@ -4,6 +4,9 @@
 ## a core limit of 1 so that its crash makes no crash report.
 ## Seen to fail (signal 11 in the child) without the `{.link.}` and `-u` lines in
 ## private/abi.nim, and without the `-u` line alone.
+## The library is built as this test was (`-d:danger`, else `-d:release`, else
+## debug). Seen to fail with that define left off the library's arguments: the
+## compile command lacked it.
 ## Not on Windows: a DLL's constructors run before Nim's start-up there.
 
 when defined(linux):
@@ -47,10 +50,20 @@ proc run(): cdouble {.exportc, dynlib.} =
         "--path:" & currentSourcePath().parentDir.parentDir / "src",
         "-o:" & dir / "libearly.so",
       ]
+      when defined(danger):
+        args.add "-d:danger"
+      elif defined(release):
+        args.add "-d:release"
       if nimProjStaticDir.len > 0:
         args.add "-d:nimProjStaticDir=" & nimProjStaticDir
       args.add dir / "early.nim"
-      let (built, buildCode) = execCmdEx(quoteShellCommand(args))
+      let cmd = quoteShellCommand(args)
+      when defined(danger):
+        doAssert "-d:danger" in args, cmd
+      elif defined(release):
+        doAssert "-d:release" in args, cmd
+      echo cmd
+      let (built, buildCode) = execCmdEx(cmd)
       doAssert buildCode == 0, built
       let (output, code) = execCmdEx(
         quoteShellCommand(

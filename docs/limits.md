@@ -11,7 +11,7 @@
   and a `Transformer` cannot be copied (move them). A `Crs` can, and copies share one object.
   A CRS and a transformer stay valid after their `ProjContext` is gone.
 - **Shared libraries (`--app:lib`).** Code at module level runs while the library is being
-  loaded: an error raised there ends the program that loads it, and a context made there
+  loaded: an unhandled error there ends the program that loads it, and a context made there
   belongs to the thread that loaded the library.
 - **No download.** Network code is not compiled in. A missing grid is
   [reported](guide/grids.md), never fetched.
