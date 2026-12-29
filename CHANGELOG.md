@@ -2,8 +2,7 @@
 
 ## Unreleased
 
-- When PROJ rejects bare digits, or `init=epsg:N` with nothing else but `type=crs`
-  and `no_defs`, the CRS error suggests `EPSG:N`. Any other parameter leaves PROJ's reason.
+- When PROJ rejects bare digits, the CRS error keeps PROJ's reason and suggests `EPSG:N`.
 - Native recipe 7 bundles PROJ 9.9.1, EPSG v13.108 (2026-11-30), SQLite 3.55.0,
   zlib 1.4 and libtiff 4.7.2. The new EPSG dataset adds CRSs such as EPSG:23914
   (NATRF2022e2020 / UTM zone 14N) and updates the available operations.

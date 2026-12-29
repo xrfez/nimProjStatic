@@ -352,12 +352,11 @@ WKT, PROJ JSON, a PROJ string with `+type=crs`, a name or an alternative
 name. "A + B" joins two names.
 
 Raises `ProjDefinitionError` if PROJ cannot read the text or it describes
-something other than a CRS. When the text is only digits, or
-`init=epsg:N` (a leading `+` is optional) and nothing else but `type=crs`
-and `no_defs`, the error ends with `write "EPSG:N"`. Any other parameter
-leaves PROJ's reason. If the text is only part of the name found
-(ignoring case and spaces) and has no exact match, the same error lists
-up to five candidates with codes. Check `name` and `id` or use a code.
+something other than a CRS. For rejected text containing only digits
+after trimming whitespace, `write "EPSG:N"` follows PROJ's reason.
+If the text is only part of the name found (ignoring case and spaces)
+and has no exact match, the same error lists up to five candidates with
+codes. Check `name` and `id` or use a code.
 
 Raises `ProjThreadError`, `ProjDefinitionError`.
 

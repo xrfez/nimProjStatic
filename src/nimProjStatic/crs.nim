@@ -57,20 +57,11 @@ proc checkName(c: CtxRef, pj: ptr PJ, text, what: string) =
     )
 
 func epsgHint(definition: string): string =
-  # +units=m on an init code names another CRS (EPSG:2277 is US survey feet).
-  let words = definition.toLowerAscii.splitWhitespace
-  var codes: seq[string] = @[]
-  for word in words:
-    var part = word
-    part.removePrefix("+")
-    if part.startsWith("init=epsg:"):
-      codes.add part.substr("init=epsg:".len)
-    elif words.len == 1:
-      codes.add word
-    elif part notin ["type=crs", "no_defs"]:
-      return ""
-  if codes.len == 1 and codes[0].len > 0 and codes[0].allCharsInSet(Digits):
-    result = "; write \"EPSG:" & codes[0] & "\""
+  let code = definition.strip
+  if code.len > 0 and code.allCharsInSet(Digits):
+    result = "; write \"EPSG:" & code & "\""
+  else:
+    result = ""
 
 proc newCrs*(ctx: ProjContext, definition: string): Crs =
   ## Reads an authority code ("EPSG:4326", "OGC:CRS84"), a compound code
@@ -79,12 +70,11 @@ proc newCrs*(ctx: ProjContext, definition: string): Crs =
   ## name. "A + B" joins two names.
   ##
   ## Raises `ProjDefinitionError` if PROJ cannot read the text or it describes
-  ## something other than a CRS. When the text is only digits, or
-  ## `init=epsg:N` (a leading `+` is optional) and nothing else but `type=crs`
-  ## and `no_defs`, the error ends with `write "EPSG:N"`. Any other parameter
-  ## leaves PROJ's reason. If the text is only part of the name found
-  ## (ignoring case and spaces) and has no exact match, the same error lists
-  ## up to five candidates with codes. Check `name` and `id` or use a code.
+  ## something other than a CRS. For rejected text containing only digits
+  ## after trimming whitespace, `write "EPSG:N"` follows PROJ's reason.
+  ## If the text is only part of the name found (ignoring case and spaces)
+  ## and has no exact match, the same error lists up to five candidates with
+  ## codes. Check `name` and `id` or use a code.
   runnableExamples:
     import nimProjStatic
     let ctx = newProjContext()

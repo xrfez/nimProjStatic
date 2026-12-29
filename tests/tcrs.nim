@@ -60,23 +60,14 @@ suite "crs":
         check e.code != 0
         check "PROJ gave no reason" notin e.msg
 
-  # Seen to fail with the original PROJ-only messages, and again with the
-  # east/north words and "For EPSG," still on the hint.
+  # Seen to fail with stripping, the hint or PROJ's reason removed in turn.
   # Digits that are no code ("99999999") still get the spelling: the failure
   # is the form, and EPSG:99999999 then fails as a missing code.
-  test "failed EPSG shorthand gives the authority spelling":
-    for (definition, code) in [
-      ("4326", "4326"),
-      (" 4326 ", "4326"),
-      ("99999999", "99999999"),
-      ("+init=epsg:27700", "27700"),
-      ("+init=EPSG:27700 +type=crs", "27700"),
-      ("init=epsg:4326", "4326"),
-      ("+type=crs +init=epsg:4326", "4326"),
-      ("+no_defs +init=epsg:27700", "27700"),
-      ("type=crs init=epsg:4326 no_defs", "4326"),
-      ("+init=epsg:27700 +type=crs +no_defs", "27700"),
-      ("+NO_DEFS +Type=CRS +init=EpsG:27700", "27700"),
+  test "rejected bare digits give PROJ's reason and the authority spelling":
+    for (definition, code, reason) in [
+      ("4326", "4326", "unrecognized format / unknown name"),
+      (" 4326 ", "4326", "several objects matching this name"),
+      ("99999999", "99999999", "unrecognized format / unknown name"),
     ]:
       checkpoint definition
       try:
@@ -84,17 +75,21 @@ suite "crs":
         fail()
       except ProjDefinitionError as e:
         check e.code != 0
-        check e.msg.endsWith("write \"EPSG:" & code & "\"")
-        check "For EPSG," notin e.msg
-        check "x is east" notin e.msg
+        check e.msg.startsWith(
+          "cannot read CRS '" & definition & "': proj_create: " & reason
+        )
+        check e.msg.endsWith("; write \"EPSG:" & code & "\"")
 
-  # Seen to fail with each check for the init key, EPSG authority, nonempty
-  # code and digits removed individually. The extra-parameter cases were seen
-  # to fail while any +init=epsg:N still added the spelling.
+  # Seen to fail with the old init hint, and with each of the nonempty and
+  # digits checks removed on its own.
   test "unrelated failures give only PROJ's reason":
     for definition in [
-      "+init=esri:102100", "+other=epsg:27700", "+init=epsg:27700x", "+init=epsg:",
-      "43 26", "foo", "", "+init=epsg:2277 +units=m", "+init=epsg:27700 +towgs84=0,0,0",
+      "+init=epsg:27700", "+init=EPSG:27700 +type=crs", "init=epsg:4326",
+      "+type=crs +init=epsg:4326", "+no_defs +init=epsg:27700",
+      "type=crs init=epsg:4326 no_defs", "+init=epsg:27700 +type=crs +no_defs",
+      "+NO_DEFS +Type=CRS +init=EpsG:27700", "+init=esri:102100", "+other=epsg:27700",
+      "+init=epsg:27700x", "+init=epsg:", "43 26", "foo", "",
+      "+init=epsg:2277 +units=m", "+init=epsg:27700 +towgs84=0,0,0",
       "+init=epsg:4326 +proj=utm +zone=14", "+units=m +init=epsg:2277",
       "+init=epsg:27700 +type=crs +units=m", "+init=epsg:4326 +init=epsg:27700",
       "+init=epsg:4326 +over",
@@ -108,8 +103,8 @@ suite "crs":
         check e.msg.startsWith("cannot read CRS '" & definition & "': ")
         check e.code != 0
 
-  # Seen to fail with the original PROJ-only messages.
-  test "both transformer inputs give the EPSG spelling on failure":
+  # Seen to fail with the old init hint and with the digit hint removed.
+  test "transformer text arguments use the same hint rule":
     try:
       discard ctx.newTransformer("4326", "EPSG:27700")
       fail()
@@ -117,17 +112,6 @@ suite "crs":
       check e.msg.endsWith("write \"EPSG:4326\"")
     try:
       discard newTransformer(ctx, "EPSG:4326", "+init=epsg:27700")
-      fail()
-    except ProjDefinitionError as e:
-      check e.msg.endsWith("write \"EPSG:27700\"")
-      check "x is east" notin e.msg
-    try:
-      discard ctx.newTransformer("init=epsg:4326", "EPSG:27700")
-      fail()
-    except ProjDefinitionError as e:
-      check e.msg.endsWith("write \"EPSG:4326\"")
-    try:
-      discard newTransformer(ctx, "EPSG:4326", "+init=epsg:2277 +units=m")
       fail()
     except ProjDefinitionError as e:
       check "write \"EPSG:" notin e.msg
