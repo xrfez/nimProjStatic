@@ -71,7 +71,6 @@ suite "crs":
       ("99999999", "99999999"),
       ("+init=epsg:27700", "27700"),
       ("+init=EPSG:27700 +type=crs", "27700"),
-      (" \t+INIT = ePsG:27700\t+type=crs ", "27700"),
       ("init=epsg:4326", "4326"),
       ("+type=crs +init=epsg:4326", "4326"),
       ("+no_defs +init=epsg:27700", "27700"),

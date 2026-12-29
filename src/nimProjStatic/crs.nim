@@ -58,55 +58,19 @@ proc checkName(c: CtxRef, pj: ptr PJ, text, what: string) =
 
 func epsgHint(definition: string): string =
   # +units=m on an init code names another CRS (EPSG:2277 is US survey feet).
-  # Hint only for digits, or init=epsg:N plus type=crs and no_defs.
-  # PROJ's old form drops spaces around '=' and a leading '+'.
-  let text = definition.strip
-  if text.len > 0 and text.allCharsInSet(Digits):
-    result = "; write \"EPSG:" & text & "\""
-  else:
-    var parts: seq[string] = @[]
-    var word = ""
-    for raw in text.splitWhitespace:
-      if word.len == 0:
-        word = raw
-      elif word[^1] == '=' or raw[0] == '=':
-        word.add raw
-      else:
-        parts.add word
-        word = raw
-    if word.len > 0:
-      parts.add word
-    var code = ""
-    var plain = true
-    for part in parts:
-      var key = part
-      if key.len > 0 and key[0] == '+':
-        key = key.substr(1)
-      let eq = key.find('=')
-      if eq < 0:
-        if cmpIgnoreCase(key, "no_defs") != 0:
-          plain = false
-      else:
-        let name = key.substr(0, eq - 1)
-        let value = key.substr(eq + 1)
-        if cmpIgnoreCase(name, "init") == 0:
-          let colon = value.find(':')
-          if code.len != 0 or colon < 1:
-            plain = false
-          elif cmpIgnoreCase(value.substr(0, colon - 1), "epsg") != 0:
-            plain = false
-          else:
-            let digits = value.substr(colon + 1)
-            if digits.len == 0:
-              plain = false
-            elif not digits.allCharsInSet(Digits):
-              plain = false
-            else:
-              code = digits
-        elif cmpIgnoreCase(name, "type") != 0 or cmpIgnoreCase(value, "crs") != 0:
-          plain = false
-    if plain and code.len > 0:
-      result = "; write \"EPSG:" & code & "\""
+  let words = definition.toLowerAscii.splitWhitespace
+  var codes: seq[string] = @[]
+  for word in words:
+    var part = word
+    part.removePrefix("+")
+    if part.startsWith("init=epsg:"):
+      codes.add part.substr("init=epsg:".len)
+    elif words.len == 1:
+      codes.add word
+    elif part notin ["type=crs", "no_defs"]:
+      return ""
+  if codes.len == 1 and codes[0].len > 0 and codes[0].allCharsInSet(Digits):
+    result = "; write \"EPSG:" & codes[0] & "\""
 
 proc newCrs*(ctx: ProjContext, definition: string): Crs =
   ## Reads an authority code ("EPSG:4326", "OGC:CRS84"), a compound code
