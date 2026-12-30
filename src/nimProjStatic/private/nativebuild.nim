@@ -1,8 +1,10 @@
 # Finds or obtains the native PROJ libraries for the target at compile time
-# (native/build.sh does the work). Not part of the public API.
+# (native/build.sh does the work, or native/fetch.nims on a Windows computer).
+# Not part of the public API.
 #
 #   -d:nimProjStaticDir=DIR       use (and, when incomplete, build into) DIR,
-#                                 an absolute path
+#                                 an absolute path. On a Windows computer an
+#                                 incomplete DIR is an error
 #   -d:nimProjStaticNoAutoBuild   stop when there is no usable build
 #   -d:nimProjStaticFromSource    require a build from the pinned sources
 #
@@ -15,18 +17,23 @@ const
   nimProjStaticDir {.strdefine.} = ""
   NativeBuildGuide =
     "https://github.com/xrfez/nimProjStatic/blob/HEAD/docs/native-build.md"
+  WindowsGuide =
+    "https://github.com/xrfez/nimProjStatic/blob/HEAD/docs/guide/windows.md#on-windows"
   fromSource = defined(nimProjStaticFromSource)
   sourceFlag = if fromSource: " --from-source" else: ""
   autoBuild* = not defined(nimProjStaticNoAutoBuild)
   checkOnly* = defined(nimcheck) or defined(nimsuggest)
     ## `nim check` and nimsuggest (editors) never link, and the compiler makes
     ## `gorgeEx` return ("", 0) there without running anything.
+  onWindows = getCurrentCompilerExe().endsWith(".exe")
+    ## The computer that compiles is a Windows one, whatever the target is
+    ## (`defined(windows)`). `buildOS` is known only to NimScript.
 
 proc conventionalDir(script, target: string): string =
   # Where build.sh puts the build by default: `build/<target>` in the package
   # root, which holds nimProjStatic.nimble (two folders above native/ where
   # Nimble installed the package, three in the repository).
-  var root = script.parentDir.parentDir
+  var root = script.parentDir.parentDir.parentDir
   if not fileExists(root & "/nimProjStatic.nimble"):
     root = root.parentDir
   when nimProjStaticDir.len > 0:
@@ -96,6 +103,110 @@ proc completeIn(dir, script, target: string): bool =
     ]:
       result = result and fileExists(dir & f)
 
+proc archiveSum(script, key: string): string =
+  ## The SHA-256 in build.sh's table for `key`, or "" when it has no line.
+  for line in staticRead(script).splitLines:
+    let words = line.splitWhitespace
+    if words.len > 2 and words[0] == key & ")" and words[1] == "echo":
+      result = words[2]
+
+proc fetchNative(
+    script, target, version, buildRoot: string
+): tuple[dir, error: string] =
+  ## `resolveNative` on a Windows computer, when DIR is incomplete or not given. Runs
+  ## no sh, also where there is one, and builds nothing: what cannot be downloaded is
+  ## an error.
+  if checkOnly: # no download either: see resolveNative
+    return (conventionalDir(script, target), "")
+  if target != "windows-x86_64":
+    return (
+      "",
+      "nimProjStatic: on Windows there is no way to get the libraries for " & target &
+        ". Build them on a computer of that kind and compile with " &
+        "-d:nimProjStaticDir=DIR, an absolute path (see " & NativeBuildGuide & ")",
+    )
+  let
+    recipe = lastValue(stampText(script, target), "recipe=")
+    key = version & "-r" & recipe & "-" & target
+    archive = "nimProjStatic-native-" & key & ".tar.gz"
+    sum = archiveSum(script, key)
+    byHand =
+      "Build it on Linux or WSL with `sh build.sh" & sourceFlag & " " & target &
+      "`, in the folder native of this version of the package, and compile with " &
+      "-d:nimProjStaticDir=DIR, the absolute path of the finished folder on this " &
+      "computer (see " & WindowsGuide & ")"
+    missing = "nimProjStatic: no finished build of this recipe for " & target & " in "
+  if nimProjStaticDir.len > 0:
+    return ("", missing & nimProjStaticDir & ". " & byHand)
+  var roots = @[buildRoot]
+  if buildRoot.len == 0:
+    roots = @[
+      conventionalDir(script, target).parentDir,
+      # For a package folder that cannot be written.
+      getEnv("LOCALAPPDATA") & "/nimProjStatic/" & version,
+    ]
+  for root in roots:
+    if completeIn(root & "/" & target, script, target):
+      return (root & "/" & target, "")
+  if fromSource:
+    return (
+      "",
+      missing & roots[0] & " that was made from source, and Windows itself cannot " &
+        "make one (-d:nimProjStaticFromSource is set). " & byHand,
+    )
+  if sum.len == 0:
+    return (
+      "",
+      missing & roots[0] & ", and there is no archive of recipe " & recipe &
+        " to download. " & byHand,
+    )
+  if not autoBuild:
+    return (
+      "",
+      missing & roots[0] & " (-d:nimProjStaticNoAutoBuild is set): compile once " &
+        "without it to download " & archive,
+    )
+  var urls =
+    @["https://github.com/xrfez/nimProjStatic/releases/download/native/" & archive]
+  let mirror = getEnv("NIMPROJSTATIC_MIRROR")
+  if mirror.len > 0:
+    urls.insert mirror.strip(leading = false, chars = {'/', '\\'}) & "/" & archive
+  var (output, code) = ("", 3)
+  for root in roots:
+    if code == 3: # the folder before this one cannot be written
+      echo "nimProjStatic: getting PROJ " & version & " (static, database embedded) for " &
+        target & " into " & root & "/" & target & ": downloading " & archive &
+        ", about 7 MB, checked by SHA-256 (see " & NativeBuildGuide & ")"
+      var command = @[
+        getCurrentCompilerExe(),
+        "e",
+        "--hints:off",
+        # The user's configuration, and that of a project around the package, are
+        # not for this script.
+        "--skipUserCfg",
+        "--skipParentCfg",
+        script.parentDir & "/fetch.nims",
+        root,
+        target,
+        archive,
+        sum,
+      ]
+      command.add urls
+      for word in command.mitems:
+        word = quoteShellWindows(word)
+      (output, code) = gorgeEx(command.join(" "))
+      result.dir = root & "/" & target
+  if code != 0:
+    return (
+      "",
+      "nimProjStatic: getting the native PROJ failed:\n" & tailOf(output) & "\n" & byHand,
+    )
+  if not completeIn(result.dir, script, target):
+    return (
+      "",
+      "nimProjStatic: " & archive & " holds no finished build of this recipe. " & byHand,
+    )
+
 proc resolveNative*(script, target, version: string): tuple[dir, error: string] =
   ## The directory with the native build of PROJ `version` for `target`, obtained
   ## now if needed and allowed; otherwise `error` says why not.
@@ -106,6 +217,8 @@ proc resolveNative*(script, target, version: string): tuple[dir, error: string] 
   ## shell first. For an incomplete build, the script decides (except during
   ## nim check). If the script cannot run, `error` also says the directory holds
   ## no finished build of this recipe for `target`.
+  ## On a Windows computer native/fetch.nims downloads the finished build instead of
+  ## the script, and nothing is built.
   # A compile runs the script from this folder, so it would take a relative root
   # from here. Run by hand, it takes it from where the user stands.
   let buildRoot = getEnv("NIMPROJSTATIC_BUILD_ROOT")
@@ -129,6 +242,8 @@ proc resolveNative*(script, target, version: string): tuple[dir, error: string] 
       )
     if completeIn(nimProjStaticDir, script, target):
       return (nimProjStaticDir, "")
+  if onWindows:
+    return fetchNative(script, target, version, buildRoot)
   let build = scriptCommand(script, " --quiet" & sourceFlag, target, nimProjStaticDir)
   var byHand = scriptCommand(script, sourceFlag, target, nimProjStaticDir)
   # Without DIR the script builds under the root, which the shell may not have
