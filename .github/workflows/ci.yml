@@ -23,6 +23,7 @@ env:
   NIM_NIGHTLY: '2026-12-14-version-2-4-fb70e19b9ad56e973408e95ddbf90eced9c41ce9'
   NIM_SHA256_LINUX_X64: '8b6b8f7c633d2dd90051dbf22ab3b7cbac24a59d33dcf9a6426dceac2ac4ecd2'
   NIM_SHA256_LINUX_ARM64: 'b951de829180147c75f53cc253b0e10129a538d986de26d11096412612df879b'
+  NIM_SHA256_MACOSX_ARM64: '5b68349437c9fad75e567863e0f0a5932829fd17a1dd40241cf78ab884056890'
   # The same for the oldest Nim the nimble file names (the job `oldest-nim`).
   OLDEST_NIM_VERSION: '2.2.0'
   OLDEST_NIM_NIGHTLY: '2024-10-02-version-2-2-78983f1876726a49c69d65629ab433ea1310ece1'
@@ -295,6 +296,107 @@ jobs:
           printf '%s\n' 'import nimProjStatic' 'doAssert projVersion().len > 0' > consumer.nim
           nimble build -y --offline --skipParentCfg
           ./consumer
+
+  macos:
+    if: ${{ !github.event.repository.private }}   # free on public repositories only
+    runs-on: macos-latest
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '11.0'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/nim
+        with:
+          version: ${{ env.NIM_VERSION }}
+          nightly: ${{ env.NIM_NIGHTLY }}
+          sha256: ${{ env.NIM_SHA256_MACOSX_ARM64 }}
+          arch: macosx_arm64
+
+      - name: Print tool versions
+        run: |
+          echo "ImageVersion: $ImageVersion"
+          uname -sm
+          xcodebuild -version
+          clang --version
+          cmake --version
+          ninja --version
+          nim --version
+
+      - uses: actions/cache@v4
+        with:
+          path: build
+          key: native-macos-arm64-${{ hashFiles('src/nimProjStatic/native/build.sh') }}
+
+      - name: Build PROJ from source (when not cached)
+        run: sh src/nimProjStatic/native/build.sh --from-source macos-aarch64
+
+      - name: Run the test suite
+        run: nim test
+
+      - name: Probe shared-library initialization without the early PROJ link
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        shell: bash
+        run: |
+          probe=$(mktemp -d "$RUNNER_TEMP/nimProjStatic-link.XXXXXX")
+          trap 'rm -r "${probe:?}"' EXIT
+          cp -R src "$probe/src"
+          mkdir "$probe/tests"
+          cp tests/tsharedlib.nim "$probe/tests/"
+          # Use the ordinary late archive link without either early linker directive.
+          abi="$probe/src/nimProjStatic/private/abi.nim"
+          sed 's/^  earlyMacProj = .*/  earlyMacProj = false/' "$abi" > "$probe/abi.nim"
+          mv "$probe/abi.nim" "$abi"
+          if nim c --skipParentCfg --hints:off --listCmd --parallelBuild:2 \
+              --nimcache:"$probe/cache" -o:"$probe/probe" \
+              -d:nimProjStaticDir="$PWD/build/macos-aarch64" "$probe/tests/tsharedlib.nim"; then
+            if "$probe/probe" > "$probe/result.log" 2>&1; then
+              echo "Without the early link, the shared library loaded and ran."
+            else
+              if grep -Eq 'loading the library: exit (13[0-9]|14[0-9]|15[0-9])|SIGSEGV|SIGBUS' "$probe/result.log"; then
+                echo "Without the early link, the shared-library child crashed."
+              elif grep -Fq 'loading the library: exit ' "$probe/result.log"; then
+                echo "Without the early link, the shared-library child returned an error."
+              else
+                echo "The probe could not build or launch the shared library."
+              fi
+              cat "$probe/result.log"
+            fi
+          else
+            echo "The probe test program could not be compiled."
+          fi
+
+  macos-intel:
+    if: ${{ !github.event.repository.private }}   # free on public repositories only
+    runs-on: macos-15-intel
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '11.0'
+    steps:
+      - uses: actions/checkout@v4
+
+      # The pinned Nim release used above has an Apple silicon archive.
+      - name: Install Nim for Intel
+        run: brew install nim
+
+      - name: Print tool versions
+        run: |
+          echo "ImageVersion: $ImageVersion"
+          uname -sm
+          xcodebuild -version
+          clang --version
+          cmake --version
+          ninja --version
+          nim --version
+
+      - name: Build and run the README example from source
+        shell: bash
+        run: |
+          example="$RUNNER_TEMP/nimproj-example.nim"
+          awk '/^```nim$/{copy=1; next} copy && /^```$/{exit} copy' README.md > "$example"
+          test -s "$example"
+          sh src/nimProjStatic/native/build.sh --from-source macos-x86_64
+          nim c --skipParentCfg --hints:off --listCmd --path:src -d:nimProjStaticFromSource -r "$example"
+          otool -L "${example%.nim}"
 
   windows-cross:
     if: ${{ !github.event.repository.private }}   # free on public repositories only

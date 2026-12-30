@@ -3,7 +3,7 @@
 # package CI installs (a line of ci.yml that ends in `# container: not needed`
 # is left out), the READMEs name what is there, and CI builds it. CI's job
 # `container` proves that the image builds and that the suite passes in it.
-# Linux only: on Windows CI has the test programs without the source tree.
+# Linux only: these checks need the repository's Linux container configuration.
 #
 # Nim's archive: .github/actions/nim and the Dockerfile name the same two places,
 # ci.yml and the Dockerfile the same version, nightly tag and checksums, and the
@@ -32,6 +32,7 @@
 # archive's `sha256sum` check taken out of the action or of the Dockerfile, with
 # either line commented out, with `|| true` after either check, with the `exit 1`
 # of the action gone, and with `&& test -n "$good"` gone from the Dockerfile.
+# The macOS archive check fails without its checksum or the action's shasum fallback.
 
 import std/unittest
 
@@ -154,8 +155,10 @@ suite "the container":
       doAssert "setup-nim-action" notin ci, "use ./.github/actions/nim in ci.yml"
       doAssert "nim-lang.org/download" notin ci,
         "download Nim in .github/actions/nim only"
-      doAssert ci.count("uses: ./.github/actions/nim\n") == 7,
-        "each of the seven jobs that build with Nim uses ./.github/actions/nim"
+      doAssert ci.count("uses: ./.github/actions/nim\n") == 8,
+        "each of the eight jobs using a pinned Nim archive uses ./.github/actions/nim"
+      doAssert isSha256(ci.envValue("NIM_SHA256_MACOSX_ARM64:")),
+        "set NIM_SHA256_MACOSX_ARM64 in ci.yml's env: to the archive's SHA-256"
 
     test "the action and the image ask the same two places and stop on a bad archive":
       let action = readFile(root / ".github" / "actions" / "nim" / "action.yml")
@@ -168,16 +171,18 @@ suite "the container":
           "name " & place & " in contrib/devcontainer/Dockerfile"
       # A mismatch must not pass: the check ends the loop only when it succeeds, and
       # nothing is unpacked unless a good archive was found.
-      doAssert "$archive\" | sha256sum --check --strict -; then" in action.uncommented,
+      let live = action.uncommented
+      doAssert "check=(sha256sum --check --strict -)" in live and
+        "$archive\" | \"${check[@]}\"; then" in live,
         "stop on a wrong SHA-256 in .github/actions/nim/action.yml"
+      doAssert "check=(shasum -a 256 --check --strict -)" in live,
+        "use shasum when sha256sum is unavailable in .github/actions/nim/action.yml"
       doAssert "/tmp/nim.tar.xz\" | sha256sum --check --strict -; then" in
         dockerfile.uncommented,
         "stop on a wrong SHA-256 in contrib/devcontainer/Dockerfile"
       doAssert "test -n \"$good\"" in dockerfile.uncommented,
         "test that a good archive was found in contrib/devcontainer/Dockerfile"
-      let
-        live = action.uncommented
-        gate = live.find("if [ -z \"$good\" ]")
+      let gate = live.find("if [ -z \"$good\" ]")
       doAssert gate >= 0 and "exit 1" in live[
         gate ..< live.find("\n        fi\n", gate)
       ], "exit 1 when no archive was good in .github/actions/nim/action.yml"
