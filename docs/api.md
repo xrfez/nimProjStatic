@@ -969,8 +969,8 @@ A grid file an operation needs.
 Operation = object
   name*: string              ## its name
   definition*: string        ## PROJ pipeline string; "" when PROJ cannot write one
-  accuracy*: Option[float] ## Stated accuracy in metres. If PROJ gives none, 0.0 for an operation
-                           ## known to keep the same datum. Otherwise none means unknown.
+  accuracy*: Option[float] ## Stated accuracy in metres. If PROJ gives none, 0.0 for a lone conversion
+                           ## between two unbound CRS. Otherwise none means unknown.
   ballpark*: bool            ## a ballpark operation: datum differences ignored,
                              ## errors of metres to hundreds of metres
   available*: bool           ## PROJ can run it (every grid it needs is found)
@@ -1015,9 +1015,9 @@ Outcome = object
                 ## operation's reference epoch
   heightUntransformed*: int ## successful points with z supplied from a 2D CRS into a CRS with
                             ## heights. Also counts nonzero z from a CRS with heights or geocentric
-                            ## XYZ into a CRS with neither unless the operation keeps the same datum.
-                            ## For heights on a different datum, use a destination with heights,
-                            ## such as `EPSG:2056+5728`, and check its grid.
+                            ## XYZ into a CRS with neither if the operation moves the point or is a
+                            ## ballpark. To convert the height, use a destination with heights such
+                            ## as `EPSG:2056+5728` and check its grid.
   unknownAccuracy*: int      ## by an operation of unknown stated accuracy
   worstAccuracy*: Option[float] ## the worst stated accuracy (metres) of the
                                 ## operations used; none when none is known
@@ -1207,7 +1207,8 @@ proc heightUntransformed(t: Transformer): bool
 True when `transform` can report an untransformed height. From a 2D CRS
 into one with heights, any supplied z is counted. From a CRS with
 heights or geocentric XYZ into a CRS with neither, a supplied nonzero z
-is counted unless the operation keeps the same datum.
+is counted if the operation moves the point or is a ballpark. A conversion
+to WGS 84 / UTM carries GPS heights without a height warning.
 `inverse` applies these rules with source and target swapped. The
 per-point count is in `Outcome.heightUntransformed`. Use a destination
 with a height axis, such as `EPSG:2056+5728`, and check for its grid.

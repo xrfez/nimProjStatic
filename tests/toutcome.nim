@@ -5,7 +5,7 @@
 import std/[options, strutils, unittest]
 import nimProjStatic
 from nimProjStatic/private/abi import proj_create, proj_destroy
-from nimProjStatic/private/core import handle, pj, state
+from nimProjStatic/private/core import handle, state
 import nimProjStatic/transform {.all.}
 import fixtures
 
@@ -21,23 +21,6 @@ let
     PARAMETER["False_Easting",500000.0],PARAMETER["False_Northing",0.0],
     PARAMETER["Central_Meridian",9.0],PARAMETER["Scale_Factor",0.9996],
     PARAMETER["Latitude_Of_Origin",0.0],UNIT["Meter",1.0]]"""
-
-func lonLatWkt(datum, id: string, meridian = "\"Greenwich\",0"): string =
-  # A 2D geographic CRS whose DATUM or ENSEMBLE holds `datum` and has the id.
-  let keyword = if "MEMBER" in datum: "ENSEMBLE" else: "DATUM"
-  "GEOGCRS[\"own\"," & keyword & "[" & datum & ",ID[" & id & "]],PRIMEM[" & meridian &
-    """,ANGLEUNIT["degree",0.0174532925199433]],CS[ellipsoidal,2],
-    AXIS["latitude",north],AXIS["longitude",east],
-    ANGLEUNIT["degree",0.0174532925199433]]"""
-
-const
-  wgs84Id = "\"EPSG\",6326"
-  wgs84Datum =
-    """"World Geodetic System 1984",ELLIPSOID["WGS 84",6378137,298.257223563]"""
-  besselEnsemble = """"World Geodetic System 1984 ensemble",
-    MEMBER["World Geodetic System 1984 (Transit)"],
-    MEMBER["World Geodetic System 1984 (G730)"],
-    ELLIPSOID["Bessel 1841",6377397.155,299.1528128],ENSEMBLEACCURACY[2.0]"""
 
 suite "outcome":
   test "an array with a point the operations do not cover":
@@ -193,11 +176,8 @@ suite "outcome":
     discard t3.transform(Coord(x: 10.0, y: 50.0, z: 100.0))
     check t3.lastOutcome.heightUntransformed == 0
     check t3.lastOutcome.ballpark == 1
-    # Both directions count it when exactly one CRS has a height.
-    discard t.inverse(Coord(x: 10.0, y: 50.0, z: 100.0))
-    check t.lastOutcome.heightUntransformed == 1
+    # A 2D source supplies no height reference in either direction.
     let back = ctx.newTransformer("EPSG:9518", "EPSG:4326")
-    check back.heightUntransformed
     discard back.inverse(Coord(x: 10.0, y: 50.0, z: 100.0))
     check back.lastOutcome.heightUntransformed == 1
 
@@ -370,7 +350,7 @@ suite "outcome":
     check abs(b.x - a.x - 100.0) < 1e-6
     check t.lastOutcome.heightUntransformed == 0
 
-  test "GPS height is retained by a conversion on the same datum":
+  test "GPS height is retained by conversions and null steps":
     # Fails with the original dimension-only rule or without checking each
     # step of a concatenated operation.
     let ctx = newProjContext()
@@ -404,39 +384,52 @@ suite "outcome":
         checkHeight(t, transform)
         checkHeight(back, inverse)
 
-  test "geocentric height is counted when the operation changes datum":
-    # A chain can contain conversions and still change datum. Even a
-    # zero-shift transformation to a different datum is not a conversion.
+  test "operations that move points count heights into 2D":
+    # Fails if every leaf step counts as a conversion or a ballpark can carry heights.
     let ctx = newProjContext()
-    let xyz = ctx.newTransformer("EPSG:4979", "EPSG:4978").transform(
-        Coord(x: 8.2, y: 47.0, z: 1000.0)
-      )
-    for target in ["EPSG:2056", "EPSG:4258"]:
-      checkpoint target
-      let t = ctx.newTransformer("EPSG:4978", target)
-      let back = ctx.newTransformer(target, "EPSG:4978")
-      check t.heightUntransformed
-      discard t.transform(xyz)
-      check t.lastOutcome.heightUntransformed == 1 and not t.lastOutcome.isClean
-      var xs = [xyz.x]
-      var ys = [xyz.y]
-      var zs = [xyz.z]
-      let o = back.inverse(xs, ys, zs)
-      check o.heightUntransformed == 1 and not o.isClean
+    let toXyz = ctx.newTransformer("EPSG:4979", "EPSG:4978")
+    for (target, gps) in [
+      ("EPSG:2056", Coord(x: 8.2, y: 47.0, z: 1000.0)),
+      ("EPSG:21781", Coord(x: 8.2, y: 47.0, z: 1000.0)),
+      ("EPSG:27700", Coord(x: -1.5, y: 52.0, z: 1000.0)),
+      (
+        "+proj=longlat +ellps=bessel +towgs84=0,0,0 +type=crs",
+        Coord(x: 8.2, y: 47.0, z: 1000.0),
+      ),
+      ("+proj=longlat +ellps=GRS80 +type=crs", Coord(x: 8.2, y: 47.0, z: 1000.0)),
+    ]:
+      for (source, input) in [("EPSG:4979", gps), ("EPSG:4978", toXyz.transform(gps))]:
+        checkpoint source & " to " & target
+        let t = ctx.newTransformer(source, target)
+        let back = ctx.newTransformer(target, source)
+        discard t.transform(input)
+        check t.lastOutcome.failed == 0
+        check t.lastOutcome.heightUntransformed == 1 and not t.lastOutcome.isClean
+        var xs = [input.x]
+        var ys = [input.y]
+        var zs = [input.z]
+        let o = back.inverse(xs, ys, zs)
+        check o.failed == 0
+        check o.heightUntransformed == 1 and not o.isClean
+    let itrf = ctx.newTransformer("EPSG:7912", "EPSG:9990") # ITRF2014 to ITRF2020 (2D)
+    discard itrf.transform(Coord(x: 8.2, y: 47.0, z: 1000.0, t: 2025.0))
+    check itrf.lastOutcome.failed == 0
+    check itrf.lastOutcome.heightUntransformed == 1 and not itrf.lastOutcome.isClean
+
     # Seen to fail when only the outer CRS type is checked for geocentric XYZ.
     let bound = ctx.newTransformer(
       "+proj=geocent +ellps=GRS80 +towgs84=1,2,3 +units=m +type=crs", "EPSG:4326"
     )
     check bound.heightUntransformed
-    discard bound.transform(xyz)
+    let gps = Coord(x: 8.2, y: 47.0, z: 1000.0)
+    discard bound.transform(toXyz.transform(gps))
     check bound.lastOutcome.heightUntransformed == 1
     discard bound.transform(Coord(x: 6_379_137.0))
     check bound.lastOutcome.heightUntransformed == 0
 
   test "WGS 84 projections from PROJ strings report zero accuracy":
     # Fails when the raw unknown accuracy of a conversion is reported; from
-    # EPSG:4979 and EPSG:4978 when the ensemble and the datum of WGS 84 are
-    # compared strictly.
+    # EPSG:4979 and EPSG:4978 when their conversion or null steps count heights.
     let ctx = newProjContext()
     let toXyz = ctx.newTransformer("EPSG:4979", "EPSG:4978")
     for (definition, code, point) in [
@@ -477,82 +470,45 @@ suite "outcome":
         check high.lastOutcome.heightUntransformed == 0 and high.lastOutcome.isClean
         check high.lastOutcome.worstAccuracy == some(0.0)
 
-  test "WGS 84 is one datum, as ensemble and as datum":
-    # EPSG's systems have the ensemble EPSG:6326, a PROJ string or a .prj the
-    # datum EPSG:6326. Fails when the two datums are compared strictly, and the
-    # .prj also when the prime meridians are ("Degree" is not "degree").
-    let ctx = newProjContext()
-    let gps = Coord(x: 8.2, y: 47.0, z: 1000.0)
-    let xyz = ctx.newTransformer("EPSG:4979", "EPSG:4978").transform(gps)
-    for (source, input) in [("EPSG:4979", gps), ("EPSG:4978", xyz)]:
-      for (target, z) in [
-        ("+proj=longlat +datum=WGS84 +type=crs", gps.z),
-        ("+proj=geocent +datum=WGS84 +type=crs", xyz.z),
-        (lonLatWkt(wgs84Datum, wgs84Id), gps.z),
-        (esriUtm32, gps.z),
-      ]:
-        checkpoint source & " to " & target
-        let t = ctx.newTransformer(source, target)
-        let back = ctx.newTransformer(target, source)
-        check not t.heightUntransformed
-        template checkClean(tr, convert: untyped) =
-          check abs(tr.convert(input).z - z) < 1e-6
-          check tr.lastOutcome.isClean
-          check tr.lastOutcome.worstAccuracy == some(0.0)
-          var xs = [input.x]
-          var ys = [input.y]
-          var zs = [input.z]
-          let o = tr.convert(xs, ys, zs)
-          check o.isClean and o.worstAccuracy == some(0.0)
-
-        checkClean(t, transform)
-        checkClean(back, inverse)
-
-  test "a datum near to another one is still another datum":
-    # The two WKTs fail when their guard in haveSameDatum is removed: the
-    # authority of the id, the ellipsoid.
-    let ctx = newProjContext()
-    let place = Coord(x: 8.2, y: 47.0, z: 1000.0)
-    for (source, target) in [
-      ("EPSG:4979", "EPSG:9057"), # WGS 84 (G1762)
-      ("EPSG:4979", "EPSG:9755"), # WGS 84 (G2139)
-      ("EPSG:7912", "EPSG:9990"), # ITRF2014, ITRF2020
-      ("EPSG:4979", lonLatWkt(wgs84Datum, "\"MINE\",6326")),
-      ("EPSG:4979", lonLatWkt(besselEnsemble, wgs84Id)),
+  test "null steps carry GPS or compound heights into 2D":
+    # Fails with datum comparisons or when conversion or null steps count heights.
+    let
+      ctx = newProjContext()
+      gps = Coord(x: 8.2, y: 47.0, z: 1000.0)
+      texasHeight = Coord(x: texas.x, y: texas.y, z: gps.z)
+      tmerc =
+        "+proj=tmerc +lat_0=0 +lon_0=9 +k=0.9996 +x_0=500000 +datum=WGS84 +type=crs"
+      prj = """PROJCS["Own Transverse Mercator",GEOGCS["WGS 84",DATUM["WGS_1984",
+        SPHEROID["WGS 84",6378137,298.257223563]],PRIMEM["Greenwich",0],
+        UNIT["degree",0.0174532925199433]],PROJECTION["Transverse_Mercator"],
+        PARAMETER["latitude_of_origin",0],PARAMETER["central_meridian",9],
+        PARAMETER["scale_factor",0.9996],PARAMETER["false_easting",500000],
+        PARAMETER["false_northing",0],UNIT["metre",1]]"""
+      authority = """,AUTHORITY["EPSG","6326"]"""
+      zeroShift = ",TOWGS84[0,0,0,0,0,0,0]"
+    for (target, point) in [
+      ("EPSG:2277", texasHeight),
+      ("EPSG:26914", texasHeight),
+      ("EPSG:25832", gps),
+      ("EPSG:4258", gps),
+      (ctx.newCrs("EPSG:4326").toWkt, gps),
+      (tmerc, gps),
+      (ctx.newCrs(tmerc).toWkt, gps),
+      (prj, gps),
+      (prj.replace("298.257223563]", "298.257223563]" & authority), gps),
+      (prj.replace("298.257223563]", "298.257223563]" & zeroShift), gps),
+      (prj.replace("298.257223563]", "298.257223563]" & zeroShift & authority), gps),
+      (esriUtm32, gps),
     ]:
-      checkpoint source & " to " & target
-      let t = ctx.newTransformer(source, target)
-      check t.heightUntransformed
-      discard t.transform(place)
-      check t.lastOutcome.heightUntransformed == 1 and not t.lastOutcome.isClean
-    let nad = ctx.newTransformer("EPSG:6319", "EPSG:4269") # NAD83(2011), NAD83
-    discard nad.transform(Coord(x: texas.x, y: texas.y, z: 1000.0))
-    check nad.lastOutcome.heightUntransformed == 1
-
-  test "one datum id with another ellipsoid or prime meridian is not one datum":
-    # Each line fails when its guard in haveSameDatum is removed. PROJ calls
-    # most such operations a ballpark, which would hide that: asked directly.
-    let ctx = newProjContext()
-    proc same(a, b: string): bool =
-      haveSameDatum(ctx.state.handle, ctx.newCrs(a).pj, ctx.newCrs(b).pj)
-
-    let wgs84 = lonLatWkt(wgs84Datum, wgs84Id)
-    check same("EPSG:4326", wgs84) and same(wgs84, "EPSG:4326")
-    check not same("EPSG:4326", lonLatWkt(besselEnsemble, wgs84Id))
-    check not same("EPSG:4326", lonLatWkt(wgs84Datum, wgs84Id, "\"Paris\",2.33722917"))
-    check not same("EPSG:4326", lonLatWkt(wgs84Datum, "\"MINE\",6326"))
-    check not same("EPSG:4326", "EPSG:9057") # by the code of the id alone
-    # Six centimetres apart, and equivalent for PROJ.
-    check not same(
-      lonLatWkt(
-        """"Carthage",ELLIPSOID["Clarke 1880 (IGN)",6378249.2,293.466021293627]""",
-        "\"EPSG\",6223",
-      ),
-      lonLatWkt(
-        """"Carthage",ELLIPSOID["Clarke 1880 mod.",6378249.145,293.4663]""",
-        "\"EPSG\",6223",
-      ),
-    )
+      checkpoint target
+      let t = ctx.newTransformer("EPSG:4979", target)
+      check abs(t.transform(point).z - point.z) < 1e-6
+      check t.lastOutcome.heightUntransformed == 0 and t.lastOutcome.isClean
+    let compound = ctx.newTransformer("EPSG:6344+5703", "EPSG:6344")
+    let navd88 = Coord(x: 500_000, y: 4_650_000, z: 1000.0)
+    check not compound.heightUntransformed
+    check compound.transform(navd88).z == navd88.z
+    check compound.lastOutcome.heightUntransformed == 0 and compound.lastOutcome.isClean
 
   test "geocentric WGS 84 conversions report zero accuracy":
     # Fails when PROJ's geographic/geocentric conversion keeps unknown accuracy.
@@ -572,20 +528,28 @@ suite "outcome":
       check o.isClean and o.worstAccuracy == some(0.0)
       check t.lastUsedOperation.get.accuracy == some(0.0)
 
-  test "an unidentified datum keeps unknown accuracy":
-    # Fails if conversions of unknown datums or ballparks acquire zero accuracy.
+  test "unknown accuracy outside a lone unbound conversion":
+    # Fails when the fallback ignores the operation type or either bound CRS.
     let ctx = newProjContext()
-    let point = Coord(x: 4.0, y: 46.0)
+    let point = Coord(x: 4.0, y: 46.0, z: 1000.0)
+    let xyz = ctx.newTransformer("EPSG:4979", "EPSG:4978").transform(point)
     let unknown = "+proj=utm +zone=31 +ellps=GRS80 +type=crs"
-    for source in ["EPSG:4326", "+proj=longlat +ellps=GRS80 +type=crs"]:
-      let t = ctx.newTransformer(source, unknown)
-      discard t.transform(point)
+    let bound = "+proj=geocent +datum=WGS84 +towgs84=10,0,0 +type=crs"
+    for (crs, input) in [
+      (("EPSG:4326", unknown), point),
+      (("EPSG:4979", bound), point),
+      ((bound, "EPSG:4979"), xyz),
+    ]:
+      let (source, target) = crs
+      checkpoint source & " to " & target
+      let t = ctx.newTransformer(source, target)
+      discard t.transform(input)
       check t.lastOutcome.failed == 0 and t.lastOutcome.unknownAccuracy == 1
-      check not t.lastOutcome.isClean and t.lastUsedOperation.get.accuracy.isNone
+      check t.lastOutcome.worstAccuracy.isNone and not t.lastOutcome.isClean
+      check t.lastUsedOperation.get.accuracy.isNone
 
-  test "matching datum metadata alone cannot prove a conversion":
-    # Fails if the classifier accepts a nonzero geographic offset just
-    # because both endpoint CRS carry the same datum, or accepts a ballpark no-op.
+  test "nonzero offsets and ballpark no-ops can move the point":
+    # Fails if the classifier accepts a shift or a ballpark no-op.
     let ctx = newProjContext()
     let crs = ctx.newCrs("+proj=longlat +datum=WGS84 +type=crs").toWkt
     let h = ctx.state.handle
@@ -604,8 +568,8 @@ suite "outcome":
       require op != nil
       defer:
         proj_destroy(op)
-      check preservesDatum(h, op, ballpark = false) == (offset == 0)
-      check not preservesDatum(h, op, ballpark = true)
+      check onlyConverts(h, op, ballpark = false) == (offset == 0)
+      check not onlyConverts(h, op, ballpark = true)
 
   test "a NAD27 datum change to NAD83 / UTM keeps its stated accuracy":
     # Fails if zero replaces a stated accuracy or projection hides a datum change.

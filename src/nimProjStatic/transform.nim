@@ -75,8 +75,8 @@ type
     name*: string ## its name
     definition*: string ## PROJ pipeline string; "" when PROJ cannot write one
     accuracy*: Option[float]
-      ## Stated accuracy in metres. If PROJ gives none, 0.0 for an operation
-      ## known to keep the same datum. Otherwise none means unknown.
+      ## Stated accuracy in metres. If PROJ gives none, 0.0 for a lone conversion
+      ## between two unbound CRS. Otherwise none means unknown.
     ballpark*: bool
       ## a ballpark operation: datum differences ignored,
       ## errors of metres to hundreds of metres
@@ -130,9 +130,9 @@ type
     heightUntransformed*: int
       ## successful points with z supplied from a 2D CRS into a CRS with
       ## heights. Also counts nonzero z from a CRS with heights or geocentric
-      ## XYZ into a CRS with neither unless the operation keeps the same datum.
-      ## For heights on a different datum, use a destination with heights,
-      ## such as `EPSG:2056+5728`, and check its grid.
+      ## XYZ into a CRS with neither if the operation moves the point or is a
+      ## ballpark. To convert the height, use a destination with heights such
+      ## as `EPSG:2056+5728` and check its grid.
     unknownAccuracy*: int ## by an operation of unknown stated accuracy
     worstAccuracy*: Option[float]
       ## the worst stated accuracy (metres) of the
@@ -164,7 +164,7 @@ type
     boxes: array[2, seq[CrsBox]] # per candidate: its area in source, target
     crsAreas: array[2, CrsArea] # the source's and target's own
     ops: seq[Operation] # the candidates: what PROJ holds, then the full search
-    sameDatum: seq[bool] # parallel to ops
+    onlyConverts: seq[bool] # parallel to ops
     better: seq[Operation] # betterAnywhere, once complete
     complete: bool # the full search has run
     knownFound: int # how many operations PROJ's full search found
@@ -309,45 +309,7 @@ proc statedAreas(c: CtxRef, crs: Crs): seq[LonLatBox] =
       return @[]
     result.add a
 
-proc datumOf(ctx: ptr PJ_CONTEXT, crs: ptr PJ): ptr PJ =
-  if crs != nil:
-    # Do not force a datum out of an ensemble: a member is a different frame.
-    result = proj_crs_get_datum_ensemble(ctx, crs)
-    if result == nil:
-      result = proj_crs_get_datum(ctx, crs)
-
-proc matches(
-    ctx: ptr PJ_CONTEXT, a, b: ptr PJ, criterion: PJ_COMPARISON_CRITERION
-): bool =
-  # Whether PROJ finds a and b to be the same; frees both.
-  result = proj_is_equivalent_to_with_ctx(ctx, a, b, criterion) != 0
-  proj_destroy(b)
-  proj_destroy(a)
-
-proc haveSameDatum(ctx: ptr PJ_CONTEXT, src, dst: ptr PJ): bool =
-  # By id: EPSG:6326 is an ensemble in EPSG's systems and a datum in those of a
-  # PROJ string or a .prj, which PJ_COMP_STRICT calls different.
-  let a = datumOf(ctx, src)
-  let b = datumOf(ctx, dst)
-  if proj_get_id_code(a, 0) != nil:
-    # A WKT can give a known id to a datum with another ellipsoid or meridian.
-    # The ellipsoid strictly: PROJ takes variants of Clarke 1880 for equivalent.
-    # The meridian not: a .prj's "Degree" is not strictly EPSG's "degree".
-    result =
-      proj_get_id_code(a, 0) == proj_get_id_code(b, 0) and
-      proj_get_id_auth_name(a, 0) == proj_get_id_auth_name(b, 0) and
-      ctx.matches(
-        proj_get_ellipsoid(ctx, src), proj_get_ellipsoid(ctx, dst), PJ_COMP_STRICT
-      ) and
-      ctx.matches(
-        proj_get_prime_meridian(ctx, src),
-        proj_get_prime_meridian(ctx, dst),
-        PJ_COMP_EQUIVALENT,
-      )
-  proj_destroy(b)
-  proj_destroy(a)
-
-proc preservesDatum(ctx: ptr PJ_CONTEXT, op: ptr PJ, ballpark: bool): bool =
+proc onlyConverts(ctx: ptr PJ_CONTEXT, op: ptr PJ, ballpark: bool): bool =
   let kind = proj_get_type(op)
   if ballpark:
     result = false
@@ -355,27 +317,25 @@ proc preservesDatum(ctx: ptr PJ_CONTEXT, op: ptr PJ, ballpark: bool): bool =
     result = true
     for i in 0.cint ..< proj_concatoperation_get_step_count(ctx, op):
       let step = proj_concatoperation_get_step(ctx, op, i)
-      result = preservesDatum(
+      result = onlyConverts(
         ctx, step, proj_coordoperation_has_ballpark_transformation(ctx, step) != 0
       )
       proj_destroy(step)
       if not result:
         break
-  elif kind == PJ_TYPE_CONVERSION or
-      cstr(proj_as_proj_string(ctx, op, PJ_PROJ_5, nil.ConstCStringArray)) ==
-      "+proj=noop":
+  else:
     # PROJ describes WGS 84 3D to 2D as a null offset, a transformation.
-    # A no-op alone is insufficient: a zero shift can still change the datum.
-    let src = proj_get_source_crs(ctx, op)
-    let dst = proj_get_target_crs(ctx, op)
-    result = haveSameDatum(ctx, src, dst)
-    proj_destroy(dst)
-    proj_destroy(src)
+    result =
+      kind == PJ_TYPE_CONVERSION or
+      cstr(proj_as_proj_string(ctx, op, PJ_PROJ_5, nil.ConstCStringArray)) ==
+      "+proj=noop"
 
-proc operationOf(c: CtxRef, op: ptr PJ): tuple[operation: Operation, sameDatum: bool] =
+proc operationOf(
+    c: CtxRef, op: ptr PJ, hasBoundCrs: bool
+): tuple[operation: Operation, onlyConverts: bool] =
   let acc = proj_coordoperation_get_accuracy(c.handle, op)
   let ballpark = proj_coordoperation_has_ballpark_transformation(c.handle, op) != 0
-  result.sameDatum = preservesDatum(c.handle, op, ballpark)
+  result.onlyConverts = onlyConverts(c.handle, op, ballpark)
   var areaName: ptr ConstChar
   let area = statedArea(c, op, 0, addr areaName) # the one PROJ judges it by
   result.operation = Operation(
@@ -385,7 +345,7 @@ proc operationOf(c: CtxRef, op: ptr PJ): tuple[operation: Operation, sameDatum: 
     accuracy:
       if acc >= 0:
         some(float(acc))
-      elif result.sameDatum:
+      elif not hasBoundCrs and proj_get_type(op) == PJ_TYPE_CONVERSION:
         some(0.0)
       else:
         none(float),
@@ -412,7 +372,7 @@ proc searchOperations(
     allowBallpark: bool,
     grids: PROJ_GRID_AVAILABILITY_USE,
     into: var seq[Operation],
-    sameDatum: var seq[bool],
+    onlyConverts: var seq[bool],
 ): int {.discardable.} =
   # Appends the operations proj_create_operations finds for source -> target
   # with the options proj_create_crs_to_crs uses, skipping names already in;
@@ -441,14 +401,17 @@ proc searchOperations(
       ProjOperationError, "cannot list the operations", c, proj_context_errno(c.handle)
     )
   result = int(proj_list_get_count(list))
+  let hasBoundCrs =
+    proj_get_type(source.pj) == PJ_TYPE_BOUND_CRS or
+    proj_get_type(target.pj) == PJ_TYPE_BOUND_CRS
   try:
     for i in 0'i32 ..< int32(result):
       let op = proj_list_get(c.handle, list, i)
       if op != nil:
         try:
           if not into.hasName(cstr(proj_get_name(op))):
-            let candidate = operationOf(c, op)
-            sameDatum.add candidate.sameDatum
+            let candidate = operationOf(c, op, hasBoundCrs)
+            onlyConverts.add candidate.onlyConverts
             into.add candidate.operation
         finally:
           proj_destroy(op)
@@ -682,10 +645,10 @@ proc completeSearch(
         proj_context_errno(c.handle),
       )
   var known: seq[Operation]
-  var sameDatum: seq[bool]
+  var onlyConverts: seq[bool]
   let found = searchOperations(
     c, source, target, area, allowBallpark, PROJ_GRID_AVAILABILITY_KNOWN_AVAILABLE,
-    known, sameDatum,
+    known, onlyConverts,
   )
   inc fullSearches
   var extra = 0
@@ -700,7 +663,7 @@ proc completeSearch(
   for i, op in known.mpairs:
     if not st.ops.hasName(op.name):
       st.ops.add move(op)
-      st.sameDatum.add sameDatum[i]
+      st.onlyConverts.add onlyConverts[i]
   st.better = betterIn(st.ops, if area.isSome: area.get else: world)
   st.knownFound = found
   st.complete = true
@@ -829,17 +792,17 @@ proc newTransformer*(
   # would leave the ref allocated and never freed (seen with ORC).
   # Discarding missing grids can bring in other routes, such as through WGS 84.
   var ops: seq[Operation]
-  var sameDatum: seq[bool]
+  var onlyConverts: seq[bool]
   var found = searchOperations(
     c, src, dst, area, allowBallpark,
-    PROJ_GRID_AVAILABILITY_DISCARD_OPERATION_IF_MISSING_GRID, ops, sameDatum,
+    PROJ_GRID_AVAILABILITY_DISCARD_OPERATION_IF_MISSING_GRID, ops, onlyConverts,
   )
   let st = (ref TransformState)(
     current: -1,
     lastIndex: -1,
     last: Outcome(operation: -1),
     ops: move(ops),
-    sameDatum: move(sameDatum),
+    onlyConverts: move(onlyConverts),
   )
   if st.ops.len > int(high(int16)):
     raise (ref ProjOperationError)(
@@ -988,13 +951,14 @@ proc heightUntransformed*(t: Transformer): bool {.inline.} =
   ## True when `transform` can report an untransformed height. From a 2D CRS
   ## into one with heights, any supplied z is counted. From a CRS with
   ## heights or geocentric XYZ into a CRS with neither, a supplied nonzero z
-  ## is counted unless the operation keeps the same datum.
+  ## is counted if the operation moves the point or is a ballpark. A conversion
+  ## to WGS 84 / UTM carries GPS heights without a height warning.
   ## `inverse` applies these rules with source and target swapped. The
   ## per-point count is in `Outcome.heightUntransformed`. Use a destination
   ## with a height axis, such as `EPSG:2056+5728`, and check for its grid.
   discard t.ctxChecked
   t.heightMissing[0] or
-    (t.heightDropped[0] and (t.fixed < 0 or not t.st.sameDatum[t.fixed]))
+    (t.heightDropped[0] and (t.fixed < 0 or not t.st.onlyConverts[t.fixed]))
 
 proc complete(t: Transformer) =
   # Runs the full search the first time a report needs it, in the grid
@@ -1741,7 +1705,8 @@ proc onePoint(
     o.worstAccuracy = accuracy
   result = used
   if countHeight or (
-    countNonzeroHeight and input.v[2] != 0.0 and (used < 0 or not t.st.sameDatum[used])
+    countNonzeroHeight and input.v[2] != 0.0 and
+    (used < 0 or not t.st.onlyConverts[used])
   ):
     inc o.heightUntransformed
   if result != o.operation and not o.mixed:

@@ -513,8 +513,6 @@ proc proj_coordoperation_get_param*(
   unitName, unitAuthName, unitCode, unitCategory: ptr ptr ConstChar,
 ): cint
 
-proc proj_crs_get_datum*(ctx: ptr PJ_CONTEXT, crs: ptr PJ): ptr PJ
-proc proj_crs_get_datum_ensemble*(ctx: ptr PJ_CONTEXT, crs: ptr PJ): ptr PJ
 proc proj_crs_get_datum_forced*(ctx: ptr PJ_CONTEXT, crs: ptr PJ): ptr PJ
 proc proj_get_ellipsoid*(ctx: ptr PJ_CONTEXT, p: ptr PJ): ptr PJ
 proc proj_ellipsoid_get_parameters*(

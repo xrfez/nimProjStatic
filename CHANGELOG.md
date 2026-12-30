@@ -3,10 +3,10 @@
 ## Unreleased
 
 - Breaking: `heightUntransformed` counts successful points with nonzero z from a CRS with
-  heights or geocentric XYZ into a CRS with neither unless the operation keeps the same datum.
-  Counted points make `isClean` false in `transform` and `inverse`.
-- Conversions that keep the same datum report 0.0 m when PROJ gives no accuracy, so a WGS 84
-  projection defined with a PROJ string can be `isClean`.
+  heights or geocentric XYZ into a CRS with neither if the operation moves the point or is
+  a ballpark. Counted points make `isClean` false. GPS heights can still pass through a
+  map projection cleanly when PROJ uses only conversions and null steps.
+- A lone conversion between two unbound CRS reports 0.0 m when PROJ gives no accuracy.
 - Compile with `-d:nimProjStaticFromSource` to require a source build, including over a
   finished archive marked `PREBUILT`.
 - When PROJ rejects bare digits, the CRS error keeps PROJ's reason and suggests `EPSG:N`.

@@ -33,12 +33,12 @@ Every array transform returns an `Outcome`; a point transform records one (`last
 | `farOutsideCrs` | of `outsideCrs`, those further outside than the area is wide (west, east) or high (south, north) |
 | `furthestOutsideCrs` | not a count: about how many metres outside its CRS's area the furthest point of `outsideCrs` is; 0 when none is outside |
 | `noEpoch` | through a time-dependent operation, with no epoch given (`Coord.t`, `epoch`, `epochs`) |
-| `heightUntransformed` | successful points with z given, where the source has no heights and the target has. Also those with z not 0, where the source has heights or is geocentric, the target has neither, and the datum changes |
+| `heightUntransformed` | successful points with z supplied from a 2D CRS into a CRS with heights. Also counts nonzero z from a CRS with heights or geocentric XYZ into a CRS with neither if the operation moves the point or is a ballpark |
 | `unknownAccuracy` | through an operation whose accuracy is not stated |
 | `worstAccuracy` | the worst stated accuracy, in metres, of the operations used |
 | `operation`, `mixed` | not counts: the index in `candidates` of the operation every transformed point used; -1 when none was transformed or they used more than one (`mixed`); -2 for an operation not among the candidates (not seen) |
 
-A conversion that keeps the same datum reports 0.0 m when PROJ gives no accuracy.
+A lone conversion between two unbound CRS reports 0.0 m when PROJ gives no accuracy.
 This includes a WGS 84 map projection defined with a PROJ string.
 
 `isClean` is true when no point failed and the counts from `ballpark` to `unknownAccuracy` are
