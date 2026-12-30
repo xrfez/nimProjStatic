@@ -31,8 +31,10 @@
 ##   or used an operation of unknown accuracy, and the worst stated accuracy
 ##   used; the array forms can also give the operation used for each point;
 ## * `candidates` lists the operations PROJ chooses from, and `betterForLast`,
-##   `betterIn`, `betterAt` and `betterAnywhere` the ones it cannot run for a
-##   missing grid that would be strictly more accurate at a place.
+##   `betterIn`, `betterAt` and `betterAnywhere` the ones it cannot run, for a
+##   missing grid or a method it cannot compute, that would be strictly more
+##   accurate at a place. A method it cannot compute has no grid to fetch: only
+##   another pair of systems helps.
 
 import std/[math, options, sequtils, strutils]
 import private/[abi, box, core]
@@ -1087,16 +1089,17 @@ proc betterAnywhere*(t: Transformer): lent seq[Operation] =
   ## would replace no operation at all there, a ballpark or one outside its
   ## area). Without an `area`, "somewhere" is anywhere in the world: a
   ## missing Alaska grid is listed for a transformer used in Texas. Use
-  ## `betterForLast`, `betterIn` or `betterAt` for the place of the work. Ballpark operations
-  ## are never listed; equal stated accuracy is not better. Runs the full
+  ## `betterForLast`, `betterIn` or `betterAt` for the place of the work. A method PROJ
+  ## cannot compute has no grid to fetch: only another pair of systems helps. Ballpark
+  ## operations are never listed; equal stated accuracy is not better. Runs the full
   ## search if it has not run (see `candidates`).
   t.complete()
   t.st.better
 
 proc isBestAnywhere*(t: Transformer): bool =
   ## True when `betterAnywhere` is empty: no operation skipped for a missing
-  ## grid would be more accurate anywhere in the transformer's `area` (the
-  ## world when none was given).
+  ## grid, or for a method PROJ cannot compute, would be more accurate anywhere
+  ## in the transformer's `area` (the world when none was given).
   t.complete()
   t.st.better.len == 0
 
@@ -1123,9 +1126,9 @@ proc missingGridsAnywhere*(t: Transformer): seq[GridUse] =
   missingGrids(t.st.better)
 
 proc betterIn*(t: Transformer, place: LonLatBox): seq[Operation] =
-  ## The operations PROJ cannot run for a missing grid that would be
-  ## strictly more accurate somewhere in `place` than every operation it can
-  ## run there: `betterAnywhere` judged for `place`.
+  ## The operations PROJ cannot run, for a missing grid or a method it cannot
+  ## compute, that would be strictly more accurate somewhere in `place` than
+  ## every operation it can run there: `betterAnywhere` judged for `place`.
   runnableExamples:
     import nimProjStatic
     let ctx = newProjContext()
@@ -1649,8 +1652,9 @@ proc lastLonLatBox(t: Transformer): Option[LonLatBox] =
 
 proc betterForLast*(t: Transformer): seq[Operation] =
   ## `betterIn` for the points of the last call of `transform` or `inverse`: the
-  ## operations a missing grid keeps out that would have been more accurate
-  ## somewhere among them. It needs no point, so it can be asked after arrays
+  ## operations a missing grid or a method PROJ cannot compute keeps out that
+  ## would have been more accurate somewhere among them. It needs no point, so it
+  ## can be asked after arrays
   ## were changed in place and after `inverse`, where `betterAt` cannot.
   ##
   ## The points count that are a place in the CRS they came in, also those that

@@ -635,9 +635,10 @@ suite "outcome":
     check matched == s.ops.len
 
   test "uncomputable projection methods are named at construction":
-    # Seen to fail with the first requirePipeline removed, without descending
-    # into the unexportable step to get the method's name, and with "as this
-    # CRS defines it" left out.
+    # Seen to fail with the first requirePipeline removed (in newTransformer),
+    # without descending into the unexportable step to get the method's name,
+    # and with the branch of searchOperations that names the method removed
+    # (then "as this CRS defines it" is left out).
     let ctx = newProjContext()
     let wgs = ctx.newCrs("EPSG:4326")
     let polar = ctx.newCrs("EPSG:2985")
@@ -698,7 +699,8 @@ suite "outcome":
   test "an operation PROJ cannot compute stays in the reports":
     # EPSG:11471 to EPSG:10176: PROJ runs a ballpark and knows one of 0.1 m
     # whose method it cannot compute. Seen to fail with searchOperations
-    # leaving out an operation without a pipeline.
+    # leaving out an operation without a pipeline (changed for the trial: no
+    # guard of the code does that, and removing one does not fail this test).
     let ctx = newProjContext()
     const lacking = "SIRGAS-Chile 2025 to IGS20 (1)"
     let place = Coord(x: 1_800_000, y: -4_900_000, z: -3_600_000)
@@ -728,10 +730,12 @@ suite "outcome":
         check not t.lastOutcome.isClean
 
   test "nothing left but what PROJ cannot compute is refused":
-    # The first two pairs: seen to fail with the first requirePipeline removed.
-    # The last: only the full search finds its operation, for want of a grid
-    # that would not help. Seen to fail with the second requirePipeline removed
-    # (the message then names the grid). No CRS defines these methods.
+    # The first two pairs: seen to fail with the first requirePipeline removed
+    # (in newTransformer). The last: only the full search finds its operation,
+    # for want of a grid that would not help. Seen to fail with the second
+    # requirePipeline removed (the message then names the grid), and with the
+    # branch of searchOperations that names the method removed (the message
+    # then lacks it). No CRS defines these methods.
     let ctx = newProjContext()
     for (source, target, methodName) in [
       ("EPSG:11471", "EPSG:10176", "Time-specific Position Vector transform (geocen)"),

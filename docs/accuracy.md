@@ -86,7 +86,7 @@ Earth's size (within 1 %); when a point is outside both CRS, the larger distance
 in these two fields too. The margin cannot be set; to judge by another one, use
 `furthestOutsideCrs`. [What the margin does not see](limits.md#what-it-cannot-do).
 
-## Per place: better operations a missing grid keeps out
+## Per place: better operations a missing grid or an uncomputable method keeps out
 
 A `Transformer` keeps the list of operations PROJ considered (`candidates`), each with its
 name, PROJ pipeline, stated accuracy (`Option[float]`, metres), whether it is a ballpark,
@@ -106,6 +106,12 @@ Equal accuracy is not better: PROJ ranks NADCON5 (`NAD27 to NAD83 (7)`) above NA
 both stated at 0.15 m, so with only the NADCON grid nothing is reported, while
 `onlyBest = true` (PROJ's own rule: the first-ranked operation or nothing) still refuses those
 points and names the NADCON5 grid.
+
+PROJ withholds an operation for one of two reasons. A grid file is missing or damaged: the
+report names the grid, and `missingGrids` gives where to get it. Or PROJ cannot compute the
+operation's method, as from EPSG:11471 to EPSG:10176 (SIRGAS-Chile 2025 to IGS20 (1)): its
+`definition` is empty and its `grids` name nothing to fetch, so nothing but another pair of
+systems helps.
 
 | | |
 |---|---|
