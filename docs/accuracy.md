@@ -107,11 +107,11 @@ both stated at 0.15 m, so with only the NADCON grid nothing is reported, while
 `onlyBest = true` (PROJ's own rule: the first-ranked operation or nothing) still refuses those
 points and names the NADCON5 grid.
 
-PROJ withholds an operation for one of two reasons. A grid file is missing or damaged: the
-report names the grid, and `missingGrids` gives where to get it. Or PROJ cannot compute the
-operation's method, as from EPSG:11471 to EPSG:10176 (SIRGAS-Chile 2025 to IGS20 (1)): its
-`definition` is empty and its `grids` name nothing to fetch, so nothing but another pair of
-systems helps.
+PROJ withholds an operation when a grid file is missing or damaged, or when it cannot
+compute the method, and the two can come together. A missing or damaged grid: the report
+names the file, and `missingGrids` gives its address when known. An empty `definition`
+means PROJ cannot compute the method; then no grid helps, also when one is listed; only
+another pair of systems does.
 
 | | |
 |---|---|
@@ -120,7 +120,7 @@ systems helps.
 | `betterIn(box)`, `betterIn(xs, ys)` | better somewhere in a box in degrees, or in the bounding box of points given in the source CRS |
 | `betterAnywhere` | better somewhere in the transformer's `area`, or anywhere in the world when none was given |
 | `isBestAnywhere` | `betterAnywhere` is empty |
-| `missingGrids(ops)`, `missingGridsAnywhere` | the grids those need, each once: its name, where to get it, and for a file that is there but was refused, `damaged` and its `path` |
+| `missingGrids(ops)`, `missingGridsAnywhere` | the grids those need, each once: its name, its address when known, and for a file that is there but was refused, `damaged` and its `path` |
 
 Without an `area`, "anywhere" is the world: NAD27 to NAD83 with the CONUS grid present still
 lists the Alaska and Canada operations, which says nothing about work in Texas. Ask

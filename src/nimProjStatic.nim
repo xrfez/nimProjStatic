@@ -9,7 +9,8 @@
 ## * `transform`: `Transformer`: points and arrays, forward and inverse, x
 ##   east and y north (a CRS for which that would be false is refused unless
 ##   asked for); per call, how the points were transformed (`Outcome`); and
-##   the better operations a missing grid keeps out, where they would apply.
+##   the better operations a missing grid keeps out, or one PROJ cannot compute
+##   (no grid helps, also when one is listed), where they would apply.
 ## * `factors`: `scaleFactors`, the scale and convergence of a projected CRS
 ##   at a place.
 ## * `geodesic`: `geodesic` and `geodesicPoint`, distance and direction on the

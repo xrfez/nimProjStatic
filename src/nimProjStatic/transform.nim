@@ -33,8 +33,9 @@
 ## * `candidates` lists the operations PROJ chooses from, and `betterForLast`,
 ##   `betterIn`, `betterAt` and `betterAnywhere` the ones it cannot run, for a
 ##   missing grid or a method it cannot compute, that would be strictly more
-##   accurate at a place. A method it cannot compute has no grid to fetch: only
-##   another pair of systems helps.
+##   accurate at a place. An empty `definition` means PROJ cannot compute the
+##   method; then no grid helps, also when one is listed; only another pair of
+##   systems does.
 
 import std/[math, options, sequtils, strutils]
 import private/[abi, box, core]
@@ -1089,8 +1090,9 @@ proc betterAnywhere*(t: Transformer): lent seq[Operation] =
   ## would replace no operation at all there, a ballpark or one outside its
   ## area). Without an `area`, "somewhere" is anywhere in the world: a
   ## missing Alaska grid is listed for a transformer used in Texas. Use
-  ## `betterForLast`, `betterIn` or `betterAt` for the place of the work. A method PROJ
-  ## cannot compute has no grid to fetch: only another pair of systems helps. Ballpark
+  ## `betterForLast`, `betterIn` or `betterAt` for the place of the work. An empty
+  ## `definition` means PROJ cannot compute the method; then no grid helps, also
+  ## when one is listed; only another pair of systems does. Ballpark
   ## operations are never listed; equal stated accuracy is not better. Runs the full
   ## search if it has not run (see `candidates`).
   t.complete()

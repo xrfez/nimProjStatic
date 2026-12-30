@@ -11,7 +11,8 @@ never reads a `proj.db` from the disk.
 * `transform`: `Transformer`: points and arrays, forward and inverse, x
   east and y north (a CRS for which that would be false is refused unless
   asked for); per call, how the points were transformed (`Outcome`); and
-  the better operations a missing grid keeps out, where they would apply.
+  the better operations a missing grid keeps out, or one PROJ cannot compute
+  (no grid helps, also when one is listed), where they would apply.
 * `factors`: `scaleFactors`, the scale and convergence of a projected CRS
   at a place.
 * `geodesic`: `geodesic` and `geodesicPoint`, distance and direction on the
@@ -911,8 +912,9 @@ operation's reference epoch). Here:
 * `candidates` lists the operations PROJ chooses from, and `betterForLast`,
   `betterIn`, `betterAt` and `betterAnywhere` the ones it cannot run, for a
   missing grid or a method it cannot compute, that would be strictly more
-  accurate at a place. A method it cannot compute has no grid to fetch: only
-  another pair of systems helps.
+  accurate at a place. An empty `definition` means PROJ cannot compute the
+  method; then no grid helps, also when one is listed; only another pair of
+  systems does.
 
 ### `LonLatBox`
 
@@ -1292,8 +1294,9 @@ that would be strictly more accurate somewhere in the transformer's
 would replace no operation at all there, a ballpark or one outside its
 area). Without an `area`, "somewhere" is anywhere in the world: a
 missing Alaska grid is listed for a transformer used in Texas. Use
-`betterForLast`, `betterIn` or `betterAt` for the place of the work. A method PROJ
-cannot compute has no grid to fetch: only another pair of systems helps. Ballpark
+`betterForLast`, `betterIn` or `betterAt` for the place of the work. An empty
+`definition` means PROJ cannot compute the method; then no grid helps, also
+when one is listed; only another pair of systems does. Ballpark
 operations are never listed; equal stated accuracy is not better. Runs the full
 search if it has not run (see `candidates`).
 

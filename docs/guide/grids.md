@@ -66,7 +66,8 @@ The repository has that file in `tests/data/grids/`. Its path on your machine is
 
 1. **Find the name.** Ask `isBestAnywhere` first. It needs no point, and when it is true no
    missing grid would give a better result. Otherwise ask `betterForLast` after the transform:
-   it lists the operations that a missing grid keeps out for the points just transformed, also
+   it lists the operations that a missing grid keeps out, or whose `definition` is empty (no
+   grid helps, also when one is listed), for the points just transformed, also
    when the arrays were changed in place ([below](#after-a-survey)). For another place there are
    `betterAt(point)`, `betterIn(box)` and `betterIn(xs, ys)`, with points in the source CRS, as
    they are before the transform, and `betterAnywhere`. `missingGrids` gives each file's name and, when PROJ knows it, its download address.
