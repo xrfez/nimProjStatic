@@ -14,7 +14,7 @@ inputs:
     description: SHA-256 of the archive.
     required: true
   arch:
-    description: linux_x64, linux_arm64 or macosx_arm64.
+    description: linux_x64, linux_arm64, macosx_arm64 or macosx_x64.
     required: true
 
 runs:
@@ -32,7 +32,8 @@ runs:
         file="nim-$VERSION-$ARCH.tar.xz"
         archive="$RUNNER_TEMP/$file"
         check=(sha256sum --check --strict -)
-        if ! command -v sha256sum >/dev/null; then
+        # Every Mac has shasum; the sha256sum of a newer one need not take the same options.
+        if [ "$RUNNER_OS" = macOS ]; then
           check=(shasum -a 256 --check --strict -)
         fi
         good=

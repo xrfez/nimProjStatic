@@ -32,7 +32,9 @@
 # archive's `sha256sum` check taken out of the action or of the Dockerfile, with
 # either line commented out, with `|| true` after either check, with the `exit 1`
 # of the action gone, and with `&& test -n "$good"` gone from the Dockerfile.
-# The macOS archive check fails without its checksum or the action's shasum fallback.
+# The macOS archive check fails without either checksum, with the action left out of the
+# job `macos-intel`, and with the action's shasum or its test for macOS gone. The name of
+# that job's program: seen to fail with nimproj-example.nim, which Nim refuses.
 
 import std/unittest
 
@@ -155,10 +157,16 @@ suite "the container":
       doAssert "setup-nim-action" notin ci, "use ./.github/actions/nim in ci.yml"
       doAssert "nim-lang.org/download" notin ci,
         "download Nim in .github/actions/nim only"
-      doAssert ci.count("uses: ./.github/actions/nim\n") == 8,
-        "each of the eight jobs using a pinned Nim archive uses ./.github/actions/nim"
-      doAssert isSha256(ci.envValue("NIM_SHA256_MACOSX_ARM64:")),
-        "set NIM_SHA256_MACOSX_ARM64 in ci.yml's env: to the archive's SHA-256"
+      doAssert ci.count("uses: ./.github/actions/nim\n") == 9,
+        "each of the nine jobs using a pinned Nim archive uses ./.github/actions/nim"
+      for name in ["NIM_SHA256_MACOSX_ARM64", "NIM_SHA256_MACOSX_X64"]:
+        doAssert isSha256(ci.envValue(name & ":")),
+          "set " & name & " in ci.yml's env: to the archive's SHA-256"
+
+    test "the Intel Mac job's program has a name Nim takes":
+      let program = ci.value("example=")
+      doAssert program.splitFile.name.validIdentifier,
+        "name the program in ci.yml by a Nim identifier (it says '" & program & "')"
 
     test "the action and the image ask the same two places and stop on a bad archive":
       let action = readFile(root / ".github" / "actions" / "nim" / "action.yml")
@@ -175,8 +183,9 @@ suite "the container":
       doAssert "check=(sha256sum --check --strict -)" in live and
         "$archive\" | \"${check[@]}\"; then" in live,
         "stop on a wrong SHA-256 in .github/actions/nim/action.yml"
-      doAssert "check=(shasum -a 256 --check --strict -)" in live,
-        "use shasum when sha256sum is unavailable in .github/actions/nim/action.yml"
+      doAssert "if [ \"$RUNNER_OS\" = macOS ]; then\n" &
+        "          check=(shasum -a 256 --check --strict -)" in live,
+        "use shasum on macOS in .github/actions/nim/action.yml"
       doAssert "/tmp/nim.tar.xz\" | sha256sum --check --strict -; then" in
         dockerfile.uncommented,
         "stop on a wrong SHA-256 in contrib/devcontainer/Dockerfile"

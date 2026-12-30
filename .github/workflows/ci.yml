@@ -24,6 +24,7 @@ env:
   NIM_SHA256_LINUX_X64: '8b6b8f7c633d2dd90051dbf22ab3b7cbac24a59d33dcf9a6426dceac2ac4ecd2'
   NIM_SHA256_LINUX_ARM64: 'b951de829180147c75f53cc253b0e10129a538d986de26d11096412612df879b'
   NIM_SHA256_MACOSX_ARM64: '5b68349437c9fad75e567863e0f0a5932829fd17a1dd40241cf78ab884056890'
+  NIM_SHA256_MACOSX_X64: 'd1466f9227667db62a19b01c4c7511c803186c30ef4b7ad9d1d632143e91887b'
   # The same for the oldest Nim the nimble file names (the job `oldest-nim`).
   OLDEST_NIM_VERSION: '2.2.0'
   OLDEST_NIM_NIGHTLY: '2024-10-02-version-2-2-78983f1876726a49c69d65629ab433ea1310ece1'
@@ -374,9 +375,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # The pinned Nim release used above has an Apple silicon archive.
-      - name: Install Nim for Intel
-        run: brew install nim
+      - uses: ./.github/actions/nim
+        with:
+          version: ${{ env.NIM_VERSION }}
+          nightly: ${{ env.NIM_NIGHTLY }}
+          sha256: ${{ env.NIM_SHA256_MACOSX_X64 }}
+          arch: macosx_x64
 
       - name: Print tool versions
         run: |
@@ -391,7 +395,7 @@ jobs:
       - name: Build and run the README example from source
         shell: bash
         run: |
-          example="$RUNNER_TEMP/nimproj-example.nim"
+          example="$RUNNER_TEMP/example.nim"
           awk '/^```nim$/{copy=1; next} copy && /^```$/{exit} copy' README.md > "$example"
           test -s "$example"
           sh src/nimProjStatic/native/build.sh --from-source macos-x86_64
