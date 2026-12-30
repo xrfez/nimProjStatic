@@ -172,6 +172,11 @@ coordinates are what `sourceAxes` and `targetAxes` say. A CRS with a negative sc
 still say east, north, but x runs west and y south.
 [What to use instead](../limits.md#what-it-cannot-do). Geocentric CRS are X, Y, Z in metres.
 
+The polar maps EPSG:3413, 3995, 32661 (both axes south) and 3031 (both north) are refused too.
+With `allowOtherAxes = true`, x and y are their usual easting and northing: +x points to 90° east
+of the central meridian (-45° in 3413, 0° in the others), +y away from that meridian on the north
+maps and along it on the south one. The pole is (0, 0); in 32661 it is (2000000, 2000000).
+
 ## What can go wrong
 
 - `ProjDefinitionError` means PROJ could not read the text, it describes something other than
