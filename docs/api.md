@@ -725,8 +725,7 @@ Raises `ProjThreadError`, `ValueError`, `ProjError`, `ProjTransformError`.
 
 ## nimProjStatic/geodesic
 
-Distance and direction on the ellipsoid of a geographic CRS: the geodesic,
-the shortest line on the ellipsoid between two points.
+Distance, direction and area on the ellipsoid of a geographic CRS.
 
 ### `Geodesic`
 
@@ -740,6 +739,16 @@ Geodesic = object
 ```
 
 The geodesic from a first point to a second.
+
+### `GeodesicArea`
+
+```nim fragment
+GeodesicArea = object
+  area*: float               ## square metres on the ellipsoid
+  perimeter*: float          ## metres on the ellipsoid
+```
+
+The geodesic area and perimeter of a ring.
 
 ### `geodesic`
 
@@ -795,6 +804,30 @@ distance longer than the way around goes around; its rounding is about
 
 Raises `ValueError` when `c` is not a geographic CRS, as `geodesic`; when
 a number is NaN or infinite; and when `a.y` is beyond 90 or -90.
+
+Raises `ProjThreadError`, `ValueError`, `ProjError`.
+
+### `geodesicArea`
+
+```nim fragment
+proc geodesicArea(c: Crs; lon, lat: openArray[float]): GeodesicArea
+```
+
+Measures a ring on the ellipsoid of the geographic CRS `c` (a compound
+CRS uses its horizontal part). Edges follow the shortest geodesics.
+Give longitude east and latitude north in degrees, as in `geodesic`.
+The ring closes automatically. A repeated closing vertex is optional.
+
+Area is nonnegative in either direction so the same boundary gives the
+same measurement. For a simple ring the smaller region is measured,
+including a polar cap if it is the smaller region. If the intended
+region covers more than half the ellipsoid, the area is its complement.
+Loops of a self-intersecting ring contribute with their winding signs
+before the absolute value is taken.
+
+Raises `ValueError` for different array lengths, fewer than three
+vertices excluding the optional closing vertex, or an invalid CRS or
+coordinate as in `geodesic`.
 
 Raises `ProjThreadError`, `ValueError`, `ProjError`.
 

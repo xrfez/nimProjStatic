@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+
+- `geodesicArea` measures the area and perimeter of a ring on the ellipsoid of a geographic CRS.
 - Native recipe 8 adds MinGW GCC and llvm-mingw Clang linking on Windows x86-64,
   including with Nim's bundled GCC 11.1. The Windows source build needs LLVM tools
   and bundles Zig's C++ runtime in `libproj.a`. Recipe 7 build folders need one rebuild.

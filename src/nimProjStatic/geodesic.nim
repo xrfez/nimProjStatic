@@ -1,5 +1,4 @@
-## Distance and direction on the ellipsoid of a geographic CRS: the geodesic,
-## the shortest line on the ellipsoid between two points.
+## Distance, direction and area on the ellipsoid of a geographic CRS.
 
 import std/math
 import private/[abi, abigeodesy, core]
@@ -13,6 +12,10 @@ type Geodesic* = object ## The geodesic from a first point to a second.
   azimuth2*: float
     ## the same at the second point, still the direction of travel: the way
     ## back from it is `azimuth2 + 180`
+
+type GeodesicArea* = object ## The geodesic area and perimeter of a ring.
+  area*: float ## square metres on the ellipsoid
+  perimeter*: float ## metres on the ellipsoid
 
 proc checkGeographic(ctx: CtxRef, pj: ptr PJ, c: Crs, what: string) =
   # pj is c or the part of c looked at so far. The geodesic functions need no
@@ -142,3 +145,50 @@ proc geodesicPoint*(c: Crs, a: Coord, azimuth, distance: float): Coord =
   let r = proj_geod_direct(c.pj, a.radians, degToRad(azimuth mod 360.0), distance)
   ctx.clearLog()
   result = Coord(x: radToDeg(r.v[0]), y: radToDeg(r.v[1]), z: a.z, t: a.t)
+
+proc geodesicArea*(c: Crs, lon, lat: openArray[float]): GeodesicArea =
+  ## Measures a ring on the ellipsoid of the geographic CRS `c` (a compound
+  ## CRS uses its horizontal part). Edges follow the shortest geodesics.
+  ## Give longitude east and latitude north in degrees, as in `geodesic`.
+  ## The ring closes automatically. A repeated closing vertex is optional.
+  ##
+  ## Area is nonnegative in either direction so the same boundary gives the
+  ## same measurement. For a simple ring the smaller region is measured,
+  ## including a polar cap if it is the smaller region. If the intended
+  ## region covers more than half the ellipsoid, the area is its complement.
+  ## Loops of a self-intersecting ring contribute with their winding signs
+  ## before the absolute value is taken.
+  ##
+  ## Raises `ValueError` for different array lengths, fewer than three
+  ## vertices excluding the optional closing vertex, or an invalid CRS or
+  ## coordinate as in `geodesic`.
+  let ctx = c.ctxOf
+  if lon.len != lat.len:
+    raise newException(
+      ValueError, "geodesicArea needs longitude and latitude arrays of equal length"
+    )
+  var count = lon.len
+  if count > 1 and lon[0] == lon[count - 1] and lat[0] == lat[count - 1]:
+    dec count
+  if count < 3:
+    raise newException(ValueError, "geodesicArea needs at least three ring vertices")
+
+  ctx.clearLog()
+  checkGeographic(ctx, c.pj, c, "geodesicArea")
+  let ellipsoid = c.ellipsoid
+  let rf = ellipsoid.inverseFlattening
+  let flattening =
+    if rf == 0:
+      0.0
+    else:
+      1.0 / rf
+  var g: GeodGeodesic
+  var p: GeodPolygon
+  geod_init(addr g, ellipsoid.semiMajor, flattening)
+  geod_polygon_init(addr p, 0)
+  for i in 0 ..< count:
+    checkPoint(Coord(x: lon[i], y: lat[i]), "geodesicArea")
+    geod_polygon_addpoint(addr g, addr p, lat[i], lon[i])
+  discard
+    geod_polygon_compute(addr g, addr p, 0, 1, addr result.area, addr result.perimeter)
+  result.area = abs(result.area)

@@ -1,8 +1,8 @@
-# Distances and directions
+# Distances, directions and areas
 
-Two questions: how far is it on the ellipsoid, between places given as longitude and latitude
-(`geodesic`, `geodesicPoint`), and how does a distance on a map compare with that
-(`scaleFactors`).
+Measure distances, directions and areas on the ellipsoid from longitude and latitude
+(`geodesic`, `geodesicPoint`, `geodesicArea`). Use `scaleFactors` to compare those
+measurements with distances and areas on a map.
 
 ## How far, and in which direction
 
@@ -61,6 +61,52 @@ What to know about both:
 - **The same point twice** gives a distance of 0 apart from rounding, and azimuths that
   say nothing. Between **opposite points** several lines are equally short; the azimuths
   are those of one of them.
+
+## Area and perimeter of a field
+
+This example uses four corners of a field near Austin, Texas. `geodesicArea`
+closes the ring and follows geodesics between the corners. The result measures
+the reference ellipsoid. Terrain slope and height are outside this calculation.
+The projected area comes from the same corners on a UTM map.
+
+```nim
+import nimProjStatic
+
+let ctx = newProjContext()
+let wgs84 = ctx.newCrs("EPSG:4326")
+let utm = ctx.newCrs("EPSG:32614") # WGS 84 / UTM zone 14N, metres
+let lon = [-97.701, -97.699, -97.699, -97.701]
+let lat = [30.299, 30.299, 30.301, 30.301]
+let field = wgs84.geodesicArea(lon, lat)
+
+let toMap = ctx.newTransformer(wgs84, utm)
+var x = lon
+var y = lat
+doAssert toMap.transform(x, y).isClean
+var twiceMapArea = 0.0
+for i in 1..<x.high:
+  twiceMapArea += (x[i] - x[0]) * (y[i + 1] - y[0]) -
+    (x[i + 1] - x[0]) * (y[i] - y[0])
+let mapArea = abs(twiceMapArea) / 2
+let areal = utm.scaleFactors(-97.7, 30.3).areal
+
+echo field.area, " m² on the ellipsoid, perimeter ", field.perimeter, " m"
+echo mapArea, " m² on the map, local area scale ", areal
+echo mapArea / areal, " m² after correcting for the local scale"
+doAssert abs(field.area - 42_655.64) < 0.01
+doAssert abs(field.perimeter - 828.21) < 0.01
+doAssert abs(mapArea / areal - field.area) < 0.01
+```
+
+The field covers 42,655.64 m² (4.27 hectares) on the ellipsoid and has an
+828.21 m perimeter. The UTM area is 42,637.97 m². Dividing it by the local
+`areal` scale of 0.99958562 gives about 42,655.64 m². The approximation uses
+one factor for the whole field and straight segments between projected corners.
+
+Give at least three vertices. A ring may cross the antimeridian or enclose
+a pole. Either winding gives the smaller enclosed area for a simple ring,
+so an intended region larger than half the ellipsoid gives the area of its
+complement.
 
 ## Distance on the map to distance on the ground
 

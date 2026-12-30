@@ -38,3 +38,30 @@ proc proj_geod*(
 proc proj_geod_direct*(
   p: ptr PJ, a: PJ_COORD, azimuth, distance: cdouble
 ): PJ_COORD {.importc, cdecl, header: "proj.h".}
+
+type
+  GeodGeodesic* {.importc: "struct geod_geodesic", header: "geodesic.h".} = object
+    a, f, f1, e2, ep2, n, b, c2, etol2: cdouble
+    A3x: array[6, cdouble]
+    C3x: array[15, cdouble]
+    C4x: array[21, cdouble]
+
+  GeodPolygon* {.importc: "struct geod_polygon", header: "geodesic.h".} = object
+    lat, lon, lat0, lon0: cdouble
+    areaSum {.importc: "A".}, perimeterSum {.importc: "P".}: array[2, cdouble]
+    polyline, crossings: cint
+    num: cuint
+
+{.push importc, cdecl, header: "geodesic.h".}
+
+proc geod_init*(g: ptr GeodGeodesic, a, f: cdouble)
+proc geod_polygon_init*(p: ptr GeodPolygon, polylinep: cint)
+proc geod_polygon_addpoint*(g: ptr GeodGeodesic, p: ptr GeodPolygon, lat, lon: cdouble)
+proc geod_polygon_compute*(
+  g: ptr GeodGeodesic,
+  p: ptr GeodPolygon,
+  reverse, sign: cint,
+  area, perimeter: ptr cdouble,
+): cuint
+
+{.pop.}
