@@ -1,4 +1,4 @@
-## Not on Windows: the native packer and its GNU tools run on Linux.
+## Not on Windows: these tests use Linux tools to exercise the native packer.
 ## Seen to fail when pack.sh accepted a second argument, with its argument check
 ## or tar mtime normalization removed, and with its completeness refusal removed
 ## for a missing stamp or header. Also with tar allowed to recurse, a missing
@@ -9,7 +9,7 @@
 ## condition of the job `attest` removed, and with a version name in place of the
 ## checksum of an action or of the image, and with `ug-s` removed from pack.sh's
 ## --mode (setgid folders).
-## Seen to fail when the native.yml build command omits `--from-source`.
+## Seen to fail when a native.yml build command omits `--from-source`.
 ## Seen to fail with the checkout's old build selected despite a build-root override.
 ## The Darwin pack fails without the GNU tar selection, the refusal when no
 ## GNU tar exists, or the shasum fallback.
@@ -54,9 +54,9 @@ when defined(linux):
         yaml = readFile(repo / ".github" / "workflows" / "native.yml")
         attest = yaml.find("\n  attest:\n")
       doAssert attest >= 0, "native.yml has no job `attest`"
-      doAssert yaml.count("build.sh") == 1 and
-        "sh \"$native/build.sh\" --from-source \"$TARGET\"\n" in yaml,
-        "native.yml must call build.sh once, with --from-source"
+      doAssert yaml.count("build.sh") == 2 and
+        yaml.count("sh \"$native/build.sh\" --from-source \"$TARGET\"\n") == 2,
+        "both native.yml build jobs must call build.sh with --from-source"
       for word in ["contents: write", "write-all", "gh release", "tags:"]:
         doAssert word notin yaml, "native.yml must not publish: it has `" & word & "`"
       doAssert ": write" notin yaml[0 ..< attest] and yaml.count(": write") == 2,
@@ -189,8 +189,7 @@ when defined(linux):
 
       standIn("uname", "case $1 in -s) echo Darwin ;; -m) echo arm64 ;; esac")
       standIn("tar", "[ \"$1\" = --version ] && echo 'bsdtar 3.7.7'")
-      # The real checksum tool is outside the packer's PATH. Log the Darwin
-      # invocation while letting the normal archive checks verify its result.
+      # Check the Darwin invocation and use the real checksum tool outside PATH.
       standIn(
         "shasum",
         "[ \"$*\" = '-a 256 -- " & macArchive & "' ] || exit 2\n" & "exec " &

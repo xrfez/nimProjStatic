@@ -125,9 +125,132 @@ jobs:
           compression-level: 0
           overwrite: true
 
+  build-macos:
+    if: ${{ !github.event.repository.private }}
+    name: Build macos-aarch64 (${{ matrix.copy }})
+    strategy:
+      fail-fast: false
+      matrix:
+        copy: [1, 2]
+    runs-on: macos-15
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+      TARGET: macos-aarch64
+      COPY: ${{ matrix.copy }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Print native build tool versions
+        run: |
+          echo "ImageVersion: $ImageVersion"
+          clang --version
+          cmake --version
+          ninja --version
+
+      - name: Build and pack
+        run: |
+          set -eu
+          export NIMPROJSTATIC_BUILD_ROOT="$GITHUB_WORKSPACE/build-$COPY"
+          native="$GITHUB_WORKSPACE/src/nimProjStatic/native"
+          sh "$native/build.sh" --from-source "$TARGET"
+          mkdir archives
+          cd archives
+          sh "$native/pack.sh" "$TARGET"
+
+      - name: Check the minimum macOS version of every archive member
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE/build-$COPY"
+          for lib in "$TARGET"/lib/*.a; do
+            members=$(ar -t "$lib" | wc -l)
+            otool -l "$lib" | awk -v expected="$members" -v lib="$lib" '
+              $1 == "minos" {
+                if ($2 != "11.0") {
+                  print lib ": unexpected minimum macOS version " $2 > "/dev/stderr"
+                  bad = 1
+                }
+                seen++
+              }
+              END {
+                if (!seen || seen != expected) {
+                  print lib ": found " (seen + 0) " minimum versions for " (expected + 0) " members" > "/dev/stderr"
+                  bad = 1
+                }
+                exit bad
+              }'
+          done
+
+      - name: Link and run the PROJ check and link a shared library
+        shell: bash
+        env:
+          MACOSX_DEPLOYMENT_TARGET: '11.0'
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE/build-$COPY"
+          cat > macos-check.c <<'C'
+          #include <math.h>
+          #include <stdio.h>
+          #include <proj.h>
+
+          int main(void) {
+            if (!proj_context_set_database_path(PJ_DEFAULT_CTX, "__embedded_proj_db__", NULL, NULL)) {
+              fputs("Could not open the embedded PROJ database\n", stderr);
+              return 1;
+            }
+
+            PJ *operation = proj_create_crs_to_crs(PJ_DEFAULT_CTX, "EPSG:4326", "EPSG:32614", NULL);
+            if (!operation) {
+              fputs("Could not create the EPSG:4326 to EPSG:32614 transformation\n", stderr);
+              return 1;
+            }
+            PJ *visual = proj_normalize_for_visualization(PJ_DEFAULT_CTX, operation);
+            proj_destroy(operation);
+            if (!visual) {
+              fputs("Could not normalize the transformation for longitude and latitude\n", stderr);
+              return 1;
+            }
+
+            PJ_COORD point = proj_trans(visual, PJ_FWD, proj_coord(-99.5, 30.5, 0, 0));
+            proj_destroy(visual);
+            if (!(fabs(point.xy.x - 452019.44) <= 0.01 && fabs(point.xy.y - 3374297.77) <= 0.01)) {
+              fprintf(stderr, "Unexpected UTM point: %.8f, %.8f\n", point.xy.x, point.xy.y);
+              return 1;
+            }
+            return 0;
+          }
+          C
+          libs=("$TARGET/lib/libproj.a" "$TARGET/lib/libtiff.a"
+                "$TARGET/lib/libz.a" "$TARGET/lib/libsqlite3.a")
+          cc -arch arm64 -I"$TARGET/include" macos-check.c "${libs[@]}" \
+            -lc++ -Wl,-fatal_warnings -o macos-check
+          ./macos-check
+          dependencies=$(otool -L ./macos-check)
+          printf '%s\n' "$dependencies"
+          printf '%s\n' "$dependencies" | awk '
+            NR == 1 { next }
+            $1 == "/usr/lib/libc++.1.dylib" { cxx++; next }
+            $1 == "/usr/lib/libSystem.B.dylib" { libsystem++; next }
+            { bad = 1 }
+            END { exit (bad || cxx != 1 || libsystem != 1) }'
+          cc -arch arm64 -dynamiclib -Wl,-all_load "${libs[@]}" \
+            -lc++ -Wl,-fatal_warnings -o shared-check.dylib
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: native-${{ env.TARGET }}-${{ matrix.copy }}
+          path: archives/*.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+
   compare:
     if: ${{ !github.event.repository.private }}
-    needs: build
+    needs: [build, build-macos]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -140,7 +263,7 @@ jobs:
         run: |
           export LC_ALL=C
           failed=0
-          for target in linux-x86_64 linux-aarch64 windows-x86_64; do
+          for target in linux-x86_64 linux-aarch64 windows-x86_64 macos-aarch64; do
             first=(archives/native-"$target"-1/*.tar.gz)
             second=(archives/native-"$target"-2/*.tar.gz)
             if cmp -s "${first[0]}" "${second[0]}"; then
