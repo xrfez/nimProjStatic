@@ -58,8 +58,9 @@ What to know about both:
   the CRS states grads.
 - **East is positive for x, north for y**, also where the CRS counts longitude west (IAU_2015:49901,
   Mars Ographic): there `x` runs east, the opposite way to the value that CRS states.
-- **The same point twice** gives distance 0, and azimuths that say nothing. Between **opposite
-  points** several lines are equally short; the azimuths are those of one of them.
+- **The same point twice** gives a distance of 0 apart from rounding, and azimuths that
+  say nothing. Between **opposite points** several lines are equally short; the azimuths
+  are those of one of them.
 
 ## Distance on the map to distance on the ground
 

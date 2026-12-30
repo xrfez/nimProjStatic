@@ -761,10 +761,11 @@ read. Any finite longitude is taken, and the line may cross the antimeridian.
 The distance is on the ellipsoid, not at the height of the points, and it
 is not the distance on a map (`scaleFactors` relates the two).
 
-From a point to itself the distance is 0, and both azimuths are 180, or 0
-south of the equator (at a pole given with two longitudes, other values):
-none says anything about a direction. Between opposite points (and nearly
-opposite ones on the equator) there are several shortest lines: the
+From a point to itself the distance is 0 apart from rounding (a joined
+multiplication and addition can leave about 1e-11 m), and both azimuths are
+180, or 0 south of the equator (at a pole given with two longitudes, other
+values): none says anything about a direction. Between opposite points (and
+nearly opposite ones on the equator) there are several shortest lines: the
 distance is right, and the azimuths are those of one of them. At a pole an
 azimuth counts from the meridian of the longitude given there.
 

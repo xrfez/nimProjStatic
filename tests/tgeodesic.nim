@@ -8,7 +8,9 @@
 ## back, and the thread check taken out of both `ctxOf` and `pj`. Also the east
 ## sign of a west-counting CRS (x negated: the east test fails), and the
 ## planetocentric and derived refusals (each branch removed in turn: the test
-## fails with a message missing its reason).
+## fails with a message missing its reason). The distance of a point to itself
+## is below 1e-9 m, not 0: seen to fail when that bound asked for a distance
+## below 0.
 
 import std/[math, random, strutils, typedthreads, unittest]
 import nimProjStatic
@@ -190,7 +192,9 @@ suite "geodesic":
 
   test "z and t are not read, and come back from geodesicPoint":
     let a = Coord(x: 1, y: 2, z: NaN, t: NaN)
-    check wgs.geodesic(a, a).distance == 0
+    # Not 0: Apple's compiler joins a multiplication and an addition into one
+    # rounding, so the distance of a point to itself can be about 2e-11 m.
+    check wgs.geodesic(a, a).distance < 1e-9
     let p = wgs.geodesicPoint(Coord(x: 1, y: 2, z: 300, t: 2020.5), 0, 10)
     check p.z == 300 and p.t == 2020.5
 

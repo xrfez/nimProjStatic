@@ -1,7 +1,9 @@
 ## Checks the macOS link command on Linux and the grid directory's case on macOS.
-## The link test fails without the macOS target, libc++, early PROJ archive or
-## underscored `-u` symbol, if the shared library repeats the PROJ archive, and
-## if the bundled SQLite archive stays in the external SQLite link.
+## Seen to fail on Linux without the macOS target, libc++, the early PROJ archive
+## or the underscored `-u` symbol, if the shared library repeats the PROJ archive,
+## and if the bundled SQLite archive stays in the external SQLite link. Seen to
+## crash on a Mac (exit 139) without those two early-link lines. Those Mac link
+## guards were not tried on the Mac.
 
 when defined(linux):
   import std/[assertions, json, os, osproc, strutils, tempfiles]

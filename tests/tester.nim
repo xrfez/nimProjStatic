@@ -18,8 +18,8 @@
 ## run): it must succeed, whether or not the native build is there.
 ##
 ## Options (any other argument that starts with `-` goes to the compiler, for every file):
-##   --jobs:N          parallel files (default: half the cores, fewer when the available
-##                     memory is not enough for so many)
+##   --jobs:N          parallel files. Default: the number follows the free memory
+##                     only where /proc/meminfo is; elsewhere half the cores
 ##   --timeout:S       seconds before a file counts as hung (default 900, as tbuildscript took
 ##                     more than 200 on a busy computer; 0: never)
 ##   --stop:S          seconds between SIGTERM and SIGKILL when a file is stopped (default 5).
@@ -53,8 +53,9 @@
 ## testers at once, never share temporary files. Programs, logs and compiler caches are in
 ## `tests/bin/cache`, apart for debug, release and danger: two testers at once must not
 ## build the same file in the same mode.
-## While less than 6 GB of memory are available, files are started one at a time, whatever
-## --jobs says; above that, no more are started at once than the memory left has room for.
+## Where /proc/meminfo is, less than 6 GB available starts files one at a time, whatever
+## --jobs says; above that, no more run at once than the memory left has room for. Elsewhere
+## the number is half the cores, and free memory does not hold a file back.
 
 import std/[algorithm, os, osproc, sequtils, streams, strtabs, strutils, times]
 when not defined(windows):
@@ -157,7 +158,7 @@ proc buildMode(flags: seq[string]): string =
 
 proc spareMemoryMb(): int =
   ## The memory available above the reserve; negative when there is less. high(int) where
-  ## /proc/meminfo is not there.
+  ## /proc/meminfo is not there, and then the job count is half the cores.
   result = high(int)
   try:
     for line in lines("/proc/meminfo"):

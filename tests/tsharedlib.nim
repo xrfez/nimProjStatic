@@ -2,8 +2,9 @@
 ## module level: Nim runs that code while the library is loaded, and PROJ's own
 ## constructors must have run before it. A child process loads the library with
 ## core dumps disabled on macOS and a core limit of 1 on Linux.
-## Seen to fail (signal 11 in the child) without the `{.link.}` and `-u` lines in
-## private/abi.nim, and without the `-u` line alone.
+## Seen to crash on a Mac (exit 139) without the `{.link.}` and `-u` lines in
+## private/abi.nim. Also seen to fail (signal 11 in the child) without those two
+## lines, and without the `-u` line alone.
 ## The library is built as this test was (`-d:danger`, else `-d:release`, else
 ## debug).
 ## Not on Windows: a DLL's constructors run before Nim's start-up there.
