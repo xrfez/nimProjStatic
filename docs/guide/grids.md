@@ -72,7 +72,8 @@ The repository has that file in `tests/data/grids/`. Its path on your machine is
    `betterAt(point)`, `betterIn(box)` and `betterIn(xs, ys)`, with points in the source CRS, as
    they are before the transform, and `betterAnywhere`. `missingGrids` gives each file's name and, when PROJ knows it, its download address.
    [The accuracy report](../accuracy.md) says what "better" means.
-2. **Get the file** yourself from that address. Keep its name.
+2. **Get the file** yourself from that address. Keep its name. Skip a file that only operations
+   with an empty `definition` ask for: PROJ cannot compute those with it either.
 3. **Name the folder:** `newProjContext(["/home/me/grids"])`, or `ctx.addGridDirectory(dir)`
    on a `var` context. Only these folders are searched.
 4. **Make a new transformer.** A transformer keeps the operations it chose when it was made,

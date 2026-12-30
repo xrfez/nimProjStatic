@@ -1325,7 +1325,8 @@ once, in that order. To use one, put it in a folder, add that folder with
 `addGridDirectory` and make a new transformer. A context remembers what it
 found: after a file was added to one of its folders, or a damaged one was
 replaced in place, make a new context, or add a folder to this one, before
-the new transformer.
+the new transformer. A grid of an operation with an empty `definition`
+does not help.
 
 Raises nothing.
 
