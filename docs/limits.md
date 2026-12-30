@@ -19,8 +19,9 @@
   operation. An operation given by its own string (`+proj=pipeline …`) or code is refused
   (`ProjDefinitionError`).
 - **Added shifts.** A shift added to a CRS (`+towgs84`, `+nadgrids`, TOWGS84) is ignored
-  between two CRS that name the same datum, so the point is not moved twice. Into another
-  datum, PROJ uses the shift; its accuracy is unknown, so the point is not clean.
+  between two CRS that name the same datum: the point is not moved by it. Into another datum
+  PROJ uses it: do not apply it yourself as well. Its accuracy is unknown, so the point is
+  not clean.
 - **Heights.** From a 2D CRS into a CRS with heights, the supplied z passes through and
   `Outcome.heightUntransformed` counts the point. From a CRS with heights or geocentric XYZ
   into a CRS with neither, a nonzero z counts if the operation moves the point or is a ballpark.
