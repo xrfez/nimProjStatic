@@ -11,6 +11,9 @@
 ## --mode (setgid folders).
 ## Seen to fail when a native.yml build command omits `--from-source`.
 ## Seen to fail without the Windows directives, thread-local storage or symbol refusal.
+## The names the Windows archives ask for: seen to fail without the refusal, without
+## `__imp_` taken off, and with Zig's lists, the archives' own names or the short list
+## left out of the known ones.
 ## Seen to fail with the checkout's old build selected despite a build-root override.
 ## The Darwin pack fails without the GNU tar selection, the refusal when no
 ## GNU tar exists, or the shasum fallback.
@@ -92,6 +95,66 @@ when defined(linux):
               pin = line.substr(at + prefix.len).split(' ')[0]
             doAssert at >= 0 and pin.len == digits and pin.allCharsInSet(HexDigits),
               "native.yml names a tool without its checksum: " & line.strip
+
+    block foreignNames: # what native.yml lets the Windows archives ask for
+      const
+        start = "      - name: Inspect the Windows archive\n"
+        run = "        run: |\n"
+      let
+        yaml = readFile(repo / ".github" / "workflows" / "native.yml")
+        step = yaml.substr(yaml.find(start) + start.len)
+        body =
+          step.substr(step.find(run) + run.len, step.find("\n      - ")).unindent(10)
+        tools = tmp / "windows tools"
+        lists = tools / "libc/mingw/lib-common"
+      createDir(lists)
+      createDir(tmp / "build-1/windows-x86_64")
+      writeFile(tools / "step", body)
+      writeFile(
+        lists / "api-ms-win-crt-stdio.def", "EXPORTS\n_errno\nclose == _close\n"
+      )
+      writeFile(lists / "kernel32.def.in", "EXPORTS\nSleep\n")
+      writeFile(lists / "shell32.def", "EXPORTS\nSHGetFolderPathW\n")
+      for (name, script) in {
+        "llvm-objdump": "",
+        "llvm-readobj": "",
+        "llvm-nm": """
+case $1 in
+  --defined-only) echo 'proj_info T 0 0' ;;
+  *) printf '%s U 0 0\n' proj_info snprintf "$WANTED" ;;
+esac""",
+        "zig": """
+case $1 in
+  env) echo "    .lib_dir = \"$TOOLS\"," ;;
+  cc) for file; do :; done; cat "$file" ;;
+esac""",
+      }:
+        writeFile(tools / name, "#!/bin/sh\n" & script & "\n")
+        setFilePermissions(tools / name, {fpUserRead, fpUserWrite, fpUserExec})
+      for (wanted, refused) in {
+        "__imp__errno": false,
+        "close": false,
+        "Sleep": false,
+        "__imp_SHGetFolderPathW": false,
+        "sscanf": true,
+        "__imp_sscanf": true,
+      }:
+        let (output, code) = run(
+          [
+            "env",
+            "PATH=" & tools & ":" & getEnv("PATH"),
+            "TOOLS=" & tools,
+            "WANTED=" & wanted,
+            "GITHUB_WORKSPACE=" & tmp,
+            "COPY=1",
+            "sh",
+            "-e",
+            tools / "step",
+          ]
+        )
+        doAssert code == ord(refused) and
+          ("ask for names that neither Windows nor ucrt exports" in output) == refused,
+          wanted & ": exit " & $code & ", " & output
 
     block usage:
       for args in [@[], @[""], @[target, "out"]]:

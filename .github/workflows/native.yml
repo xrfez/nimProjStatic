@@ -144,6 +144,39 @@ jobs:
             echo "libproj.a defines unprefixed C++ or unwinder symbols"
             exit 1
           fi
+          # GCC 11.1 takes a name that ucrt lacks from msvcrt.dll, a second C runtime. So the
+          # archives ask only for what Windows and ucrt export, by Zig's lists, and for names
+          # that every MinGW toolchain supplies soundly: these.
+          cat > known <<'NAMES'
+          ___chkstk_ms
+          __ImageBase
+          __divdc3
+          __divti3
+          __isnan
+          __isnanf
+          __signbit
+          atexit
+          btowc
+          fprintf
+          printf
+          snprintf
+          vfprintf
+          vsnprintf
+          wctob
+          NAMES
+          mingw=$(zig env | sed -n 's/.*\.lib_dir = "\(.*\)",/\1/p')/libc/mingw
+          cat "$mingw"/lib-common/api-ms-win-crt-*.def* "$mingw"/lib-common/kernel32.def.in \
+            "$mingw"/lib-common/shell32.def > exports.in
+          zig cc -target x86_64-windows-gnu -w -E -P -x c -I "$mingw/def-include" exports.in > exports
+          sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\).*/\1/p' exports >> known
+          llvm-nm --defined-only --format=posix lib/*.a > defined
+          awk 'NF > 1 { print $1 }' defined >> known
+          llvm-nm --undefined-only --format=posix lib/*.a > undefined
+          awk 'NF > 1 { sub(/^__imp_/, "", $1); print $1 }' undefined > wanted
+          if grep -vxFf known wanted; then
+            echo "the Windows archives ask for names that neither Windows nor ucrt exports"
+            exit 1
+          fi
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
