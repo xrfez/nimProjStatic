@@ -11,10 +11,12 @@
   which GNU ld before 2.44 (Nim's GCC 11.1 has 2.36.1) breaks, and no longer takes `sscanf`
   and `swprintf` from `msvcrt.dll` with that GCC. Build folders of an
   older recipe need one rebuild.
-- On Windows a program linked by a MinGW GCC made for `msvcrt.dll`, such as Nim's GCC 11.1, takes
-  its streams, heap and threads from UCRT alone. Before, `echo` crashed in every program with
-  PROJ. The package uses the static winpthreads archive and lets GCC select its support libraries.
-  The guide says how to use `iostream` in such a program.
+- On Windows, in a program linked by a MinGW GCC made for `msvcrt.dll`, such as Nim's GCC 11.1,
+  Nim, PROJ and the thread library take their streams, heap and threads from UCRT alone. Before,
+  `echo` crashed in every program with PROJ. The package uses the static winpthreads archive and
+  lets GCC select its support libraries. Other C and C++ libraries of the program must be linked
+  above `import nimProjStatic`, or the program can hang:
+  [the guide](docs/guide/windows.md#c-and-c-libraries-with-mingw-gcc) shows how.
 - On a Windows computer the first compile runs no `sh`. It downloads the finished library with
   the `curl`, `tar` and `certutil` of Windows 10 (version 1803 or newer), or stops and says
   what to do. No library of recipe 9 is published yet, so build it on Linux or WSL and pass

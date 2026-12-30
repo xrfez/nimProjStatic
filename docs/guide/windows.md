@@ -4,9 +4,10 @@
 
 Use 64-bit Nim and MinGW GCC on Windows x86-64. Nim's MinGW GCC 11.1 works. Put the
 compiler's `bin` directory on your `PATH`. Clang from llvm-mingw works with
-`--cc:clang`. For C++ code in the same program, see
-[C++ and iostream](#c-and-iostream-with-mingw-gcc).
-MinGW GCC needs the static `libpthread.a` archive, which Win32- or MCF-thread distributions can omit if they ship without winpthreads.
+`--cc:clang`. If your program links other C or C++ libraries, their
+[place in the program](#c-and-c-libraries-with-mingw-gcc) matters with MinGW GCC.
+MinGW GCC needs the static `libpthread.a` archive, which Win32- or MCF-thread distributions
+can omit if they ship without winpthreads.
 
 The first compile downloads the finished library with the `curl`, `tar` and `certutil` of
 Windows 10 (version 1803 or newer). It needs no `sh` and no CMake, and it never builds PROJ
@@ -32,25 +33,32 @@ $proj = 'C:\libs\windows-x86_64'
 nim c --cc:gcc "-d:nimProjStaticDir=$proj" app.nim
 ```
 
-### C++ and iostream with MinGW GCC
+### C and C++ libraries with MinGW GCC
 
 PROJ runs on Windows' newer C runtime, UCRT. Nim's GCC 11.1 and many other MinGW GCCs were made
-for the older `msvcrt.dll`. The package links such a program so that its C code, its threads
-and Nim itself use UCRT. GCC's C++ library is linked after that, and `iostream` depends on how:
-
-| Your program | `iostream` |
-|---|---|
-| `nim cpp` as it is, with `libstdc++-6.dll` | works. The program needs GCC's `libstdc++-6.dll`, `libgcc_s_seh-1.dll` and `libwinpthread-1.dll` on its `PATH` or beside it |
-| `nim cpp` with `--passL:-static`, or `nim c` with a `.cpp` file | hangs at the first `std::cout`, unless the C++ library comes first |
-
-To put the C++ library first, write this above `import nimProjStatic` in the main module:
+for the older `msvcrt.dll`. With such a GCC, link every static C or C++ library of your program
+above `import nimProjStatic` in the main module:
 
 ```nim fragment
-{.passL: "-static -lstdc++".}
+{.passL: "-LC:/libs/notes/lib -lnotes".} # your libraries
+{.passL: "-static -lstdc++".} # only if one of them, or a .cpp file, is C++
 import nimProjStatic
 ```
 
-Then `std::cout`, `std::cin`, files, exceptions, `std::thread` and `std::async` work in both.
+A module that links a library itself is imported above `nimProjStatic` too. Do not name the
+library with `--passL` on the command line or in a `nim.cfg`: Nim puts those after the package's
+libraries. C files that Nim compiles (`{.compile.}`) may stand anywhere.
+
+A library that comes later can get some of its functions from `msvcrt.dll` and the others from
+UCRT. The program compiles, then hangs or crashes when the library reads or writes a file, or at
+`std::cout`. The same happens with `-lstdc++` below the import, and in a program with C++ code
+that names no `-lstdc++` but links it statically (`nim cpp` with `--passL:-static`, `nim c` with
+a `.cpp` file).
+
+With the C++ library above the import, `std::cout`, `std::cin`, files, exceptions, `std::thread`
+and `std::async` work. Plain `nim cpp` works without that line: it uses GCC's `libstdc++-6.dll`,
+`libgcc_s_seh-1.dll` and `libwinpthread-1.dll`, which must be on the `PATH` or beside the program.
+
 This was tried with Nim's GCC 11.1 under Wine, not on Windows. Wide streams (`std::wcout`,
 `std::wifstream`) are untested. A MinGW GCC made for UCRT has one C runtime and needs none of this.
 

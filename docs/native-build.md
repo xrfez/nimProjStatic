@@ -310,7 +310,8 @@ time and links:
   `-lshell32 -lole32`, and with GCC `-Wl,-u,pthread_create -l:libpthread.a -lucrt -lmingwex
   -lmingw32 -lucrt` for both `nim c` and `nim cpp`. Forcing `pthread_create` pulls in winpthreads
   before GCC adds its default libraries, so winpthreads and mingwex resolve their C runtime calls
-  against UCRT even with a GCC made for `msvcrt.dll`.
+  against UCRT even with a GCC made for `msvcrt.dll`. This does not reach a library that stands
+  later in the link: see [C and C++ libraries](guide/windows.md#c-and-c-libraries-with-mingw-gcc).
   With Nim's GCC 11.1, winpthreads still imports `_setjmp` from `msvcrt.dll` for its own jump
   buffer. Nim's `putEnv` may import `msvcrt.dll`'s `_environ` to
   compare it with `nil`. C code should use `getenv` to read UCRT's environment.
@@ -322,8 +323,7 @@ time and links:
   every MinGW toolchain supplies soundly (`native.yml` keeps the list): what ucrt lacks, GCC
   11.1 takes from `msvcrt.dll`, a second C runtime. So `native/windows-ucrt.cpp` puts `sscanf`,
   `swprintf`, `strtold` and `wcstold` in `libproj.a`, under private names too. Link with 64-bit Nim
-  and MinGW GCC, llvm-mingw Clang, or Zig. For GCC's C++ standard library in the same program, see
-  [C++ and iostream](guide/windows.md#c-and-iostream-with-mingw-gcc).
+  and MinGW GCC, llvm-mingw Clang, or Zig.
 
 Targets: `linux-x86_64` and `linux-aarch64` (on a machine of that kind, with its `cc` and
 `c++`), `windows-x86_64` (from Linux, with zig: a toolchain file in the build tree sets

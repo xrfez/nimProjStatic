@@ -6,9 +6,7 @@
 
 import std/[options, os, tempfiles, unittest]
 import nimProjStatic
-import fixtures
-when defined(windows) and defined(gcc):
-  import crtimports
+import fixtures, crtimports
 
 const conus = "us_noaa_conus.tif"
 
@@ -102,11 +100,43 @@ suite "isolation":
 
   test "this program, which has threads, runs on one C runtime on Windows":
     # Seen to fail with " -lucrt" alone in private/abi.nim (_lock, _unlock,
-    # printf, getc and more), and without its -lgcc_eh, -l:libpthread.a, -lmingwex,
-    # -lmingw32 or last -lucrt, each taken out alone.
+    # printf, getc and more), and without its -Wl,-u,pthread_create, -l:libpthread.a,
+    # -lmingwex, -lmingw32 or last -lucrt, each taken out alone.
     when defined(windows) and defined(gcc):
       check compileOption("threads")
       check foreignCrtImports(getAppFilename()) == newSeq[string]()
+
+  test "the check of the C runtime reads what any binutils prints":
+    # Seen to fail when only rows of three fields are read, when a table without
+    # rows is accepted, when reading goes on after a table's empty line or into
+    # another library's table, and when a program without msvcrt.dll is refused.
+    const
+      three = "Hint/Ord Member-Name Bound-To"
+      four = "Ordinal  Hint  Member-Name  Bound-To"
+    let dir = createTempDir("nimProjStatic-", "-table")
+    try:
+      proc read(library, heading, rows: string): seq[string] =
+        writeFile(
+          dir / "table.txt",
+          "\tDLL Name: KERNEL32.dll\n\tvma:  " & heading &
+            "\n\t1104e8a\t  670  Sleep\n\n" & "\tDLL Name: " & library & "\n\tvma:  " &
+            heading & "\n" & rows &
+            "\n\nThe Function Table\nvma:  Begin End\n 1000 2000 3000\n",
+        )
+        foreignCrtNames(dir / "table.txt")
+
+      check read(
+        "msvcrt.dll", three, "\t1104e94\t  670  _setjmp\n\t1104e9e\t   92  _lock"
+      ) == @["_lock"]
+      check read(
+        "msvcrt.dll", four,
+        "\t01104e94  <none>  029e  _setjmp\n\t01104e9e  <none>  005c  _lock",
+      ) == @["_lock"]
+      check read("USER32.dll", three, "\t1104e94\t  670  GetDC") == newSeq[string]()
+      expect AssertionDefect:
+        discard read("msvcrt.dll", three, "")
+    finally:
+      removeDir(dir)
 
   test "a link in a grid directory is followed only to a grid directory":
     when not defined(windows): # links need privileges there

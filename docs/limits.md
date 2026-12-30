@@ -10,6 +10,10 @@
   calls on it raise `ProjThreadError`, and destroying it there is not checked. A `ProjContext`
   and a `Transformer` cannot be copied (move them). A `Crs` can, and copies share one object.
   A CRS and a transformer stay valid after their `ProjContext` is gone.
+- **Other C and C++ libraries on Windows.** With a MinGW GCC made for `msvcrt.dll`, such as Nim's
+  GCC 11.1, a program that links one below `import nimProjStatic`, or with `--passL`, can hang or
+  crash when it reads or writes a file.
+  [Link it above the import](guide/windows.md#c-and-c-libraries-with-mingw-gcc).
 - **Shared libraries (`--app:lib`).** Code at module level runs while the library is being
   loaded: an unhandled error there ends the program that loads it, and a context made there
   belongs to the thread that loaded the library.

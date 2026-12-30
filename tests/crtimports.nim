@@ -8,6 +8,35 @@ const crtNeutral = ["_environ", "_setjmp", "sscanf", "swprintf"]
   # _setjmp (winpthreads), sscanf and swprintf (libproj.a) touch nothing but the
   # memory they are given.
 
+proc foreignCrtNames*(table: string): seq[string] =
+  ## The functions imported from msvcrt.dll beside the neutral ones, in the file
+  ## `table`, which holds what `objdump -p` prints. Fails when msvcrt.dll is
+  ## listed and no function of it could be read.
+  result = @[]
+  var
+    libraries, functions = 0
+    msvcrtListed, inMsvcrt, inRows = false
+  for line in lines(table):
+    # "\tDLL Name: msvcrt.dll", a heading that starts with "vma:", one row for each
+    # function, "". The name is a row's last field: binutils 2.40 prints two before
+    # it (vma, hint), 2.47 three (vma, ordinal, hint).
+    let fields = line.splitWhitespace
+    if line.contains("DLL Name: "):
+      inc libraries
+      inMsvcrt = fields[^1].toLowerAscii == "msvcrt.dll"
+      msvcrtListed = msvcrtListed or inMsvcrt
+      inRows = false
+    elif fields.len == 0:
+      inMsvcrt = false
+    elif inRows and inMsvcrt:
+      inc functions
+      if fields[^1] notin crtNeutral:
+        result.add fields[^1]
+    elif fields[0] == "vma:":
+      inRows = true
+  doAssert libraries > 0, "no import table"
+  doAssert functions > 0 or not msvcrtListed, "no row of msvcrt.dll was read"
+
 proc foreignCrtImports*(program: string): seq[string] =
   ## The functions `program` (an .exe or .dll) imports from msvcrt.dll beside the
   ## neutral ones. PROJ runs on UCRT: any other could be given a stream, a heap
@@ -20,18 +49,4 @@ proc foreignCrtImports*(program: string): seq[string] =
   defer:
     removeFile(table)
   doAssert code == 0, "objdump -p " & program & ": exit " & $code
-  result = @[]
-  var
-    libraries = 0
-    inMsvcrt = false
-  for line in lines(table):
-    # "\tDLL Name: msvcrt.dll", a heading, "\t10fbe66\t   92  _lock"..., "".
-    let fields = line.splitWhitespace
-    if line.contains("DLL Name: "):
-      inc libraries
-      inMsvcrt = fields[^1].toLowerAscii == "msvcrt.dll"
-    elif fields.len == 0:
-      inMsvcrt = false
-    elif inMsvcrt and fields.len == 3 and fields[^1] notin crtNeutral:
-      result.add fields[^1]
-  doAssert libraries > 0, "no import table in " & program
+  result = foreignCrtNames(table)
