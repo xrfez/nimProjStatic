@@ -477,6 +477,7 @@ jobs:
     if: ${{ !github.event.repository.private }}   # free on public repositories only
     needs: windows-cross
     runs-on: windows-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
@@ -515,6 +516,8 @@ jobs:
       - name: Build and run the README example on Windows
         shell: pwsh
         run: |
+          # Otherwise the exit code of a crashed example can end the script before gdb runs.
+          $PSNativeCommandUseErrorActionPreference = $false
           where.exe nim
           where.exe gcc
           nim --version
@@ -538,7 +541,8 @@ jobs:
           if ($exampleExit -ne 0) {
             $gdb = Join-Path $env:RUNNER_TEMP nim-windows/mingw64/bin/gdb.exe
             if (Test-Path -LiteralPath $gdb -PathType Leaf) {
-              & $gdb -nx -batch -ex run -ex bt -ex 'info sharedlibrary' `
+              # The empty pipe leaves gdb and the example no input to wait for.
+              @() | & $gdb -nx -batch -ex run -ex bt -ex 'info sharedlibrary' `
                 -ex 'info registers' --args $exe
             }
             exit $exampleExit

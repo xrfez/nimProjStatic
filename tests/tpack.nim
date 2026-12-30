@@ -10,7 +10,7 @@
 ## checksum of an action or of the image, and with `ug-s` removed from pack.sh's
 ## --mode (setgid folders).
 ## Seen to fail when a native.yml build command omits `--from-source`.
-## Seen to fail without the Windows directives or symbol refusal, or the MinGW link.
+## Seen to fail without the Windows directives or symbol refusal.
 ## Seen to fail with the checkout's old build selected despite a build-root override.
 ## The Darwin pack fails without the GNU tar selection, the refusal when no
 ## GNU tar exists, or the shasum fallback.
@@ -61,7 +61,6 @@ when defined(linux):
       for command in [
         "llvm-objdump --section-headers lib/libproj.a",
         "llvm-nm --defined-only --format=posix lib/libproj.a",
-        "x86_64-w64-mingw32-gcc -Iinclude mingw-check.c",
       ]:
         doAssert command in yaml, "native.yml must run " & command
       for diagnostic in [

@@ -243,6 +243,22 @@ suite "the container":
         "name: windows-native-build" in job,
         "pass the native build artifact between jobs"
 
+    # Seen to fail with each of the three taken out of ci.yml, one at a time.
+    test "a crash of the example on Windows is reported, and a hang ends":
+      let
+        job = ci.split("\n  windows-native:\n", 1)[^1].split("\n  container:", 1)[0]
+        example = job.uncommented.split(
+          "\n      - name: Build and run the README example", 1
+        )[^1].split("\n      - name:", 1)[0]
+        preference = example.find("$PSNativeCommandUseErrorActionPreference = $false\n")
+      doAssert job.value("timeout-minutes:") == "45",
+        "give windows-native timeout-minutes: 45"
+      doAssert preference >= 0 and preference < example.find("where.exe nim"),
+        "let the example's step go on after a failed program: start it with " &
+          "$PSNativeCommandUseErrorActionPreference = $false"
+      doAssert "@() | & $gdb -nx -batch " in example,
+        "run gdb with -batch and an empty input"
+
     test "a commented-out apt line counts for nothing":
       let text = "# apt-get update && apt-get install -y jq\napt-get install -y cmake\n"
       doAssert "jq" notin text.installed, "a commented-out apt-get install required jq"
