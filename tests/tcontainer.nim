@@ -27,7 +27,8 @@
 # another series, a checksum that is no SHA-256 (each of the three), another
 # checksum in the Dockerfile, another OLDEST_NIM_VERSION, `setup-nim-action` or a
 # download from nim-lang.org in ci.yml, one job without the action, and each of
-# the two places renamed in the action and in the Dockerfile. Also with the
+# the two places renamed in the action and in the Dockerfile, and with the setup
+# step taken out of the job nimble-install (the count is seven). Also with the
 # archive's `sha256sum` check taken out of the action or of the Dockerfile, with
 # either line commented out, with `|| true` after either check, with the `exit 1`
 # of the action gone, and with `&& test -n "$good"` gone from the Dockerfile.
@@ -153,8 +154,8 @@ suite "the container":
       doAssert "setup-nim-action" notin ci, "use ./.github/actions/nim in ci.yml"
       doAssert "nim-lang.org/download" notin ci,
         "download Nim in .github/actions/nim only"
-      doAssert ci.count("uses: ./.github/actions/nim\n") == 6,
-        "each of the six jobs that build with Nim uses ./.github/actions/nim"
+      doAssert ci.count("uses: ./.github/actions/nim\n") == 7,
+        "each of the seven jobs that build with Nim uses ./.github/actions/nim"
 
     test "the action and the image ask the same two places and stop on a bad archive":
       let action = readFile(root / ".github" / "actions" / "nim" / "action.yml")

@@ -198,8 +198,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - &setup-nim-linux-x64
-        uses: ./.github/actions/nim
+      - uses: ./.github/actions/nim
         with:
           version: ${{ env.NIM_VERSION }}
           nightly: ${{ env.NIM_NIGHTLY }}
@@ -241,7 +240,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - *setup-nim-linux-x64
+      - uses: ./.github/actions/nim
+        with:
+          version: ${{ env.NIM_VERSION }}
+          nightly: ${{ env.NIM_NIGHTLY }}
+          sha256: ${{ env.NIM_SHA256_LINUX_X64 }}
+          arch: linux_x64
 
       - name: Install CMake and Ninja
         run: sudo apt-get update && sudo apt-get install -y cmake ninja-build
@@ -251,11 +255,18 @@ jobs:
         run: |
           trial=$(mktemp -d "$RUNNER_TEMP/nimble-install.XXXXXX")
           export HOME="$trial/home" NIMBLE_DIR="$trial/nimble"
+          unset XDG_CONFIG_HOME XDG_CACHE_HOME
           mkdir -p "$HOME" "$NIMBLE_DIR" "$trial/app"
           # Nimble asks for an index on an empty install, even with --offline.
           printf '[]\n' > "$NIMBLE_DIR/packages_official.json"
           cd "$trial/app"
-          nimble install -y --offline "file://$GITHUB_WORKSPACE"
+          # A pull request's commit is the fork's or a merge commit, not on this address.
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            nimble install -y --offline "file://$GITHUB_WORKSPACE"
+          else
+            # The address, not the folder: a user installs the pushed commit, and the folder would pass while that address does not.
+            nimble install -y "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY@#$GITHUB_SHA"
+          fi
           pkgs=("$NIMBLE_DIR"/pkgs2/nimProjStatic-*)
           pkg=${pkgs[0]}
           script="$pkg/nimProjStatic/native/build.sh"
