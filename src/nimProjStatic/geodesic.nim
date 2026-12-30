@@ -155,7 +155,8 @@ proc geodesicArea*(c: Crs, lon, lat: openArray[float]): GeodesicArea =
   ## Measures a ring on the ellipsoid of the geographic CRS `c` (a compound
   ## CRS uses its horizontal part). Edges follow the shortest geodesics.
   ## Give longitude east and latitude north in degrees, as in `geodesic`.
-  ## The ring closes automatically. A repeated closing vertex is optional.
+  ## The ring closes automatically. A repeated closing vertex is optional; it
+  ## has the same numbers as the first vertex (0 and 360 are two vertices).
   ##
   ## Area is nonnegative in either direction so the same boundary gives the
   ## same measurement. For a simple ring the smaller region is measured,

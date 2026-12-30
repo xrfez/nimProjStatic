@@ -16,7 +16,7 @@ All paths are below `src/`. `nimProjStatic.nim` imports and re-exports the publi
 | public | `nimProjStatic/catalog` | `crsCatalog`, `findCrs` |
 | public | `nimProjStatic/identify` | `getEpsgMatches` |
 | public | `nimProjStatic/factors` | `scaleFactors` |
-| public | `nimProjStatic/geodesic` | `geodesic`, `geodesicPoint` |
+| public | `nimProjStatic/geodesic` | `geodesic`, `geodesicPoint`, `geodesicArea` |
 | private | `private/box` | `LonLatBox` and geographic box operations |
 | private | `private/core` | the handle types and their hooks, PROJ errors to exceptions, file access |
 | private | `private/abi` | the raw binding of `proj.h` and the link flags |

@@ -15,8 +15,8 @@ never reads a `proj.db` from the disk.
   (no grid helps, also when one is listed), where they would apply.
 * `factors`: `scaleFactors`, the scale and convergence of a projected CRS
   at a place.
-* `geodesic`: `geodesic` and `geodesicPoint`, distance and direction on the
-  ellipsoid.
+* `geodesic`: `geodesic`, `geodesicPoint` and `geodesicArea`: distance,
+  direction, and the area and perimeter of a ring, on the ellipsoid.
 * `errors`: `ProjError` and its subtypes.
 
 See the [README](../README.md) for examples. Regenerate this page with `nim apidoc`.
@@ -821,7 +821,8 @@ proc geodesicArea(c: Crs; lon, lat: openArray[float]): GeodesicArea
 Measures a ring on the ellipsoid of the geographic CRS `c` (a compound
 CRS uses its horizontal part). Edges follow the shortest geodesics.
 Give longitude east and latitude north in degrees, as in `geodesic`.
-The ring closes automatically. A repeated closing vertex is optional.
+The ring closes automatically. A repeated closing vertex is optional; it
+has the same numbers as the first vertex (0 and 360 are two vertices).
 
 Area is nonnegative in either direction so the same boundary gives the
 same measurement. For a simple ring the smaller region is measured,

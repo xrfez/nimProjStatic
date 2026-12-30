@@ -13,8 +13,8 @@
 ##   (no grid helps, also when one is listed), where they would apply.
 ## * `factors`: `scaleFactors`, the scale and convergence of a projected CRS
 ##   at a place.
-## * `geodesic`: `geodesic` and `geodesicPoint`, distance and direction on the
-##   ellipsoid.
+## * `geodesic`: `geodesic`, `geodesicPoint` and `geodesicArea`: distance,
+##   direction, and the area and perimeter of a ring, on the ellipsoid.
 ## * `errors`: `ProjError` and its subtypes.
 runnableExamples:
   let ctx = newProjContext()
