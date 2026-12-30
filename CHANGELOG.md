@@ -4,13 +4,15 @@
 
 
 - `geodesicArea` measures the area and perimeter of a ring on the ellipsoid of a geographic CRS.
-- Native recipe 8 adds MinGW GCC and llvm-mingw Clang linking on Windows x86-64,
+- Native recipe 9 adds MinGW GCC and llvm-mingw Clang linking on Windows x86-64,
   including with Nim's bundled GCC 11.1. The Windows source build needs LLVM tools
   and bundles Zig's C++ runtime in `libproj.a`. The build also accepts Debian's
-  `llvm-objcopy-14` and `llvm-nm-14`. Recipe 7 build folders need one rebuild.
+  `llvm-objcopy-14` and `llvm-nm-14`. `libproj.a` has no native thread-local storage,
+  which GNU ld before 2.44 (Nim's GCC 11.1 has 2.36.1) breaks. Build folders of an
+  older recipe need one rebuild.
 - On a Windows computer the first compile runs no `sh`. It downloads the finished library with
   the `curl`, `tar` and `certutil` of Windows 10 (version 1803 or newer), or stops and says
-  what to do. No library of recipe 8 is published yet, so build it on Linux or WSL and pass
+  what to do. No library of recipe 9 is published yet, so build it on Linux or WSL and pass
   `-d:nimProjStaticDir`. An incomplete folder named that way stops the compile there.
 - `newTransformer` raises `ProjOperationError` naming the method when PROJ can compute none
   of the operations it found, as for EPSG:2985. Before, the transformer was made and every

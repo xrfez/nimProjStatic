@@ -8,6 +8,9 @@
 ## The library is built as this test was (`-d:danger`, else `-d:release`, else
 ## debug).
 ## Seen to fail on Windows after changing the expected easting in the child.
+## There the thread that loaded the library, in which PROJ has thrown and caught, ends
+## after the library is unloaded. Seen to crash (under wine) without `SlotOwner` in
+## native/windows-exception-globals.cpp.
 
 when defined(linux) or defined(macosx) or (defined(windows) and not defined(zigcc)):
   import std/[dynlib, os, osproc, tempfiles]
@@ -32,16 +35,36 @@ proc run(): cdouble {.exportc, dynlib.} =
   if matches > 0: x else: 0
 """
 
-  proc load(path: string) =
+  proc load(path: string): LibHandle =
     ## The child: loads the library at `path` and checks what it computed.
     let lib = loadLib(path)
     doAssert lib != nil, "the library does not load"
-    let run = cast[proc(): cdouble {.cdecl.}](lib.symAddr("run"))
+    let run = cast[proc(): cdouble {.cdecl, gcsafe.}](lib.symAddr("run"))
     doAssert run != nil
     doAssert abs(run() - 452019.4386) < 0.001
+    result = lib
+
+  when defined(windows):
+    var
+      loaded: Channel[LibHandle]
+      unloaded: Channel[bool]
+
+    proc loadAndOutlive(path: string) {.thread.} =
+      ## Ends after the main thread has unloaded the library.
+      loaded.send(load(path))
+      discard unloaded.recv()
 
   if paramCount() == 1:
-    load(paramStr(1))
+    when defined(windows):
+      var user: Thread[string]
+      loaded.open()
+      unloaded.open()
+      createThread(user, loadAndOutlive, paramStr(1))
+      unloadLib(loaded.recv())
+      unloaded.send(true)
+      joinThread(user)
+    else:
+      discard load(paramStr(1))
   else:
     let dir = createTempDir("nimProjStaticLib-", "")
     try:

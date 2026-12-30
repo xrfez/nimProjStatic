@@ -51,7 +51,7 @@ exec 3>&1 # the real stdout, for the result lines when --quiet redirects the res
 # ----------------------------------------------------------------- pins --
 # Bump RECIPE when the way things are built changes (flags, options),
 # or a pin changes, so that libraries built the old way are rebuilt.
-RECIPE=8
+RECIPE=9
 
 PROJ_VERSION=9.9.1
 PROJ_URLS="https://github.com/OSGeo/PROJ/releases/download/$PROJ_VERSION/proj-$PROJ_VERSION.tar.gz https://download.osgeo.org/proj/proj-$PROJ_VERSION.tar.gz"
@@ -717,8 +717,10 @@ cmake --build "$work/proj" --parallel "$JOBS"
 cmake --install "$work/proj"
 if [ "$target" = windows-x86_64 ]; then
   # Bundle only Zig's C++ runtime. GNU ld cannot use its weak new/delete
-  # definitions or its linker directives. Rename the runtime and PROJ's
-  # references together so another C++ library can use its own runtime.
+  # definitions or its linker directives, and before 2.44 it breaks native
+  # thread-local storage, which only cxa_exception_storage.obj has. Rename the
+  # runtime and PROJ's references together so another C++ library can use its
+  # own runtime.
   (
     export LC_ALL=C
     coff=$(mktemp -d "$work/coff.XXXXXX")
@@ -760,6 +762,7 @@ if [ "$target" = windows-x86_64 ]; then
       while read -r occurrence total member; do
         case ${archive##*/}:$member in
           c++.lib:new.obj|c++abi.lib:stdlib_new_delete.obj) continue ;;
+          c++abi.lib:cxa_exception_storage.obj) continue ;;
         esac
         if [ "$total" -gt 1 ]; then "$tar_" xN "$occurrence" "$archive" "$member"; fi
         index=$((index + 1))
@@ -767,9 +770,11 @@ if [ "$target" = windows-x86_64 ]; then
       done < members
       cd ..
     done
-    index=$((index + 1))
-    "$work/bin/zig-c++" -O2 -c "$here/windows-new-delete.cpp" \
-      -o "objects/$(printf '%05d.obj' "$index")"
+    for source in windows-new-delete.cpp windows-exception-globals.cpp; do
+      index=$((index + 1))
+      "$work/bin/zig-c++" -std=c++20 -O2 -c "$here/$source" \
+        -o "objects/$(printf '%05d.obj' "$index")"
+    done
     "$llvm_nm" --defined-only --format=posix objects/*.obj > symbols
     awk '$1 ~ /^(\.refptr\.|\.weak\.)?(_Z|__cxa_|_Unwind_|__gxx_|unw_|__unw_|__libunwind_|__gcc_personality|_GCC_specific_handler|__clang_call_terminate|__abort_message|__dynamic_cast|mbsnrtowcs|wcsnrtombs)/ {
       print $1, "nps_" $1

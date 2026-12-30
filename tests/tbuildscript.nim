@@ -424,7 +424,8 @@ fi
     # Seen to fail with the Windows Zig compiler wrappers' -s flag removed.
     # Seen to fail when the Windows archiver is given Linux's D modifier.
     # The archive checks fail without either weak-member exclusion, occurrence
-    # extraction, the replacement compile, stripping, or the symbol map.
+    # extraction, either replacement compile, stripping, or the symbol map, and with
+    # libc++abi's cxa_exception_storage.obj (native thread-local storage) left in.
     test "Windows wrappers and archive prepare COFF for MinGW GCC":
       let tmp = expandFilename(createTempDir("nimProjStatic-", "-windows-paths"))
       try:
@@ -450,13 +451,13 @@ case $1 in
     t) case ${3##*/} in
       libproj.a) printf '%s\n' proj.obj proj.obj ;;
       c++.lib) printf '%s\n' 'cache/runtime/libcxx.obj' 'cache/runtime/new.obj' ;;
-      c++abi.lib) printf '%s\n' cxa.obj stdlib_new_delete.obj ;;
+      c++abi.lib) printf '%s\n' cxa.obj cxa_exception_storage.obj stdlib_new_delete.obj ;;
       unwind.lib) echo unwind.obj ;;
     esac ;;
     x) case ${3##*/} in
       libproj.a) touch proj.obj ;;
       c++.lib) touch libcxx.obj new.obj ;;
-      c++abi.lib) touch cxa.obj stdlib_new_delete.obj ;;
+      c++abi.lib) touch cxa.obj cxa_exception_storage.obj stdlib_new_delete.obj ;;
       unwind.lib) touch unwind.obj ;;
     esac ;;
     xN) printf '%s\n' "$3 $5" >> "$STANDINS/occurrences" ;;
@@ -504,6 +505,7 @@ printf '%s\n' "$*" >> "$STANDINS/objcopy-calls"
         check "rcs libz.a" in archiveCalls
         check readFile(tmp / "occurrences") == "1 proj.obj\n2 proj.obj\n"
         check "windows-new-delete.cpp -o objects/00006.obj" in calls
+        check "windows-exception-globals.cpp -o objects/00007.obj" in calls
         let
           members = readFile(root / windows / "lib" / "libproj.a").splitWhitespace
           objcopyCalls = readFile(tmp / "objcopy-calls").strip.splitLines
@@ -511,6 +513,7 @@ printf '%s\n' "$*" >> "$STANDINS/objcopy-calls"
           @[
             "objects/00001.obj", "objects/00002.obj", "objects/00003.obj",
             "objects/00004.obj", "objects/00005.obj", "objects/00006.obj",
+            "objects/00007.obj",
           ]
         require objcopyCalls.len == members.len
         for i, member in members:
@@ -1340,7 +1343,7 @@ esac
 
         let (stamp, stampCode) = run("--stamp " & target)
         require stampCode == 0
-        check stamp.value("recipe=") == "8"
+        check stamp.value("recipe=") == "9"
         let (windowsStamp, windowsCode) = run("--stamp windows-x86_64")
         require windowsCode == 0
         writeFile(finished, stamp)
@@ -1411,30 +1414,30 @@ esac
                 "native-build.md#running-it-yourself)",
             ],
           )
-        let recipe7 = stamp.replace("recipe=8", "recipe=7")
+        let recipe8 = stamp.replace("recipe=9", "recipe=8")
         add(
-          "recipe 7 refused",
-          recipe7,
+          "recipe 8 refused",
+          recipe8,
           fails = true,
           says = @["no finished build of this recipe for " & target],
         )
         add(
-          "recipe 7 refused in the default folder",
-          recipe7,
+          "recipe 8 refused in the default folder",
+          recipe8,
           override = false,
           fails = true,
           says = @["no finished build of this recipe for " & target],
         )
         add(
-          "recipe 7 refused for windows",
-          windowsStamp.replace("recipe=8", "recipe=7"),
+          "recipe 8 refused for windows",
+          windowsStamp.replace("recipe=9", "recipe=8"),
           flags = " -d:nimProjStaticNoAutoBuild --os:windows --cpu:amd64 --cc:clang",
           fails = true,
           says = @["no finished build of this recipe for windows-x86_64"],
         )
         add(
-          "recipe 7 rebuilt",
-          recipe7,
+          "recipe 8 rebuilt",
+          recipe8,
           flags = "",
           calls = "--where\n--quiet\n",
           says = @[

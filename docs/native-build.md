@@ -113,7 +113,7 @@ When the libraries for `windows-x86_64` are missing or stale, the compiler runs
 finished archive (about 7 MB) with the `curl.exe`, `certutil.exe` and `tar.exe` of Windows
 (Windows 10 version 1803 or newer) and checks it against the SHA-256 in `build.sh`.
 
-- **No archive.** No archive of recipe 8 is published yet, so `build.sh` has no checksum for
+- **No archive.** No archive of recipe 9 is published yet, so `build.sh` has no checksum for
   one. Until it has, such a compile stops and says to
   [bring a finished folder](guide/windows.md#on-windows). With `-d:nimProjStaticFromSource`,
   a finished source build of the current recipe is used if available. Otherwise, bring one
@@ -200,7 +200,7 @@ Anyone can check an archive with the GitHub CLI: that this repository's workflow
 from `devel`, and that no byte has changed since.
 
 ```sh
-gh attestation verify nimProjStatic-native-9.9.1-r8-linux-x86_64.tar.gz \
+gh attestation verify nimProjStatic-native-9.9.1-r9-linux-x86_64.tar.gz \
   --repo xrfez/nimProjStatic \
   --signer-workflow xrfez/nimProjStatic/.github/workflows/native.yml \
   --source-ref refs/heads/devel
@@ -307,9 +307,12 @@ time and links:
 
 - Linux: the four archives (three with `-d:nimProjStaticExternalSqlite`), `-lstdc++ -lm -lpthread -ldl`
 - Windows: the four archives (three with `-d:nimProjStaticExternalSqlite`),
-  `-lshell32 -lole32`, and `-lucrt` with GCC. From recipe 8, `libproj.a`
+  `-lshell32 -lole32`, and `-lucrt` with GCC. `libproj.a`
   includes Zig's libc++, libc++abi and libunwind. Their private symbol names let
-  another C++ library use its own runtime. Link with 64-bit Nim and MinGW GCC,
+  another C++ library use its own runtime. From recipe 9 it has no native thread-local
+  storage, which GNU ld before 2.44 (Nim's GCC 11.1 has 2.36.1) breaks:
+  `native/windows-exception-globals.cpp` keeps libc++abi's record of caught exceptions in
+  a fiber-local slot. Link with 64-bit Nim and MinGW GCC,
   llvm-mingw Clang, or Zig. For programs that also use GCC's C++ standard library, use a
   MinGW GCC toolchain that targets UCRT.
 

@@ -26,6 +26,7 @@ All paths are below `src/`. `nimProjStatic.nim` imports and re-exports the publi
 | private | `private/sqlitecheck` | checks a SQLite that the program supplies |
 | private | `private/gridcheck` | whether a grid file is whole, asked before PROJ gets it |
 | build | `native/build.sh` | builds PROJ and what it uses, or downloads the finished archive |
+| build | `native/windows-*.cpp` | replace the parts of Zig's C++ runtime that GNU ld cannot link soundly |
 | build | `native/fetch.nims` | downloads the finished archive on a Windows computer |
 
 The `private/` paths are inside `nimProjStatic/`. They are not exported and not documented in
