@@ -167,7 +167,8 @@ jobs:
           set -euo pipefail
           cd "$GITHUB_WORKSPACE/build-$COPY"
           for lib in "$TARGET"/lib/*.a; do
-            members=$(ar -t "$lib" | wc -l)
+            # Apple's ar lists the archive's index too (__.SYMDEF SORTED).
+            members=$(ar -t "$lib" | grep -vc '^__\.SYMDEF')
             otool -l "$lib" | awk -v expected="$members" -v lib="$lib" '
               $1 == "minos" {
                 if ($2 != "11.0") {
