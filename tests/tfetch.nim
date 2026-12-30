@@ -19,6 +19,10 @@
 ## or a project's configuration read by the script; the mirror's last separator kept, or
 ## the mirror asked last; the package's folder one level off. Also seen to fail with the
 ## missing stamp, mismatching stamp, or required files accepted before installation.
+## Also seen to fail: the folder of the in-use download held with share mode 0, as a
+## scanner holds it, on real Windows (CI 52760007744; Wine does not enforce a folder's
+## share mode), and the linked file held with share mode 0 (under Wine too). In both cases
+## the test "... also when it is in use" waits and gives code 1.
 
 when defined(windows) and not defined(zigcc):
   import
@@ -118,13 +122,13 @@ when defined(windows) and not defined(zigcc):
     )
     result = startFetch(root, sum, mirror / archive, script = script).finish
 
-  proc hold(path: string): Handle =
-    ## Opens a folder or a file for this program alone, as a scanner does: nobody can
-    ## rename it, or read the file.
+  proc hold(path: string, share: DWORD = 0): Handle =
+    ## Opens a folder or a file for reading. With `share` 0 it is held for this program
+    ## alone, as a scanner holds it; FILE_SHARE_READ or FILE_SHARE_WRITE leave it to others.
     result = createFileW(
       newWideCString(path),
       GENERIC_READ,
-      0,
+      share,
       nil,
       OPEN_EXISTING,
       FILE_FLAG_BACKUP_SEMANTICS,
@@ -240,10 +244,14 @@ when defined(windows) and not defined(zigcc):
 
     test "the same download is left alone, also when it is in use":
       check fetch(tmp / "same", sum, mirror / archive)[1] == 0
+      # The folder as a process holds it whose current folder it is, and lib/libproj.a
+      # as a linker does: both at once.
       let
-        held = hold(tmp / "same" / target)
+        folder = hold(tmp / "same" / target, FILE_SHARE_READ or FILE_SHARE_WRITE)
+        lib = hold(tmp / "same" / target / "lib" / "libproj.a", FILE_SHARE_READ)
         (output, code) = fetch(tmp / "same", sum, mirror / archive)
-      discard closeHandle(held)
+      discard closeHandle(lib)
+      discard closeHandle(folder)
       checkpoint output
       check code == 0
       check "waiting" notin output
