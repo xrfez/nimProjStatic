@@ -35,8 +35,8 @@ PROJ's CMake options:
 Compiling a program that imports `nimProjStatic` runs the script by itself when the
 libraries for the target are missing or stale, at compile time (`private/nativebuild.nim`, from
 `private/abi.nim`). The target comes from the compile flags, not the machine: Linux
-(x86-64 or aarch64, as `--cpu` says, on a machine of that kind), or Windows x86-64 with
-`--os:windows` and zig (see [building for Windows](guide/windows.md)). The compiler says
+(x86-64 or aarch64, as `--cpu` says, on a machine of that kind), or Windows x86-64
+(see [building for Windows](guide/windows.md)). The compiler says
 whether it will try a finished archive or build from source and where the log is
 (`build-<target>.log`). A failure stops the compile with the end of the log.
 
@@ -82,6 +82,7 @@ nothing, it says so and builds from the pinned sources. A checksum mismatch stop
 
 The tools for a source build are listed under
 [the first compile](guide/getting-started.md#the-first-compile); Ninja is used when present.
+The Windows cross-build also needs Zig, `llvm-objcopy` and `llvm-nm` on PATH.
 Nothing is built by `nimble install`. A source build downloads about 15 MB of pinned source archives from `github.com`
 (PROJ, zlib), `www.sqlite.org` (SQLite) and `download.osgeo.org` (libtiff; PROJ's
 `download.osgeo.org`, zlib's `zlib.net/fossils` and SQLite's mirrors `www2.sqlite.org` and
@@ -166,7 +167,7 @@ Anyone can check an archive with the GitHub CLI: that this repository's workflow
 from `devel`, and that no byte has changed since.
 
 ```sh
-gh attestation verify nimProjStatic-native-9.9.1-r7-linux-x86_64.tar.gz \
+gh attestation verify nimProjStatic-native-9.9.1-r8-linux-x86_64.tar.gz \
   --repo xrfez/nimProjStatic \
   --signer-workflow xrfez/nimProjStatic/.github/workflows/native.yml \
   --source-ref refs/heads/devel
@@ -272,7 +273,13 @@ lib/            libproj.a libtiff.a libz.a libsqlite3.a
 time and links:
 
 - Linux: the four archives (three with `-d:nimProjStaticExternalSqlite`), `-lstdc++ -lm -lpthread -ldl`
-- Windows: the four archives, `-lc++ -lshell32 -lole32` (zig's libc++)
+- Windows: the four archives (three with `-d:nimProjStaticExternalSqlite`),
+  `-lshell32 -lole32`, and `-lucrt` with GCC. From recipe 8, `libproj.a`
+  includes Zig's libc++, libc++abi and libunwind. Their private symbol names let
+  another C++ library use its own runtime. Link with 64-bit Nim and MinGW GCC,
+  llvm-mingw Clang, or Zig. On Windows, point `-d:nimProjStaticDir` to the finished
+  build folder. For programs that also use GCC's C++ standard library, use a
+  MinGW GCC toolchain that targets UCRT.
 
 Targets: `linux-x86_64` and `linux-aarch64` (on a machine of that kind, with its `cc` and
 `c++`), `windows-x86_64` (from Linux, with zig: a toolchain file in the build tree sets

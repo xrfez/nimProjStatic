@@ -419,8 +419,8 @@ jobs:
         with:
           version: ${{ env.ZIG_VERSION }}
 
-      - name: Install CMake and Ninja
-        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build
+      - name: Install CMake, Ninja and LLVM
+        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build llvm
 
       - uses: actions/cache@v4
         with:

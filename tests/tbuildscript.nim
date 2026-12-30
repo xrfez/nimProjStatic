@@ -423,29 +423,71 @@ fi
 
     # Seen to fail with the Windows Zig compiler wrappers' -s flag removed.
     # Seen to fail when the Windows archiver is given Linux's D modifier.
-    test "Windows compiler wrappers suppress the CodeView object path":
+    # The archive checks fail without either weak-member exclusion, occurrence
+    # extraction, the replacement compile, stripping, or the symbol map.
+    test "Windows wrappers and archive prepare COFF for MinGW GCC":
       let tmp = expandFilename(createTempDir("nimProjStatic-", "-windows-paths"))
       try:
         standIns(tmp)
         writeFile(tmp / "go", "")
-        let zig = tmp / "bin" / "zig"
-        writeFile(
-          zig,
-          """
+        for (tool, body) in {
+          "zig": """
 #!/bin/sh
+set -eu
 case $1 in
-  cc|c++) printf '%s\n' "$*" >> "$STANDINS/zig-calls"; shift; exec cc "$@" ;;
-  ar) shift; exec ar "$@" ;;
+  cc|c++)
+    printf '%s\n' "$*" >> "$STANDINS/zig-calls"
+    case " $* " in
+      *" -v probe.cpp "*)
+        mkdir -p cache/runtime
+        touch cache/runtime/c++.lib cache/runtime/c++abi.lib cache/runtime/unwind.lib
+        echo 'lld-link cache/runtime/c++abi.lib cache/runtime/c++.lib cache/runtime/unwind.lib'
+        if [ "${BROKEN_PROBE:-}" = link ]; then echo "probe link failed"; exit 1; fi
+        if [ "${BROKEN_PROBE:-}" = runtime ]; then rm cache/runtime/unwind.lib; fi ;;
+    esac
+    shift; exec cc "$@" ;;
+  ar) case $2 in
+    t) case ${3##*/} in
+      libproj.a) printf '%s\n' proj.obj proj.obj ;;
+      c++.lib) printf '%s\n' 'cache/runtime/libcxx.obj' 'cache/runtime/new.obj' ;;
+      c++abi.lib) printf '%s\n' cxa.obj stdlib_new_delete.obj ;;
+      unwind.lib) echo unwind.obj ;;
+    esac ;;
+    x) case ${3##*/} in
+      libproj.a) touch proj.obj ;;
+      c++.lib) touch libcxx.obj new.obj ;;
+      c++abi.lib) touch cxa.obj stdlib_new_delete.obj ;;
+      unwind.lib) touch unwind.obj ;;
+    esac ;;
+    xN) printf '%s\n' "$3 $5" >> "$STANDINS/occurrences" ;;
+    rcs) case ${3##*/} in
+      libproj.a) dest=$3; shift 3; printf '%s\n' "$@" > "$dest" ;;
+      *) shift; exec ar "$@" ;;
+    esac ;;
+    *) exit 2 ;;
+  esac ;;
 esac
-exit 2
 """,
-        )
-        setFilePermissions(zig, {fpUserRead, fpUserWrite, fpUserExec})
+          "llvm-nm": """
+#!/bin/sh
+printf '%s\n' '_Znwy T 0 0' '__cxa_throw T 0 0' '_Unwind_Resume T 0 0' \
+  '__dynamic_cast T 0 0' '__gxx_personality_seh0 T 0 0' '__unw_step T 0 0' \
+  'unw_step T 0 0' '.refptr._ZTIi R 0 0' 'proj_info T 0 0'
+""",
+          "llvm-objcopy": """
+#!/bin/sh
+printf '%s\n' "$*" >> "$STANDINS/objcopy-calls"
+""",
+        }:
+          let file = tmp / "bin" / tool
+          writeFile(file, body)
+          setFilePermissions(file, {fpUserRead, fpUserWrite, fpUserExec})
         let
           root = tmp / "build"
           windows = "windows-x86_64"
           build =
-            "env KEEP_WORK=1 sh " & quoteShell(script) & " --from-source " & windows
+            "env KEEP_WORK=1 timeout 60 sh " & quoteShell(script) & " --from-source " &
+            windows
           cpp = root / windows / "work" / "bin" / "zig-c++"
         let (output, code) = execCmdEx(withStandIns(tmp, "windows", build, root))
         checkpoint output
@@ -460,8 +502,64 @@ exit 2
         let archiveCalls = readFile(tmp / "ar-calls").splitLines
         check "rcs libsqlite3.a" in archiveCalls
         check "rcs libz.a" in archiveCalls
+        check readFile(tmp / "occurrences") == "1 proj.obj\n2 proj.obj\n"
+        check "windows-new-delete.cpp -o objects/00006.obj" in calls
+        let
+          members = readFile(root / windows / "lib" / "libproj.a").splitWhitespace
+          objcopyCalls = readFile(tmp / "objcopy-calls").strip.splitLines
+        check members ==
+          @[
+            "objects/00001.obj", "objects/00002.obj", "objects/00003.obj",
+            "objects/00004.obj", "objects/00005.obj", "objects/00006.obj",
+          ]
+        require objcopyCalls.len == members.len
+        for i, member in members:
+          check objcopyCalls[i] ==
+            "--strip-debug --remove-section=.drectve --redefine-syms=symbol-map " &
+            member
+        for folder in walkDirs(root / windows / "work" / "coff.*"):
+          check readFile(folder / "symbol-map") == """
+.refptr._ZTIi nps_.refptr._ZTIi
+_Unwind_Resume nps__Unwind_Resume
+_Znwy nps__Znwy
+__cxa_throw nps___cxa_throw
+__dynamic_cast nps___dynamic_cast
+__gxx_personality_seh0 nps___gxx_personality_seh0
+__unw_step nps___unw_step
+unw_step nps_unw_step
+"""
+        for (failure, message) in [
+          ("link", "probe link failed"),
+          ("runtime", "could not find Zig's unwind.lib on its Windows C++ link line"),
+        ]:
+          let (failedOutput, failedCode) = execCmdEx(
+            withStandIns(
+              tmp, failure, "env BROKEN_PROBE=" & failure & " " & build, tmp / failure
+            )
+          )
+          checkpoint failedOutput
+          check failedCode == 1
+          check message in failedOutput
       finally:
         removeDir(tmp)
+
+    # Seen to fail with each LLVM tool's requirement removed in turn.
+    test "Windows source builds name the missing LLVM tool":
+      let tmp = createTempDir("nimProjStatic-", "-llvm")
+      defer:
+        removeDir(tmp)
+      for tool in ["sh", "dirname", "uname", "mkdir", "cmake"]:
+        createSymlink(findExe(tool), tmp / tool)
+      for tool in ["curl", "zig"]:
+        createSymlink(findExe("sh"), tmp / tool)
+      let env =
+        "PATH=" & quoteShell(tmp) & " NIMPROJSTATIC_BUILD_ROOT=" & quoteShell(tmp)
+      for tool in ["llvm-objcopy", "llvm-nm"]:
+        let (output, code) = run("--from-source windows-x86_64", env)
+        checkpoint output
+        check code == 1
+        check "'" & tool & "' not found: install LLVM tools" in output
+        createSymlink(findExe("sh"), tmp / tool)
 
     # Seen to fail when the Linux deterministic archive modifier is omitted.
     # Seen to fail with PROJ_OBJECT_LIBRARIES_POSITION_INDEPENDENT_CODE omitted.
@@ -1086,24 +1184,51 @@ exec /bin/mv "$@"
         discard execCmdEx("chmod -R u+w " & quoteShell(tmp))
         removeDir(tmp)
 
-    # Seen to fail with the README reference in the Windows compiler diagnostic.
-    test "Windows without the zig compiler points to the Windows guide":
+    # Seen to fail with each unsupported compiler or CPU check removed, and
+    # with -lucrt omitted for GCC or applied to every compiler.
+    test "Windows compiler checks and linker flags follow the toolchain":
       let tmp = createTempDir("nimProjStatic-", "-windows-guide")
       try:
-        let program = tmp / "p.nim"
+        let
+          program = tmp / "p.nim"
+          finished = tmp / "finished"
+          cache = tmp / "cache"
+          (stamp, stampCode) = run("--stamp windows-x86_64")
+        require stampCode == 0
+        createDir(finished / "lib")
+        createDir(finished / "include")
+        writeFile(finished / "BUILD-INFO", stamp)
+        for lib in ["proj", "tiff", "z", "sqlite3"]:
+          writeFile(finished / "lib" / ("lib" & lib & ".a"), "")
+        for header in ["proj.h", "geodesic.h"]:
+          writeFile(finished / "include" / header, "")
         writeFile(program, "import nimProjStatic\n")
-        let (output, code) = execCmdEx(
-          quoteShell(getCurrentCompilerExe()) &
-            " c --compileOnly --skipParentCfg --hints:off --os:windows --cpu:amd64 " &
-            "--cc:gcc -d:nimProjStaticNoAutoBuild --nimcache:" &
-            quoteShell(tmp / "cache") & " --path:" &
-            quoteShell(testsDir.parentDir / "src") & " " & quoteShell(program)
-        )
-        checkpoint output
-        check code != 0
-        check "compile with zig cc as the C compiler (see " &
-          "https://github.com/xrfez/nimProjStatic/blob/HEAD/docs/guide/windows.md)" in
-          output
+        for action in ["c --compileOnly --genScript", "check"]:
+          for (cpu, cc, message) in [
+            ("amd64", "vcc", "vcc is unsupported for Windows"),
+            ("amd64", "clang_cl", "clang-cl is unsupported for Windows"),
+            ("i386", "gcc", "32-bit Windows is unsupported. Use the 64-bit Nim"),
+            ("amd64", "gcc", ""),
+            ("amd64", "clang", ""),
+          ]:
+            let (output, code) = execCmdEx(
+              quoteShell(getCurrentCompilerExe()) & " " & action &
+                " --skipParentCfg --hints:off --os:windows --cpu:" & cpu & " --cc:" & cc &
+                " -d:nimProjStaticNoAutoBuild -d:nimProjStaticDir=" &
+                quoteShell(finished) & " --nimcache:" & quoteShell(cache) & " --path:" &
+                quoteShell(testsDir.parentDir / "src") & " " & quoteShell(program)
+            )
+            checkpoint output
+            if message.len > 0:
+              check code != 0
+              check message in output
+            else:
+              require code == 0
+              if action != "check":
+                let link = readFile(cache / "compile_p.bat")
+                check "-lshell32 -lole32" in link
+                check "-lc++" notin link
+                check ("-lucrt" in link) == (cc == "gcc")
       finally:
         removeDir(tmp)
 
@@ -1182,7 +1307,7 @@ exec /bin/mv "$@"
     # the compile succeeded with just that file missing.
     # Seen to fail with the Windows guide in the no-auto-build diagnostic.
     # Seen to fail with the refusal's old words, "no native PROJ build": the stale recipe cases.
-    # Seen to fail with RECIPE left at 6.
+    # Seen to fail with RECIPE left at 7.
     # Seen to fail with the old source-build progress message.
     # Seen to fail with the geodesic.h check removed from either completion check:
     # --where reported complete, or an explicit directory compiled without the header.
@@ -1215,7 +1340,7 @@ esac
 
         let (stamp, stampCode) = run("--stamp " & target)
         require stampCode == 0
-        check stamp.value("recipe=") == "7"
+        check stamp.value("recipe=") == "8"
         let (windowsStamp, windowsCode) = run("--stamp windows-x86_64")
         require windowsCode == 0
         writeFile(finished, stamp)
@@ -1286,30 +1411,30 @@ esac
                 "native-build.md#running-it-yourself)",
             ],
           )
-        let recipe6 = stamp.replace("recipe=7", "recipe=6")
+        let recipe7 = stamp.replace("recipe=8", "recipe=7")
         add(
-          "recipe 6 refused",
-          recipe6,
+          "recipe 7 refused",
+          recipe7,
           fails = true,
           says = @["no finished build of this recipe for " & target],
         )
         add(
-          "recipe 6 refused in the default folder",
-          recipe6,
+          "recipe 7 refused in the default folder",
+          recipe7,
           override = false,
           fails = true,
           says = @["no finished build of this recipe for " & target],
         )
         add(
-          "recipe 6 refused for windows",
-          windowsStamp.replace("recipe=7", "recipe=6"),
+          "recipe 7 refused for windows",
+          windowsStamp.replace("recipe=8", "recipe=7"),
           flags = " -d:nimProjStaticNoAutoBuild --os:windows --cpu:amd64 --cc:clang",
           fails = true,
           says = @["no finished build of this recipe for windows-x86_64"],
         )
         add(
-          "recipe 6 rebuilt",
-          recipe6,
+          "recipe 7 rebuilt",
+          recipe7,
           flags = "",
           calls = "--where\n--quiet\n",
           says = @[

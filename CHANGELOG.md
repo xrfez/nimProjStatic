@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Native recipe 8 adds MinGW GCC and llvm-mingw Clang linking on Windows x86-64,
+  including with Nim's bundled GCC 11.1. The Windows source build needs LLVM tools
+  and bundles Zig's C++ runtime in `libproj.a`. Recipe 7 build folders need one rebuild.
 - `newTransformer` raises `ProjOperationError` naming the method when PROJ can compute none
   of the operations it found, as for EPSG:2985. Before, the transformer was made and every
   point failed with `No inverse operation`.
@@ -18,7 +21,7 @@
 - Compile with `-d:nimProjStaticFromSource` to require a source build, including over a
   finished archive marked `PREBUILT`.
 - When PROJ rejects bare digits, the CRS error keeps PROJ's reason and suggests `EPSG:N`.
-- Native recipe 7 bundles PROJ 9.9.1, EPSG v13.108 (2026-11-30), SQLite 3.55.0,
+- Bundled versions are PROJ 9.9.1, EPSG v13.108 (2026-11-30), SQLite 3.55.0,
   zlib 1.4 and libtiff 4.7.2. The new EPSG dataset adds CRSs such as EPSG:23914
   (NATRF2022e2020 / UTM zone 14N) and updates the available operations.
   PROJ fixes axis handling for engineering and derived projected CRSs and operation selection

@@ -241,6 +241,7 @@ func belowRealDir(c: CtxObj, real: string): bool =
   false
 
 when defined(windows):
+  {.passC: "-D_WIN32_WINNT=0x0A00".}
   type WinHandle {.importc: "HANDLE", header: "<windows.h>".} = pointer
   let invalidHandle = cast[WinHandle](-1) # INVALID_HANDLE_VALUE
   const

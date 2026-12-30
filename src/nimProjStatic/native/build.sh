@@ -37,7 +37,8 @@
 #
 # Needs: sh, curl or wget, sha256sum (or shasum). Finished archives require tar
 # and gzip, and on Linux, glibc at least 2.28. A source build needs cmake >= 3.22.1,
-# a C and C++17 compiler (cc and c++, or $CC and $CXX), and for windows-x86_64 zig.
+# a C and C++17 compiler (cc and c++, or $CC and $CXX), and for windows-x86_64
+# zig and LLVM's llvm-objcopy and llvm-nm.
 # On macOS, install CMake with `brew install cmake`. Ninja is used when present.
 #
 # Environment: JOBS (parallel jobs, default: all cores), KEEP_WORK=1 (keep the
@@ -50,7 +51,7 @@ exec 3>&1 # the real stdout, for the result lines when --quiet redirects the res
 # ----------------------------------------------------------------- pins --
 # Bump RECIPE when the way things are built changes (flags, options),
 # or a pin changes, so that libraries built the old way are rebuilt.
-RECIPE=7
+RECIPE=8
 
 PROJ_VERSION=9.9.1
 PROJ_URLS="https://github.com/OSGeo/PROJ/releases/download/$PROJ_VERSION/proj-$PROJ_VERSION.tar.gz https://download.osgeo.org/proj/proj-$PROJ_VERSION.tar.gz"
@@ -249,6 +250,8 @@ need_build_tools() {
   need_download_tool
   if [ "$target" = windows-x86_64 ]; then
     need zig "the Windows target is cross-built with zig (https://ziglang.org)"
+    need llvm-objcopy "install LLVM tools to prepare the Windows PROJ archive"
+    need llvm-nm "install LLVM tools to prepare the Windows PROJ archive"
   fi
   CC=${CC:-cc}
   CXX=${CXX:-c++}
@@ -710,7 +713,75 @@ cmake_configure "$proj_src" "$work/proj" -DCMAKE_BUILD_TYPE=Release \
   "-DSQLite3_LIBRARY=$out/lib/libsqlite3.a"
 cmake --build "$work/proj" --parallel "$JOBS"
 cmake --install "$work/proj"
-cp "$work/projinst/lib/libproj.a" "$out/lib/"
+if [ "$target" = windows-x86_64 ]; then
+  # Bundle only Zig's C++ runtime. GNU ld cannot use its weak new/delete
+  # definitions or its linker directives. Rename the runtime and PROJ's
+  # references together so another C++ library can use its own runtime.
+  (
+    export LC_ALL=C
+    coff=$(mktemp -d "$work/coff.XXXXXX")
+    cd "$coff"
+    printf 'int main() {}\n' > probe.cpp
+    # Use relative cache paths because Zig prints the link arguments unquoted.
+    export ZIG_GLOBAL_CACHE_DIR=cache ZIG_LOCAL_CACHE_DIR=local-cache
+    if ! "$work/bin/zig-c++" -v probe.cpp -o probe.exe > link.log 2>&1; then
+      cat link.log
+      exit 1
+    fi
+    for runtime in c++ c++abi unwind; do
+      archive=$(awk -v name="$runtime.lib" '
+        /(^|[\/ ])lld-link / {
+          for (i = 1; i <= NF; i++)
+            if ($i ~ /^cache\// && substr($i, length($i) - length(name)) == "/" name)
+              print $i
+        }' link.log)
+      if [ ! -f "$archive" ]; then
+        echo "error: could not find Zig's $runtime.lib on its Windows C++ link line" >&2
+        exit 1
+      fi
+      cp "$archive" "$runtime.lib"
+    done
+
+    mkdir objects
+    index=0
+    for archive in "$work/projinst/lib/libproj.a" "$PWD/c++.lib" "$PWD/c++abi.lib" "$PWD/unwind.lib"; do
+      mkdir "${archive##*/}.members"
+      cd "${archive##*/}.members"
+      "$tar_" t "$archive" > paths
+      sed 's|.*/||' paths > names
+      "$tar_" x "$archive"
+      # PROJ has archive members with the same basename in different source
+      # directories. Extract each occurrence before giving it a unique name.
+      awk '{name[NR] = $0; total[$0]++}
+        END {for (i = 1; i <= NR; i++) print ++seen[name[i]], total[name[i]], name[i]}' \
+        names > members
+      while read -r occurrence total member; do
+        case ${archive##*/}:$member in
+          c++.lib:new.obj|c++abi.lib:stdlib_new_delete.obj) continue ;;
+        esac
+        if [ "$total" -gt 1 ]; then "$tar_" xN "$occurrence" "$archive" "$member"; fi
+        index=$((index + 1))
+        cp "$member" "../objects/$(printf '%05d.obj' "$index")"
+      done < members
+      cd ..
+    done
+    index=$((index + 1))
+    "$work/bin/zig-c++" -O2 -c "$here/windows-new-delete.cpp" \
+      -o "objects/$(printf '%05d.obj' "$index")"
+    llvm-nm --defined-only --format=posix objects/*.obj > symbols
+    awk '$1 ~ /^(\.refptr\.|\.weak\.)?(_Z|__cxa_|_Unwind_|__gxx_|unw_|__unw_|__libunwind_|__gcc_personality|_GCC_specific_handler|__clang_call_terminate|__abort_message|__dynamic_cast|mbsnrtowcs|wcsnrtombs)/ {
+      print $1, "nps_" $1
+    }' symbols > renames
+    sort -u renames > symbol-map
+    for object in objects/*.obj; do
+      llvm-objcopy --strip-debug --remove-section=.drectve --redefine-syms=symbol-map "$object"
+    done
+    "$tar_" rcs libproj.a objects/*.obj
+    mv libproj.a "$out/lib/libproj.a"
+  )
+else
+  cp "$work/projinst/lib/libproj.a" "$out/lib/"
+fi
 cp "$work/projinst/include/proj.h" "$work/projinst/include/proj_experimental.h" \
   "$work/projinst/include/proj_constants.h" "$work/projinst/include/geodesic.h" "$out/include/"
 

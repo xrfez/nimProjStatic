@@ -45,13 +45,22 @@ const
 
 when targetName == "unsupported":
   {.error: "nimProjStatic: only Linux, Windows and macOS are supported".}
-when targetName == "windows-x86_64" and not defined(clang):
-  {.
-    error:
-      "nimProjStatic: the Windows build links C++ code compiled by zig: " &
-      "compile with zig cc as the C compiler (see " &
-      "https://github.com/xrfez/nimProjStatic/blob/HEAD/docs/guide/windows.md)"
-  .}
+when defined(windows):
+  when sizeof(int) == 4:
+    {.
+      error:
+        "nimProjStatic: 32-bit Windows is unsupported. Use the 64-bit Nim for x86-64."
+    .}
+  when defined(vcc):
+    {.
+      error:
+        "nimProjStatic: vcc is unsupported for Windows. Use MinGW GCC or llvm-mingw Clang."
+    .}
+  when defined(clang_cl):
+    {.
+      error:
+        "nimProjStatic: clang-cl is unsupported for Windows. Use MinGW GCC or llvm-mingw Clang."
+    .}
 
 const
   # The native build for the target: found or obtained by native/build.sh
@@ -76,7 +85,7 @@ const
   earlyMacProj = defined(macosx) and compileOption("app", "lib")
   cxxRuntime =
     when defined(windows):
-      " -lc++ -lshell32 -lole32"
+      " -lshell32 -lole32" & (when defined(gcc): " -lucrt" else: "")
     elif defined(macosx):
       " -lc++"
     else:

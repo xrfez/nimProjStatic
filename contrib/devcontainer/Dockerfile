@@ -16,7 +16,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 # build.sh downloads with curl; cmake unpacks the sources.
 RUN apt-get update -qq \
  && apt-get install -y -qq --no-install-recommends \
-      build-essential ca-certificates cmake curl git ninja-build xz-utils \
+      build-essential ca-certificates cmake curl git llvm ninja-build xz-utils \
  && rm -rf /var/lib/apt/lists/*
 
 # Nim's release archive (x86-64 or arm64) from nim-lang.org, or from nim-lang/nightlies on

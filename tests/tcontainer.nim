@@ -22,6 +22,7 @@
 #
 # zig in native.yml, which builds the finished libraries: seen to fail with another
 # version there, and with a second line `version:`.
+# Seen to fail with llvm removed from either the Windows cross job or the image.
 #
 # Nim's archive, seen to fail with each of these, one at a time: a nightly tag of
 # another series, a checksum that is no SHA-256 (each of the three), another
@@ -220,6 +221,10 @@ suite "the container":
         doAssert package in ours,
           "add " & package & " to the apt-get install of " &
             "contrib/devcontainer/Dockerfile, or end ci.yml's line with `# container: not needed`"
+
+    test "the Windows cross job installs LLVM":
+      let job = ci.split("\n  windows-cross:\n")[^1].split("\n  windows-run:\n")[0]
+      doAssert "llvm" in job.installed, "install llvm in the windows-cross job"
 
     test "a commented-out apt line counts for nothing":
       let text = "# apt-get update && apt-get install -y jq\napt-get install -y cmake\n"
