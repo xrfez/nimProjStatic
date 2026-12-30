@@ -11,8 +11,9 @@
 ## garbage proj.db, a proj.ini turning the network and "only best" on, and a grid, is
 ## PROJ_DATA, PROJ_LIB and the working directory of every test; PROJ_AUX_DB names the
 ## garbage proj.db (PROJ fails on every context if it reads it); PROJ_NETWORK and
-## PROJ_ONLY_BEST_DEFAULT are on. Each test program is checked with `ldd` on Linux
-## or `otool -L` on macOS to load no PROJ, SQLite or libtiff shared library.
+## PROJ_ONLY_BEST_DEFAULT are on. Each test program is checked with `ldd` on Linux,
+## `otool -L` on macOS or MinGW's `objdump -p` on Windows for imports of PROJ, SQLite
+## or libtiff shared libraries.
 ## Each `tests/reject/r*.nim` must fail to compile with the text on its `## Expect: `
 ## line. `nimcheck` is `nim check` on a module that imports the package (what editors
 ## run): it must succeed, whether or not the native build is there.
@@ -170,11 +171,19 @@ proc spareMemoryMb(): int =
 proc unwantedLibraries(exe: string): string =
   ## The PROJ, SQLite and libtiff shared libraries that exe would load, or the
   ## inspection command's error.
-  when defined(linux) or defined(macosx):
+  when defined(linux) or defined(macosx) or defined(windows):
     const
-      tool = when defined(macosx): "otool" else: "ldd"
+      tool =
+        when defined(windows):
+          "objdump"
+        elif defined(macosx):
+          "otool"
+        else:
+          "ldd"
       command =
-        when defined(macosx):
+        when defined(windows):
+          tool & " -p "
+        elif defined(macosx):
           tool & " -L "
         else:
           tool & " "
@@ -187,9 +196,12 @@ proc unwantedLibraries(exe: string): string =
         if heading:
           heading = false
         else:
-          let l = line.toLowerAscii
-          if "proj" in l or "sqlite" in l or "tiff" in l:
-            result.add "shared library loaded: " & line.strip & "\n"
+          let entry = line.strip
+          # PE headers also print the executable's path and imported function names.
+          if not defined(windows) or entry.startsWith("DLL Name: "):
+            let name = entry.toLowerAscii
+            if "proj" in name or "sqlite" in name or "tiff" in name:
+              result.add "shared library loaded: " & entry & "\n"
 
 proc makeDecoy(dir: string) =
   ## The installation PROJ must ignore, in dir, and the environment that names it.
@@ -598,7 +610,7 @@ proc main() =
     let t = tests[i]
     if o.code == 0 and not o.hung:
       echo (if compileOnly: "BUILT  " else: "PASS   "), t.name
-      when defined(macosx):
+      when defined(macosx) or defined(windows):
         if not compileOnly and t.kind == runs:
           for line in lines(t.log):
             if line.startsWith("skipped: "):

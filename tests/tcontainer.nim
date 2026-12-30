@@ -156,10 +156,12 @@ suite "the container":
 
     test "CI gets Nim through the action":
       doAssert "setup-nim-action" notin ci, "use ./.github/actions/nim in ci.yml"
-      doAssert "nim-lang.org/download" notin ci,
-        "download Nim in .github/actions/nim only"
+      let jobs = ci.split("\n  windows-native:\n", 1)
+      let otherJobs = jobs[0] & jobs[^1].split("\n  container:", 1)[^1]
+      doAssert "nim-lang.org/download" notin otherJobs,
+        "download Nim in .github/actions/nim or the native Windows job"
       doAssert ci.count("uses: ./.github/actions/nim\n") == 9,
-        "each of the nine jobs using a pinned Nim archive uses ./.github/actions/nim"
+        "each of the nine Unix jobs using a pinned Nim archive uses ./.github/actions/nim"
       for name in ["NIM_SHA256_MACOSX_ARM64", "NIM_SHA256_MACOSX_X64"]:
         doAssert isSha256(ci.envValue(name & ":")),
           "set " & name & " in ci.yml's env: to the archive's SHA-256"
@@ -225,6 +227,21 @@ suite "the container":
     test "the Windows cross job installs LLVM":
       let job = ci.split("\n  windows-cross:\n")[^1].split("\n  windows-run:\n")[0]
       doAssert "llvm" in job.installed, "install llvm in the windows-cross job"
+
+    # Seen to fail before the native Windows job and artifact were added.
+    test "native Windows tests use the cross-built library and pinned tools":
+      let jobs = ci.split("\n  windows-native:\n", 1)
+      doAssert jobs.len == 2, "add the windows-native job to ci.yml"
+      let job = jobs[1].split("\n  container:", 1)[0].uncommented
+      doAssert job.value("needs:") == "windows-cross"
+      doAssert job.value("runs-on:") == "windows-latest"
+      for name in ["NIM_SHA256_WINDOWS_X64", "MINGW64_SHA256"]:
+        doAssert job.value(name & ":").isSha256, "pin " & name & " in windows-native"
+      let cross =
+        jobs[0].split("\n  windows-cross:\n")[^1].split("\n  windows-run:\n")[0]
+      doAssert "name: windows-native-build" in cross and
+        "name: windows-native-build" in job,
+        "pass the native build artifact between jobs"
 
     test "a commented-out apt line counts for nothing":
       let text = "# apt-get update && apt-get install -y jq\napt-get install -y cmake\n"

@@ -7,14 +7,20 @@
 ## lines, and without the `-u` line alone.
 ## The library is built as this test was (`-d:danger`, else `-d:release`, else
 ## debug).
-## Not on Windows: a DLL's constructors run before Nim's start-up there.
+## Seen to fail on Windows after changing the expected easting in the child.
 
-when defined(linux) or defined(macosx):
+when defined(linux) or defined(macosx) or (defined(windows) and not defined(zigcc)):
   import std/[dynlib, os, osproc, tempfiles]
 
   const
     nimProjStaticDir {.strdefine.} = "" # as this test was compiled
-    libName = when defined(macosx): "libearly.dylib" else: "libearly.so"
+    libName =
+      when defined(windows):
+        "early.dll"
+      elif defined(macosx):
+        "libearly.dylib"
+      else:
+        "libearly.so"
     program = """
 import nimProjStatic
 let ctx = newProjContext()
@@ -62,7 +68,9 @@ proc run(): cdouble {.exportc, dynlib.} =
       let (built, buildCode) = execCmdEx(quoteShellCommand(args))
       doAssert buildCode == 0, built
       let child =
-        when defined(macosx):
+        when defined(windows):
+          [getAppFilename(), lib]
+        elif defined(macosx):
           ["sh", "-c", "ulimit -c 0 && exec \"$@\"", "sh", getAppFilename(), lib]
         else:
           ["prlimit", "--core=1", "--", getAppFilename(), lib]
@@ -71,4 +79,4 @@ proc run(): cdouble {.exportc, dynlib.} =
     finally:
       removeDir(dir)
 else:
-  echo "skipped: the shared-library test runs on Linux and macOS"
+  echo "skipped: the shared-library test requires a native compiler"

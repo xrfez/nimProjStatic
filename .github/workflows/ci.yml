@@ -440,6 +440,15 @@ jobs:
             tests/bin/windows/*.exe
             tests/data/
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-native-build
+          if-no-files-found: error
+          path: |
+            build/windows-x86_64/
+            build/src/sqlite-amalgamation-*/sqlite3.c
+            build/src/sqlite-amalgamation-*/sqlite3.h
+
   # The cross-built programs, run on Windows.
   windows-run:
     if: ${{ !github.event.repository.private }}   # free on public repositories only
@@ -462,6 +471,73 @@ jobs:
             if ($LASTEXITCODE -ne 0) { $failed++ }
           }
           if ($failed -ne 0) { exit 1 }
+
+  windows-native:
+    if: ${{ !github.event.repository.private }}   # free on public repositories only
+    needs: windows-cross
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-native-build
+          path: build
+
+      - name: Install 64-bit Nim and its MinGW GCC
+        shell: pwsh
+        env:
+          NIM_SHA256_WINDOWS_X64: '72e44ea4d7e8f93211aa5e4e3f339eda1404f0d557691cf1934aac89e99909ea'
+          MINGW64_SHA256: '04a535d1e0880364ca9609713744f1a9a36835c4ced834cf435c4dc4eca2159a'
+        run: |
+          $tools = Join-Path $env:RUNNER_TEMP nim-windows
+          New-Item -ItemType Directory -Path $tools | Out-Null
+          function Get-CheckedArchive($name, $sha256) {
+            $archive = Join-Path $tools $name
+            Invoke-WebRequest -Uri "https://nim-lang.org/download/$name" -OutFile $archive
+            $actual = (Get-FileHash -Algorithm SHA256 $archive).Hash
+            if ($actual -ne $sha256) {
+              throw "$name SHA-256 mismatch. Expected $sha256, got $actual."
+            }
+          }
+          $nimZip = "nim-${env:NIM_VERSION}_x64.zip"
+          Get-CheckedArchive $nimZip $env:NIM_SHA256_WINDOWS_X64
+          Get-CheckedArchive mingw64.7z $env:MINGW64_SHA256
+          Expand-Archive -Path (Join-Path $tools $nimZip) -DestinationPath $tools
+          & 7z x (Join-Path $tools mingw64.7z) "-o$tools"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $gcc = Join-Path $tools mingw64/bin
+          $nim = Join-Path $tools "nim-$env:NIM_VERSION/bin"
+          Get-Item "$gcc/gcc.exe", "$gcc/objdump.exe", "$nim/nim.exe"
+          $gcc, $nim | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Build and run the README example on Windows
+        shell: pwsh
+        run: |
+          where.exe nim
+          where.exe gcc
+          nim --version
+          gcc --version
+          objdump --version
+          $build = (Resolve-Path build/windows-x86_64).Path
+          Get-Content "$build/BUILD-INFO"
+          $source = [regex]::Match((Get-Content -Raw README.md), '(?ms)^```nim\r?\n(.*?)^```\r?$')
+          if (!$source.Success) { throw 'README.md has no Nim example' }
+          $example = Join-Path $env:RUNNER_TEMP example.nim
+          Set-Content -Path $example -Value $source.Groups[1].Value -Encoding utf8
+          nim c --skipParentCfg --hints:off --listCmd "--path:$env:GITHUB_WORKSPACE/src" `
+            "-d:nimProjStaticDir=$build" -d:nimProjStaticNoAutoBuild -r $example
+
+      - name: Run the test suite on Windows
+        shell: pwsh
+        run: |
+          $build = (Resolve-Path build/windows-x86_64).Path
+          if (!(Test-Path build/src/sqlite-amalgamation-*/sqlite3.c -PathType Leaf) -or
+              !(Test-Path build/src/sqlite-amalgamation-*/sqlite3.h -PathType Leaf)) {
+            throw 'The native build artifact is missing the SQLite amalgamation'
+          }
+          nim c --skipParentCfg --hints:off -o:tests/bin/tester.exe -r tests/tester.nim --jobs:3 `
+            "-d:nimProjStaticDir=$build" -d:nimProjStaticNoAutoBuild
 
   container:                           # contrib/devcontainer works for someone who just cloned this
     if: ${{ !github.event.repository.private }}   # free on public repositories only
