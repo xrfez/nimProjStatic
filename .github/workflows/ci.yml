@@ -548,6 +548,16 @@ jobs:
             exit $exampleExit
           }
 
+      # Nim's GNU ld writes one for each native thread-local offset in libproj.a, and Windows
+      # then breaks that offset when it moves the program.
+      - name: The example has no 32-bit base relocation
+        shell: pwsh
+        run: |
+          $relocations = objdump -p (Join-Path $env:RUNNER_TEMP example.exe)
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (!($relocations -match 'DIR64')) { throw 'objdump shows no base relocations' }
+          if ($relocations -match 'HIGHLOW') { throw 'example.exe has a HIGHLOW base relocation' }
+
       - name: Run the test suite on Windows
         if: ${{ !cancelled() }}
         shell: pwsh

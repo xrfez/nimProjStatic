@@ -133,6 +133,12 @@ jobs:
             echo "libproj.a contains linker directives"
             exit 1
           fi
+          # GNU ld before 2.44 breaks it: a moved program crashes at PROJ's first exception.
+          llvm-readobj --relocs lib/libproj.a > relocations
+          if grep -F '.tls$' sections || grep -F IMAGE_REL_AMD64_SECREL relocations; then
+            echo "libproj.a contains native thread-local storage"
+            exit 1
+          fi
           llvm-nm --defined-only --format=posix lib/libproj.a > symbols
           if grep -E '^(\.refptr\.|\.weak\.)?(_Z|__cxa_|_Unwind_|__gxx_|unw_|__unw_|__libunwind_|__gcc_personality|_GCC_specific_handler|__clang_call_terminate|__abort_message|__dynamic_cast|mbsnrtowcs|wcsnrtombs)' symbols; then
             echo "libproj.a defines unprefixed C++ or unwinder symbols"
