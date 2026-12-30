@@ -243,7 +243,8 @@ suite "the container":
         "name: windows-native-build" in job,
         "pass the native build artifact between jobs"
 
-    # Seen to fail with each of the three taken out of ci.yml, one at a time.
+    # Seen to fail with each of the four taken out of ci.yml, one at a time, and with the
+    # job's limit moved to a step.
     test "a crash of the example on Windows is reported, and a hang ends":
       let
         job = ci.split("\n  windows-native:\n", 1)[^1].split("\n  container:", 1)[0]
@@ -251,13 +252,36 @@ suite "the container":
           "\n      - name: Build and run the README example", 1
         )[^1].split("\n      - name:", 1)[0]
         preference = example.find("$PSNativeCommandUseErrorActionPreference = $false\n")
-      doAssert job.value("timeout-minutes:") == "45",
-        "give windows-native timeout-minutes: 45"
+      doAssert job.split("\n    steps:\n", 1)[0].value("timeout-minutes:") == "45",
+        "give the job windows-native timeout-minutes: 45, before its steps"
+      doAssert example.value("timeout-minutes:").split('#')[0].strip == "15",
+        "give the example's step timeout-minutes: 15, so that the tests still run"
       doAssert preference >= 0 and preference < example.find("where.exe nim"),
         "let the example's step go on after a failed program: start it with " &
           "$PSNativeCommandUseErrorActionPreference = $false"
       doAssert "@() | & $gdb -nx -batch " in example,
         "run gdb with -batch and an empty input"
+
+    # Seen to fail with each id and each part of the condition taken out of ci.yml, one at
+    # a time.
+    test "the tests on Windows run after a failed example, not without their tools":
+      let
+        job = ci.split("\n  windows-native:\n", 1)[^1].split("\n  container:", 1)[0]
+        steps = job.uncommented.split("\n      - ")
+      for (id, start) in {
+        "download": "uses: actions/download-artifact@",
+        "install": "name: Install 64-bit Nim",
+      }:
+        let named = steps.filterIt(it.startsWith(start))
+        doAssert named.len == 1 and named[0].value("id:") == id,
+          "give the step `" & start & "` of windows-native `id: " & id & "`"
+      let suites = steps.filterIt(it.startsWith("name: Run the test suite"))
+      doAssert suites.len == 1, "run the test suite in one step of windows-native"
+      doAssert suites[0].value("if:") ==
+        "${{ !cancelled() && steps.download.outcome == 'success' && " &
+        "steps.install.outcome == 'success' }}",
+        "run windows-native's test suite after a failed example, not without the " &
+          "download and the installation (its `if:` says " & suites[0].value("if:") & ")"
 
     test "a commented-out apt line counts for nothing":
       let text = "# apt-get update && apt-get install -y jq\napt-get install -y cmake\n"

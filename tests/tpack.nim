@@ -13,7 +13,7 @@
 ## Seen to fail without the Windows directives, thread-local storage or symbol refusal.
 ## The names the Windows archives ask for: seen to fail without the refusal, without
 ## `__imp_` taken off, and with Zig's lists, the archives' own names or the short list
-## left out of the known ones.
+## left out of the known ones, and with the refusal of an empty list left out for either.
 ## Seen to fail with the checkout's old build selected despite a build-root override.
 ## The Darwin pack fails without the GNU tar selection, the refusal when no
 ## GNU tar exists, or the shasum fallback.
@@ -109,7 +109,6 @@ when defined(linux):
         lists = tools / "libc/mingw/lib-common"
       createDir(lists)
       createDir(tmp / "build-1/windows-x86_64")
-      writeFile(tools / "step", body)
       writeFile(
         lists / "api-ms-win-crt-stdio.def", "EXPORTS\n_errno\nclose == _close\n"
       )
@@ -121,7 +120,7 @@ when defined(linux):
         "llvm-nm": """
 case $1 in
   --defined-only) echo 'proj_info T 0 0' ;;
-  *) printf '%s U 0 0\n' proj_info snprintf "$WANTED" ;;
+  *) [ -z "$WANTED" ] || printf '%s U 0 0\n' proj_info snprintf "$WANTED" ;;
 esac""",
         "zig": """
 case $1 in
@@ -131,15 +130,10 @@ esac""",
       }:
         writeFile(tools / name, "#!/bin/sh\n" & script & "\n")
         setFilePermissions(tools / name, {fpUserRead, fpUserWrite, fpUserExec})
-      for (wanted, refused) in {
-        "__imp__errno": false,
-        "close": false,
-        "Sleep": false,
-        "__imp_SHGetFolderPathW": false,
-        "sscanf": true,
-        "__imp_sscanf": true,
-      }:
-        let (output, code) = run(
+
+      proc inspect(body, wanted: string): (string, int) =
+        writeFile(tools / "step", body)
+        result = run(
           [
             "env",
             "PATH=" & tools & ":" & getEnv("PATH"),
@@ -152,9 +146,29 @@ esac""",
             tools / "step",
           ]
         )
+
+      for (wanted, refused) in {
+        "__imp__errno": false,
+        "close": false,
+        "Sleep": false,
+        "__imp_SHGetFolderPathW": false,
+        "sscanf": true,
+        "__imp_sscanf": true,
+      }:
+        let (output, code) = inspect(body, wanted)
         doAssert code == ord(refused) and
           ("ask for names that neither Windows nor ucrt exports" in output) == refused,
           wanted & ": exit " & $code & ", " & output
+
+      const undefined = "llvm-nm --undefined-only"
+      doAssert body.count(undefined) == 1
+      for (list, script, wanted) in [
+        ("wanted", body, ""),
+        ("known", body.replace(undefined, ": > known\n" & undefined), "close"),
+      ]:
+        let (output, code) = inspect(script, wanted)
+        doAssert code == 1 and "the list of " & list & " names is empty" in output,
+          list & " empty: exit " & $code & ", " & output
 
     block usage:
       for args in [@[], @[""], @[target, "out"]]:
