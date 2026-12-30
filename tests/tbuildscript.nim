@@ -1,6 +1,10 @@
 # native/build.sh, without building: where it looks, its lock, and its
-# downloads (from a local copy of the sources, never the network). Linux
-# only: the script runs on Linux hosts.
+# downloads (from a local copy of the sources, never the network).
+# macOS builds use a faked uname. Seen to fail with the Darwin default, host
+# check or stamp exemption removed, and with either -arch setting, either
+# export, SQLite's locking flag, or the Apple archive rules reverted.
+# The CMake hint fails without its brew command. The ps lock test fails
+# with LC_ALL=C removed: a live lock looks stale in another locale.
 
 import std/[os, osproc, strtabs, strutils, tempfiles, unittest]
 import fixtures
@@ -71,6 +75,7 @@ case $1 in
     cd "${name%.tar.gz}"
     touch sqlite3.h sqlite3ext.h zlib.h zconf.h ;;
   -S)
+    printf '%s\n' "${MACOSX_DEPLOYMENT_TARGET:-}" > "$STANDINS/${4##*/}.deployment"
     printf '%s\n' "$@" > "$STANDINS/${4##*/}.configure" ;;
   --build)
     case $2 in
@@ -85,17 +90,32 @@ case $1 in
       "$2inst/include/geodesic.h" ;;
 esac
 """,
-      "cc":
-        "while [ $# -gt 1 ]; do [ \"$1\" = -o ] && : > \"$2\"; shift; done\nexit 0\n",
+      "cc": """
+printf '%s\n' "$*" >> "$STANDINS/cc-calls"
+while [ $# -gt 1 ]; do [ "$1" = -o ] && : > "$2"; shift; done
+exit 0
+""",
       "c++": "exit 1\n",
-      "ar":
-        "printf '%s %s\\n' \"$1\" \"${2##*/}\" >> \"$STANDINS/ar-calls\"\n: > \"$2\"\n",
+      "ar": """
+printf '%s %s\n' "$1" "${2##*/}" >> "$STANDINS/ar-calls"
+printf '%s\n' "${ZERO_AR_DATE:-}" >> "$STANDINS/ar-dates"
+: > "$2"
+""",
       "curl": "exit 1\n",
       "wget": "exit 1\n",
       "sleep": "echo poll >> \"$POLLS\"\nexec /bin/sleep 0.1\n",
     }:
       writeFile(dir / "bin" / name, "#!/bin/sh\n" & body)
       setFilePermissions(dir / "bin" / name, {fpUserRead, fpUserWrite, fpUserExec})
+
+  proc fakeUname(dir, system, machine: string) =
+    let uname = dir / "bin" / "uname"
+    writeFile(
+      uname,
+      "#!/bin/sh\ncase $1 in\n  -s) echo " & system & " ;;\n  -m) echo " & machine &
+        " ;;\n  *) exit 1 ;;\nesac\n",
+    )
+    setFilePermissions(uname, {fpUserRead, fpUserWrite, fpUserExec})
 
   proc package(dir: string): string =
     # A copy of the package in dir, with a build folder of its own: its script.
@@ -471,6 +491,91 @@ exit 2
       finally:
         removeDir(tmp)
 
+    test "the ps lock clock keeps a live lock across locales":
+      let
+        tmp = createTempDir("nimProjStatic-", "-ps-lock")
+        root = tmp / "build"
+        lock = root / "build.lock"
+        copy = package(tmp / "pkg")
+      defer:
+        removeDir(tmp)
+      standIns(tmp)
+      fakeUname(tmp, "Darwin", "arm64")
+      writeFile(copy, readFile(copy).replace("/proc/", "/no-proc/"))
+      let ps = tmp / "bin" / "ps"
+      writeFile(
+        ps,
+        """
+#!/bin/sh
+[ "$#" = 4 ] && [ "$1 $2 $3" = '-o lstart= -p' ] || exit 2
+if [ "$LC_ALL" = C ]; then echo 'Jan  1'; else echo 'ene  1'; fi
+""",
+      )
+      setFilePermissions(ps, {fpUserRead, fpUserWrite, fpUserExec})
+      writeFile(
+        tmp / "bin" / "sleep",
+        "#!/bin/sh\nrm \"$STANDINS/build/build.lock/owner\"\n" &
+          "rmdir \"$STANDINS/build/build.lock\"\n",
+      )
+      createDir(lock)
+      writeFile(lock / "owner", $getCurrentProcessId() & " Jan_1\n")
+      let (output, code) = execCmdEx(
+        withStandIns(
+          tmp,
+          "lock",
+          "env LC_ALL=test-locale timeout 60 sh " & quoteShell(copy) &
+            " --download macos-aarch64",
+          root,
+        )
+      )
+      checkpoint output
+      check code == 0
+      check "another build is running" in output
+      check "removing the lock" notin output
+
+    test "macOS builds name their architecture and use Apple's archive rules":
+      let tmp = createTempDir("nimProjStatic-", "-macos")
+      defer:
+        removeDir(tmp)
+      standIns(tmp)
+      fakeUname(tmp, "Darwin", "arm64")
+      writeFile(tmp / "go", "")
+      for (cpu, arch) in [("aarch64", "arm64"), ("x86_64", "x86_64")]:
+        let
+          mac = "macos-" & cpu
+          root = tmp / cpu
+          build =
+            "env MACOSX_DEPLOYMENT_TARGET=10.15 ZERO_AR_DATE=0 timeout 60 sh " &
+            quoteShell(script) & " --quiet --from-source " & mac
+        for name in ["cc-calls", "ar-calls", "ar-dates"]:
+          removeFile(tmp / name)
+        let (output, code) = execCmdEx(withStandIns(tmp, "macos", build, root))
+        checkpoint output
+        require code == 0
+        check "nimProjStatic-state: complete" in output
+        let ccCalls = readFile(tmp / "cc-calls").splitLines
+        check " -arch " & arch & " " in ccCalls[0]
+        check "-DSQLITE_ENABLE_LOCKING_STYLE=0" in ccCalls[0].splitWhitespace
+        check ccCalls[1].startsWith("-O2 ") # the host's SQLite executable
+        check "-DSQLITE_ENABLE_LOCKING_STYLE=0" in ccCalls[1].splitWhitespace
+        check " -arch " & arch & " " in ccCalls[2] # zlib
+        check readFile(tmp / "ar-calls") == "rcs libsqlite3.a\nrcs libz.a\n"
+        check readFile(tmp / "ar-dates") == "1\n1\n"
+        for library in ["tiff", "proj"]:
+          let flags = readFile(tmp / (library & ".configure"))
+          check "-DCMAKE_OSX_ARCHITECTURES=" & arch in flags.splitLines
+          check "_ARCHIVE_" notin flags
+          check readFile(tmp / (library & ".deployment")) == "11.0\n"
+        for (mode, message) in [
+          ("--download", "== the sources are in "),
+          ("--where", "nimProjStatic-state: complete"),
+        ]:
+          let command = "timeout 60 sh " & quoteShell(script) & " " & mode & " " & mac
+          let (answer, status) = execCmdEx(withStandIns(tmp, "macos", command, root))
+          checkpoint answer
+          check status == 0
+          check message in answer
+
     # Seen to fail with 3.16 in build.sh's missing-CMake message.
     test "missing CMake names the version PROJ requires":
       let tmp = createTempDir("nimProjStatic-", "-cmake")
@@ -483,6 +588,17 @@ exit 2
         checkpoint output
         check code == 1
         check "'cmake' not found: install CMake 3.22.1 or newer" in output
+        createDir(tmp / "bin")
+        fakeUname(tmp, "Darwin", "x86_64")
+        let (macOutput, macCode) = run(
+          "--from-source",
+          "PATH=" & quoteShell(tmp / "bin") & ":" & quoteShell(tmp) &
+            " NIMPROJSTATIC_BUILD_ROOT=" & quoteShell(tmp),
+        )
+        checkpoint macOutput
+        check macCode == 1
+        check "'cmake' not found: install CMake 3.22.1 or newer (brew install cmake)" in
+          macOutput
       finally:
         removeDir(tmp)
 
@@ -991,7 +1107,7 @@ exec /bin/mv "$@"
       finally:
         removeDir(tmp)
 
-    test "--stamp answers on every computer, a build for another Linux is refused":
+    test "--stamp answers everywhere; Linux and macOS builds need a matching host":
       # `uname` is a stand-in, so that this holds on every host. Seen to fail
       # with `[ "$mode" != stamp ] &&` taken out of build.sh, and with the
       # refusal taken out.
@@ -1002,17 +1118,14 @@ exec /bin/mv "$@"
         let
           copy = package(tmp / "pkg")
           (windows, windowsCode) = run("--stamp windows-x86_64")
-          uname = tmp / "bin" / "uname"
         require windowsCode == 0
         for (system, machine) in [
-          ("Linux", "x86_64"), ("Linux", "aarch64"), ("Darwin", "arm64")
+          ("Linux", "x86_64"),
+          ("Linux", "aarch64"),
+          ("Darwin", "arm64"),
+          ("Darwin", "x86_64"),
         ]:
-          writeFile(
-            uname,
-            "#!/bin/sh\ncase $1 in\n  -s) echo " & system & " ;;\n  -m) echo " & machine &
-              " ;;\n  *) exit 1 ;;\nesac\n",
-          )
-          setFilePermissions(uname, {fpUserRead, fpUserWrite, fpUserExec})
+          fakeUname(tmp, system, machine)
           let
             arch = if machine == "arm64": "aarch64" else: machine
             here = system & " " & arch
@@ -1022,12 +1135,23 @@ exec /bin/mv "$@"
               withStandIns(
                 tmp,
                 "call",
-                "sh " & quoteShell(copy) & " --from-source " & args,
+                "timeout 60 sh " & quoteShell(copy) & " --from-source " & args,
                 root = tmp / "root",
               )
             )
 
-          for target in ["linux-x86_64", "linux-aarch64", "windows-x86_64"]:
+          let (defaultStamp, defaultCode) = call("--stamp")
+          check defaultCode == 0
+          let defaultTarget = (if system == "Darwin": "macos-" else: "linux-") & arch
+          check defaultStamp == windows.replace("windows-x86_64", defaultTarget)
+          let (whereOutput, whereCode) = call("--where")
+          check whereCode == 0
+          check whereOutput.value("nimProjStatic-dir:") == tmp / "root" / defaultTarget
+
+          for target in [
+            "linux-x86_64", "linux-aarch64", "windows-x86_64", "macos-aarch64",
+            "macos-x86_64",
+          ]:
             let (stamp, code) = call("--stamp " & target)
             check code == 0
             check stamp == windows.replace("windows-x86_64", target)
@@ -1039,6 +1163,13 @@ exec /bin/mv "$@"
                 check output ==
                   "error: " & target & " can only be built on a " & target &
                   " host (this one: " & here & ")\n"
+            if target.startsWith("macos-") and system != "Darwin":
+              for mode in ["", "--quiet ", "--download ", "--where "]:
+                let (output, refused) = call(mode & target)
+                check refused == 2
+                check output ==
+                  "error: " & target & " can only be built on macOS" & " (this one: " &
+                  here & ")\n"
       finally:
         removeDir(tmp)
 

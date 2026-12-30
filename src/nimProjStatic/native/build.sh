@@ -8,8 +8,9 @@
 # the target are missing; running it by hand (or `nim buildNative`) does the
 # same thing in the foreground.
 #
-# TARGET   linux-x86_64 or linux-aarch64 (built with the host's C/C++ compiler,
-#          default: the host), or windows-x86_64 (cross-built with zig).
+# TARGET   linux-x86_64 or linux-aarch64 (built on the matching Linux host),
+#          macos-aarch64 or macos-x86_64 (built on macOS, for macOS 11.0 or newer),
+#          or windows-x86_64 (cross-built with zig). Default: the host.
 # OUTDIR   where lib/ and include/ go. Default: build/TARGET beside this
 #          package's .nimble file, or, when that place cannot be written (a
 #          read-only package folder), $XDG_CACHE_HOME/nimProjStatic/VERSION/TARGET
@@ -37,7 +38,7 @@
 # Needs: sh, curl or wget, sha256sum (or shasum). Finished archives require tar
 # and gzip, and on Linux, glibc at least 2.28. A source build needs cmake >= 3.22.1,
 # a C and C++17 compiler (cc and c++, or $CC and $CXX), and for windows-x86_64 zig.
-# Ninja is used when present.
+# On macOS, install CMake with `brew install cmake`. Ninja is used when present.
 #
 # Environment: JOBS (parallel jobs, default: all cores), KEEP_WORK=1 (keep the
 # intermediate build trees, about 0.5 to 1 GB per target),
@@ -105,22 +106,35 @@ if [ ! -f "$pkg/nimProjStatic.nimble" ]; then
   echo "error: nimProjStatic.nimble not found above $here" >&2; exit 1
 fi
 
+host_os=$(uname -s)
 host_arch=$(uname -m)
 case $host_arch in
   x86_64|amd64) host_arch=x86_64 ;;
   aarch64|arm64) host_arch=aarch64 ;;
 esac
-target=${1:-linux-$host_arch}
+host_target=linux-$host_arch
+if [ "$host_os" = Darwin ]; then host_target=macos-$host_arch; fi
+target=${1:-$host_target}
+mac_arch=
 case $target in
   linux-x86_64|linux-aarch64)
     # --stamp builds nothing: it answers on every computer.
     if [ "$mode" != stamp ] &&
-        { [ "$(uname -s)" != Linux ] || [ "$target" != "linux-$host_arch" ]; }; then
-      echo "error: $target can only be built on a $target host (this one: $(uname -s) $host_arch)" >&2
+        { [ "$host_os" != Linux ] || [ "$target" != "linux-$host_arch" ]; }; then
+      echo "error: $target can only be built on a $target host (this one: $host_os $host_arch)" >&2
       exit 2
     fi ;;
+  macos-aarch64|macos-x86_64)
+    if [ "$mode" != stamp ] && [ "$host_os" != Darwin ]; then
+      echo "error: $target can only be built on macOS (this one: $host_os $host_arch)" >&2
+      exit 2
+    fi
+    case $target in
+      macos-aarch64) mac_arch=arm64 ;;
+      macos-x86_64) mac_arch=x86_64 ;;
+    esac ;;
   windows-x86_64) ;;
-  *) echo "error: unknown target '$target' (linux-x86_64, linux-aarch64, windows-x86_64)" >&2
+  *) echo "error: unknown target '$target' (linux-x86_64, linux-aarch64, macos-aarch64, macos-x86_64, windows-x86_64)" >&2
      exit 2 ;;
 esac
 
@@ -229,7 +243,9 @@ need_download_tool() {
   fi
 }
 need_build_tools() {
-  need cmake "install CMake 3.22.1 or newer${1:+ ($1)}"
+  cmake_help="install CMake 3.22.1 or newer${1:+ ($1)}"
+  if [ -n "$mac_arch" ]; then cmake_help="$cmake_help (brew install cmake)"; fi
+  need cmake "$cmake_help"
   need_download_tool
   if [ "$target" = windows-x86_64 ]; then
     need zig "the Windows target is cross-built with zig (https://ziglang.org)"
@@ -282,7 +298,7 @@ start_of() { # start_of <pid>: when the process started; "" when it is gone
   if [ -r "/proc/$1/stat" ]; then
     sed 's/^.*) //' "/proc/$1/stat" 2>/dev/null | cut -d' ' -f20
   else
-    ps -o lstart= -p "$1" 2>/dev/null | tr -s ' ' '_'
+    LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null | tr -s ' ' '_'
   fi
 }
 alive() { # alive "<pid> <start>": that process still runs
@@ -540,6 +556,7 @@ if [ "$outmap" = 1 ]; then
 fi
 
 # The C compiler and archiver for the target, and CMake's cross settings.
+sqlite_flags=
 if [ "$target" = windows-x86_64 ]; then
   zt=x86_64-windows-gnu
   mkdir -p "$work/bin"
@@ -571,10 +588,18 @@ else
   # The deterministic default differs across GNU binutils builds.
   archive_d=D
   pic=-fPIC
+  if [ -n "$mac_arch" ]; then
+    export MACOSX_DEPLOYMENT_TARGET=11.0
+    # Apple's ar has no D modifier. ZERO_AR_DATE zeroes archive timestamps.
+    archive_d=
+    export ZERO_AR_DATE=1
+    sqlite_flags=-DSQLITE_ENABLE_LOCKING_STYLE=0
+  fi
 fi
 
 # cc_ <args>: the target's C compiler, with the path maps.
 cc_() {
+  if [ -n "$mac_arch" ]; then set -- -arch "$mac_arch" "$@"; fi
   if [ "$outmap" = 1 ]; then
     "$tcc" -g0 "-ffile-prefix-map=$root=." "-fdebug-prefix-map=$root=." \
       "-ffile-prefix-map=$out=." "-fdebug-prefix-map=$out=." "$@"
@@ -590,11 +615,15 @@ cmake_configure() {
     set -- "-DCMAKE_TOOLCHAIN_FILE=$work/toolchain.cmake" "$@"
   else
     set -- "-DCMAKE_C_COMPILER=$CC" "-DCMAKE_CXX_COMPILER=$CXX" "$@"
-    for lang in C CXX; do
-      set -- "-DCMAKE_${lang}_ARCHIVE_CREATE=<CMAKE_AR> qc$archive_d <TARGET> <LINK_FLAGS> <OBJECTS>" \
-        "-DCMAKE_${lang}_ARCHIVE_APPEND=<CMAKE_AR> q$archive_d <TARGET> <LINK_FLAGS> <OBJECTS>" \
-        "-DCMAKE_${lang}_ARCHIVE_FINISH=<CMAKE_RANLIB> -$archive_d <TARGET>" "$@"
-    done
+    if [ -n "$archive_d" ]; then
+      for lang in C CXX; do
+        set -- "-DCMAKE_${lang}_ARCHIVE_CREATE=<CMAKE_AR> qc$archive_d <TARGET> <LINK_FLAGS> <OBJECTS>" \
+          "-DCMAKE_${lang}_ARCHIVE_APPEND=<CMAKE_AR> q$archive_d <TARGET> <LINK_FLAGS> <OBJECTS>" \
+          "-DCMAKE_${lang}_ARCHIVE_FINISH=<CMAKE_RANLIB> -$archive_d <TARGET>" "$@"
+      done
+    else
+      set -- "-DCMAKE_OSX_ARCHITECTURES=$mac_arch" "$@"
+    fi
   fi
   if command -v ninja >/dev/null 2>&1; then
     set -- -G Ninja "$@"
@@ -615,14 +644,14 @@ mkdir -p "$work/sqlite"
 # SQLITE_OMIT_RANDOMNESS: no /dev/urandom read; its seed only names temporary
 # files (there are none) and feeds random(), which PROJ does not use.
 cc_ -O2 -DSQLITE_THREADSAFE=1 -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_ENABLE_RTREE \
-  -DSQLITE_TEMP_STORE=3 -DSQLITE_OMIT_RANDOMNESS \
+  -DSQLITE_TEMP_STORE=3 -DSQLITE_OMIT_RANDOMNESS $sqlite_flags \
   $pic -c "$sqlite_src/sqlite3.c" -o "$work/sqlite/sqlite3.o"
 rm -f "$out/lib/libsqlite3.a"
 "$tar_" "rcs$archive_d" "$out/lib/libsqlite3.a" "$work/sqlite/sqlite3.o"
 cp "$sqlite_src/sqlite3.h" "$sqlite_src/sqlite3ext.h" "$out/include/"
 host_sqlite=$root/host/sqlite3-$SQLITE_VERSION
 if [ ! -x "$host_sqlite" ]; then
-  "$CC" -O2 -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_THREADSAFE=0 -DHAVE_READLINE=0 \
+  "$CC" -O2 -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_THREADSAFE=0 -DHAVE_READLINE=0 $sqlite_flags \
     "$sqlite_src/shell.c" "$sqlite_src/sqlite3.c" -o "$host_sqlite.part" -lm
   mv "$host_sqlite.part" "$host_sqlite"
 fi

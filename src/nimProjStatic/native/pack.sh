@@ -22,7 +22,16 @@ version=$(sed -n 's/^proj=//p' "$dir/BUILD-INFO")
 recipe=$(sed -n 's/^recipe=//p' "$dir/BUILD-INFO")
 archive=nimProjStatic-native-$version-r$recipe-$target.tar
 
-tar --format=gnu --mtime=@0 --owner=0 --group=0 --numeric-owner \
+tar_tool=tar
+if ! tar --version 2>/dev/null | grep -q 'GNU tar'; then
+  tar_tool=gtar
+  if ! gtar --version 2>/dev/null | grep -q 'GNU tar'; then
+    echo "error: pack.sh needs GNU tar (install gtar on macOS: brew install gnu-tar)" >&2
+    exit 1
+  fi
+fi
+
+"$tar_tool" --format=gnu --mtime=@0 --owner=0 --group=0 --numeric-owner \
   --mode='ug-s,u=rwX,go=rX' --no-recursion --dereference --hard-dereference \
   --transform="s|^LICENSE$|$target/LICENSE|;s|^THIRD-PARTY\.md$|$target/THIRD-PARTY.md|" \
   -cf "$archive" -C "${dir%/*}" "$target" "$target/BUILD-INFO" \
@@ -34,5 +43,9 @@ tar --format=gnu --mtime=@0 --owner=0 --group=0 --numeric-owner \
   "$target/lib" "$target/lib/libproj.a" "$target/lib/libsqlite3.a" \
   "$target/lib/libtiff.a" "$target/lib/libz.a"
 gzip -nf -- "$archive"
-sha256sum -- "$archive.gz"
+if command -v sha256sum >/dev/null 2>&1; then
+  sha256sum -- "$archive.gz"
+else
+  shasum -a 256 -- "$archive.gz"
+fi
 printf 'size: %s bytes\n' "$(wc -c < "$archive.gz")"

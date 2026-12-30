@@ -11,6 +11,8 @@
 ## --mode (setgid folders).
 ## Seen to fail when the native.yml build command omits `--from-source`.
 ## Seen to fail with the checkout's old build selected despite a build-root override.
+## The Darwin pack fails without the GNU tar selection, the refusal when no
+## GNU tar exists, or the shasum fallback.
 
 when defined(linux):
   import std/[assertions, os, osproc, strutils, tempfiles]
@@ -166,5 +168,42 @@ when defined(linux):
       let (output, code) = pack(root, [target])
       doAssert code != 0 and "zconf.h" in output,
         "a build without zconf.h was packed: " & output
+
+    block macos:
+      let
+        mac = "macos-aarch64"
+        macArchive = archive.replace(target, mac)
+        macDir = root / mac
+        tools = tmp / "tools"
+      copyDir(built, macDir)
+      let stamp = macDir / "BUILD-INFO"
+      writeFile(stamp, readFile(stamp).replace(target, mac))
+      createDir(tools)
+      for name in ["sh", "dirname", "mkdir", "cat", "sed", "grep", "gzip", "wc"]:
+        createSymlink(findExe(name), tools / name)
+
+      proc standIn(name, body: string) =
+        let path = tools / name
+        writeFile(path, "#!/bin/sh\n" & body & "\n")
+        setFilePermissions(path, {fpUserRead, fpUserWrite, fpUserExec})
+
+      standIn("uname", "case $1 in -s) echo Darwin ;; -m) echo arm64 ;; esac")
+      standIn("tar", "[ \"$1\" = --version ] && echo 'bsdtar 3.7.7'")
+      # The real checksum tool is outside the packer's PATH. Log the Darwin
+      # invocation while letting the normal archive checks verify its result.
+      standIn(
+        "shasum",
+        "[ \"$*\" = '-a 256 -- " & macArchive & "' ] || exit 2\n" & "exec " &
+          quoteShell(findExe("sha256sum")) & " -- \"$4\"",
+      )
+      let command =
+        @["env", "PATH=" & tools, "NIMPROJSTATIC_BUILD_ROOT=" & root, "sh", script, mac]
+      let (refusal, refused) = run(command)
+      doAssert refused != 0 and "GNU tar" in refusal and "gtar" in refusal, refusal
+      standIn("gtar", "exec " & quoteShell(findExe("tar")) & " \"$@\"")
+      let (output, code) = run(command)
+      doAssert code == 0, output
+      doAssert ok(["sha256sum", macArchive]) in output, output
+      doAssert ok(["tar", "-tzf", macArchive]).startsWith(mac & "/\n"), output
 
   testPack()
