@@ -198,7 +198,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: ./.github/actions/nim
+      - &setup-nim-linux-x64
+        uses: ./.github/actions/nim
         with:
           version: ${{ env.NIM_VERSION }}
           nightly: ${{ env.NIM_NIGHTLY }}
@@ -233,6 +234,56 @@ jobs:
           if nim c --skipParentCfg --hints:off --path:src -d:nimProjStaticNoAutoBuild \
               -o:/tmp/app/app /tmp/app/app.nim > /tmp/app/err.txt 2>&1; then exit 1; fi
           grep -q "build.sh" /tmp/app/err.txt
+
+  nimble-install:
+    if: ${{ !github.event.repository.private }}   # free on public repositories only
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - *setup-nim-linux-x64
+
+      - name: Install CMake and Ninja
+        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build
+
+      - name: Install and compile in an isolated consumer
+        shell: bash
+        run: |
+          trial=$(mktemp -d "$RUNNER_TEMP/nimble-install.XXXXXX")
+          export HOME="$trial/home" NIMBLE_DIR="$trial/nimble"
+          mkdir -p "$HOME" "$NIMBLE_DIR" "$trial/app"
+          # Nimble asks for an index on an empty install, even with --offline.
+          printf '[]\n' > "$NIMBLE_DIR/packages_official.json"
+          cd "$trial/app"
+          nimble install -y --offline "file://$GITHUB_WORKSPACE"
+          pkgs=("$NIMBLE_DIR"/pkgs2/nimProjStatic-*)
+          pkg=${pkgs[0]}
+          script="$pkg/nimProjStatic/native/build.sh"
+          test -x "$script"
+          sh -n "$script"
+          cmp "$GITHUB_WORKSPACE/LICENSE" "$pkg/nimProjStatic/LICENSE"
+          cmp "$GITHUB_WORKSPACE/THIRD-PARTY.md" "$pkg/nimProjStatic/THIRD-PARTY.md"
+          test ! -e "$pkg/tests"
+          test ! -e "$pkg/build"
+
+          awk '/^```nim$/{copy=1; next} copy && /^```$/{exit} copy' \
+            "$GITHUB_WORKSPACE/README.md" > example.nim
+          test -s example.nim
+          mv "$GITHUB_WORKSPACE" "$trial/checkout"
+          trap 'mv "$trial/checkout" "$GITHUB_WORKSPACE"' EXIT
+
+          # This fails with "cannot open file: nimProjStatic" if the install is removed.
+          nim c --skipParentCfg --hints:off -r example.nim
+          stamp="${NIMPROJSTATIC_BUILD_ROOT:-$pkg/build}/linux-x86_64/BUILD-INFO"
+          built=$(stat -c '%i %y' "$stamp")
+          nim c --skipParentCfg --hints:off -f -r example.nim
+          test "$(stat -c '%i %y' "$stamp")" = "$built"
+
+          printf '%s\n' 'version = "0.1.0"' 'bin = @["consumer"]' \
+            'requires "nimProjStatic"' > consumer.nimble
+          printf '%s\n' 'import nimProjStatic' 'doAssert projVersion().len > 0' > consumer.nim
+          nimble build -y --offline --skipParentCfg
+          ./consumer
 
   windows-cross:
     if: ${{ !github.event.repository.private }}   # free on public repositories only
