@@ -22,7 +22,7 @@ when not defined(windows):
   block nativeScripts:
     for name in [
       "build.sh", "pack.sh", "fetch.nims", "windows-new-delete.cpp",
-      "windows-exception-globals.cpp",
+      "windows-exception-globals.cpp", "windows-ucrt.cpp",
     ]:
       doAssert fileExists(testsDir.parentDir / "src/nimProjStatic/native" / name),
         "native/" & name & " is gone from src/nimProjStatic"

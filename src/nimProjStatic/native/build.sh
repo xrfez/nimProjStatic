@@ -716,11 +716,11 @@ cmake_configure "$proj_src" "$work/proj" -DCMAKE_BUILD_TYPE=Release \
 cmake --build "$work/proj" --parallel "$JOBS"
 cmake --install "$work/proj"
 if [ "$target" = windows-x86_64 ]; then
-  # Bundle only Zig's C++ runtime. GNU ld cannot use its weak new/delete
-  # definitions or its linker directives, and before 2.44 it breaks native
-  # thread-local storage, which only cxa_exception_storage.obj has. Rename the
-  # runtime and PROJ's references together so another C++ library can use its
-  # own runtime.
+  # Bundle only Zig's C++ runtime and the functions of windows-ucrt.cpp. GNU ld
+  # cannot use the runtime's weak new/delete definitions or its linker
+  # directives, and before 2.44 it breaks native thread-local storage, which only
+  # cxa_exception_storage.obj has. Rename what is bundled and PROJ's references
+  # together so that the program and its other C++ libraries use their own.
   (
     export LC_ALL=C
     coff=$(mktemp -d "$work/coff.XXXXXX")
@@ -763,6 +763,8 @@ if [ "$target" = windows-x86_64 ]; then
         case ${archive##*/}:$member in
           c++.lib:new.obj|c++abi.lib:stdlib_new_delete.obj) continue ;;
           c++abi.lib:cxa_exception_storage.obj) continue ;;
+          # Nothing uses them, and they need the aligned operator new of a C++ runtime.
+          c++.lib:memory_resource.obj|c++.lib:barrier.obj) continue ;;
         esac
         if [ "$total" -gt 1 ]; then "$tar_" xN "$occurrence" "$archive" "$member"; fi
         index=$((index + 1))
@@ -770,13 +772,13 @@ if [ "$target" = windows-x86_64 ]; then
       done < members
       cd ..
     done
-    for source in windows-new-delete.cpp windows-exception-globals.cpp; do
+    for source in windows-new-delete.cpp windows-exception-globals.cpp windows-ucrt.cpp; do
       index=$((index + 1))
       "$work/bin/zig-c++" -std=c++20 -O2 -c "$here/$source" \
         -o "objects/$(printf '%05d.obj' "$index")"
     done
     "$llvm_nm" --defined-only --format=posix objects/*.obj > symbols
-    awk '$1 ~ /^(\.refptr\.|\.weak\.)?(_Z|__cxa_|_Unwind_|__gxx_|unw_|__unw_|__libunwind_|__gcc_personality|_GCC_specific_handler|__clang_call_terminate|__abort_message|__dynamic_cast|mbsnrtowcs|wcsnrtombs)/ {
+    awk '$1 ~ /^(\.refptr\.|\.weak\.)?(_Z|__cxa_|_Unwind_|__gxx_|unw_|__unw_|__libunwind_|__gcc_personality|_GCC_specific_handler|__clang_call_terminate|__abort_message|__dynamic_cast|mbsnrtowcs|wcsnrtombs|(sscanf|swprintf|strtold|wcstold)$)/ {
       print $1, "nps_" $1
     }' symbols > renames
     sort -u renames > symbol-map

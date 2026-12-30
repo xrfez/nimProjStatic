@@ -312,7 +312,10 @@ time and links:
   another C++ library use its own runtime. From recipe 9 it has no native thread-local
   storage, which GNU ld before 2.44 (Nim's GCC 11.1 has 2.36.1) breaks:
   `native/windows-exception-globals.cpp` keeps libc++abi's record of caught exceptions in
-  a fiber-local slot. Link with 64-bit Nim and MinGW GCC,
+  a fiber-local slot. The archives ask only for names that ucrt or Windows exports, or that
+  every MinGW toolchain supplies soundly (`native.yml` keeps the list): what ucrt lacks, GCC
+  11.1 takes from `msvcrt.dll`, a second C runtime. So `native/windows-ucrt.cpp` puts `sscanf`,
+  `swprintf`, `strtold` and `wcstold` in `libproj.a`, under private names too. Link with 64-bit Nim and MinGW GCC,
   llvm-mingw Clang, or Zig. For programs that also use GCC's C++ standard library, use a
   MinGW GCC toolchain that targets UCRT.
 

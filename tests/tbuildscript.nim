@@ -424,8 +424,10 @@ fi
     # Seen to fail with the Windows Zig compiler wrappers' -s flag removed.
     # Seen to fail when the Windows archiver is given Linux's D modifier.
     # The archive checks fail without either weak-member exclusion, occurrence
-    # extraction, either replacement compile, stripping, or the symbol map, and with
-    # libc++abi's cxa_exception_storage.obj (native thread-local storage) left in.
+    # extraction, any replacement compile, stripping, or the symbol map, and with
+    # libc++abi's cxa_exception_storage.obj (native thread-local storage) or one of
+    # libc++'s memory_resource.obj and barrier.obj left in. Also with one of the four
+    # names of windows-ucrt.cpp left out of the symbol map, or without the `$` after them.
     test "Windows wrappers and archive prepare COFF for MinGW GCC":
       let tmp = expandFilename(createTempDir("nimProjStatic-", "-windows-paths"))
       try:
@@ -450,13 +452,13 @@ case $1 in
   ar) case $2 in
     t) case ${3##*/} in
       libproj.a) printf '%s\n' proj.obj proj.obj ;;
-      c++.lib) printf '%s\n' 'cache/runtime/libcxx.obj' 'cache/runtime/new.obj' ;;
+      c++.lib) printf 'cache/runtime/%s\n' libcxx.obj new.obj memory_resource.obj barrier.obj ;;
       c++abi.lib) printf '%s\n' cxa.obj cxa_exception_storage.obj stdlib_new_delete.obj ;;
       unwind.lib) echo unwind.obj ;;
     esac ;;
     x) case ${3##*/} in
       libproj.a) touch proj.obj ;;
-      c++.lib) touch libcxx.obj new.obj ;;
+      c++.lib) touch libcxx.obj new.obj memory_resource.obj barrier.obj ;;
       c++abi.lib) touch cxa.obj cxa_exception_storage.obj stdlib_new_delete.obj ;;
       unwind.lib) touch unwind.obj ;;
     esac ;;
@@ -473,7 +475,8 @@ esac
 #!/bin/sh
 printf '%s\n' '_Znwy T 0 0' '__cxa_throw T 0 0' '_Unwind_Resume T 0 0' \
   '__dynamic_cast T 0 0' '__gxx_personality_seh0 T 0 0' '__unw_step T 0 0' \
-  'unw_step T 0 0' '.refptr._ZTIi R 0 0' 'proj_info T 0 0'
+  'unw_step T 0 0' '.refptr._ZTIi R 0 0' 'proj_info T 0 0' 'sscanf T 0 0' \
+  'swprintf T 0 0' 'strtold T 0 0' 'wcstold T 0 0' 'sscanf_s T 0 0'
 """,
           "llvm-objcopy": """
 #!/bin/sh
@@ -506,6 +509,7 @@ printf '%s\n' "$*" >> "$STANDINS/objcopy-calls"
         check readFile(tmp / "occurrences") == "1 proj.obj\n2 proj.obj\n"
         check "windows-new-delete.cpp -o objects/00006.obj" in calls
         check "windows-exception-globals.cpp -o objects/00007.obj" in calls
+        check "windows-ucrt.cpp -o objects/00008.obj" in calls
         let
           members = readFile(root / windows / "lib" / "libproj.a").splitWhitespace
           objcopyCalls = readFile(tmp / "objcopy-calls").strip.splitLines
@@ -513,7 +517,7 @@ printf '%s\n' "$*" >> "$STANDINS/objcopy-calls"
           @[
             "objects/00001.obj", "objects/00002.obj", "objects/00003.obj",
             "objects/00004.obj", "objects/00005.obj", "objects/00006.obj",
-            "objects/00007.obj",
+            "objects/00007.obj", "objects/00008.obj",
           ]
         require objcopyCalls.len == members.len
         for i, member in members:
@@ -529,7 +533,11 @@ __cxa_throw nps___cxa_throw
 __dynamic_cast nps___dynamic_cast
 __gxx_personality_seh0 nps___gxx_personality_seh0
 __unw_step nps___unw_step
+sscanf nps_sscanf
+strtold nps_strtold
+swprintf nps_swprintf
 unw_step nps_unw_step
+wcstold nps_wcstold
 """
         for (failure, message) in [
           ("link", "probe link failed"),

@@ -500,8 +500,9 @@ Copyright notice:
 
 ## The Windows programs' run-time libraries (zig 0.17.1)
 
-From native recipe 8, the Windows `libproj.a` contains LLVM's libc++, libc++abi
-and libunwind, built by Zig for `x86_64-windows-gnu`. A program cross-built with Zig, as the
+From native recipe 9, the Windows `libproj.a` contains LLVM's libc++, libc++abi
+and libunwind, and mingw-w64's `sscanf` and `swprintf` for ucrt (which their files place in the
+public domain), built by Zig for `x86_64-windows-gnu`. A program cross-built with Zig, as the
 [Windows guide](https://github.com/xrfez/nimProjStatic/blob/HEAD/docs/guide/windows.md)
 describes, also statically links LLVM's compiler-rt and the mingw-w64 C run-time
 start-up and support code, with its `gdtoa`

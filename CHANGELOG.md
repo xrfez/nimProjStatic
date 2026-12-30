@@ -8,7 +8,8 @@
   including with Nim's bundled GCC 11.1. The Windows source build needs LLVM tools
   and bundles Zig's C++ runtime in `libproj.a`. The build also accepts Debian's
   `llvm-objcopy-14` and `llvm-nm-14`. `libproj.a` has no native thread-local storage,
-  which GNU ld before 2.44 (Nim's GCC 11.1 has 2.36.1) breaks. Build folders of an
+  which GNU ld before 2.44 (Nim's GCC 11.1 has 2.36.1) breaks, and no longer takes `sscanf`
+  and `swprintf` from `msvcrt.dll` with that GCC. Build folders of an
   older recipe need one rebuild.
 - On a Windows computer the first compile runs no `sh`. It downloads the finished library with
   the `curl`, `tar` and `certutil` of Windows 10 (version 1803 or newer), or stops and says
