@@ -24,12 +24,17 @@
   (`ProjDefinitionError`).
 - **Map rectangles.** `transformBounds` and `inverseBounds` estimate the extent by sampling.
   Extrema between samples can fall outside the result, especially near a projection's seam
-  or limit. The two directions each build a new bounding rectangle, so a round trip through
-  bent edges can enlarge the original box. PROJ handles longitude wrapping and pole detection
-  when the operation exposes its geographic degree axes. Some sets of alternate operations
-  lack this information, and wrapped inputs to those operations raise `ProjTransformError`.
+  or limit. Increase `densify` and add a margin when the extent needs to cover the whole window.
+  The two directions each build a new bounding rectangle, so a round trip through bent edges
+  can enlarge the original box. PROJ handles longitude wrapping and pole detection when the
+  operation exposes its geographic degree axes. Its pole containment test requires the pole
+  to be strictly inside the input rectangle. Some sets of alternate operations lack geographic
+  axis information and refuse wrapped inputs with `ProjTransformError`. Split such inputs at
+  180° and transform each side separately. Splitting also keeps the two parts of a crossing
+  window separate when a projection such as Web Mercator puts them on opposite sides of the map.
   A mix of operations can also make PROJ return an unrolled longitude beyond ±180°.
   The rectangle call raises `ProjTransformError` in that case.
+  See [map rectangles](guide/getting-started.md#map-rectangles) for measured examples.
 - **Projections PROJ cannot compute.** PROJ knows some CRS but cannot compute their projection
   as they define it, such as EPSG:2985 (Polar Stereographic (variant C)) and EPSG:3752
   (Mercator (variant A), which works in EPSG:3395). `newTransformer` refuses them; `findCrs`

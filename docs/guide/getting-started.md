@@ -114,8 +114,22 @@ The sampled extent is about 100.064880° W to 97.935120° W and 28.924013° N to
 32.537355° N. The two corners miss about 0.038964° of longitude on the west and
 0.004509° of latitude on the north. Increase `densify` to sample more densely.
 
-For a rectangle from 170° E to 170° W, pass `minX: 170, maxX: -170`.
-For a crossing result, use `[minX, 180]` and `[-180, maxX]` with the same latitude limits.
+For a world map in Web Mercator (`EPSG:3857`), clip the input latitude to ±85.06°,
+the CRS's stated limits. At ±90°, PROJ returns northings of about ±242,528,681 m.
+
+For a geographic rectangle from 170° E to 170° W, pass `minX: 170, maxX: -170`.
+A projected extent has one continuous x interval. In `EPSG:3857` the crossing
+rectangle spans the full world width of about 40,075 km. To keep the two pieces,
+split the input into `[170, 180]` and `[-180, -170]` and transform each with the same
+latitude limits. For a crossing geographic result, split it into `[minX, 180]` and
+`[-180, maxX]`.
+
+The default `densify = 21` can miss an extremum. With longitudes −180° to 180°
+and latitudes 60° N to 90° N, the extent in `EPSG:3413` falls short by about 8.5 km.
+This polar CRS requires `allowOtherAxes = true`. For mainland France, a box from
+5° W to 9.9° E and 42° N to 51° N falls about 8.5 m short to the south in `EPSG:2154`.
+Increase `densify` for denser sampling and add a margin when the extent needs to
+cover the whole window.
 
 ## Reading the Outcome
 
