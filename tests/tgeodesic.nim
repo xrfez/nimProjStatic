@@ -130,7 +130,7 @@ suite "geodesic":
 
   test "the same point twice":
     let a = Coord(x: 3, y: 4)
-    # Not 0: a joined multiplication and addition can leave about 2e-11 m.
+    # Not 0: a joined multiplication and addition can leave up to about 2e-10 m.
     let g = wgs.geodesic(a, a)
     check g.distance < 1e-9
     check g.azimuth1 == 180 and g.azimuth2 == 180
@@ -198,7 +198,7 @@ suite "geodesic":
   test "z and t are not read, and come back from geodesicPoint":
     let a = Coord(x: 1, y: 2, z: NaN, t: NaN)
     # Not 0: Apple's compiler joins a multiplication and an addition into one
-    # rounding, so the distance of a point to itself can be about 2e-11 m.
+    # rounding, so the distance of a point to itself can be up to about 2e-10 m.
     check wgs.geodesic(a, a).distance < 1e-9
     let p = wgs.geodesicPoint(Coord(x: 1, y: 2, z: 300, t: 2020.5), 0, 10)
     check p.z == 300 and p.t == 2020.5

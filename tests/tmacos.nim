@@ -1,7 +1,7 @@
 ## Checks the macOS link command on Linux and the grid directory's case on macOS.
 ## Seen to fail on Linux without the macOS target, libc++, the early PROJ archive
 ## or the underscored `-u` symbol, if the shared library repeats the PROJ archive,
-## and if the bundled SQLite archive stays in the external SQLite link. Seen to
+## and if the bundled SQLite archive stays in the external SQLite link.
 ## The link guards were tried on Linux only; tsharedlib runs such a library on a Mac.
 
 when defined(linux):
