@@ -779,10 +779,15 @@ distance is right, and the azimuths are those of one of them. At a pole an
 azimuth counts from the meridian of the longitude given there.
 
 Raises `ValueError` when `c` is not a geographic CRS: a projected,
-geocentric or vertical one; a planetocentric one, whose latitude is not the
-geodetic one; or a derived one such as a rotated pole, whose angles count on
-a turned ellipsoid. Also when a longitude or latitude is NaN or infinite,
-and when a latitude is beyond 90 or -90.
+geocentric, vertical, planetocentric or derived CRS. A derived CRS such
+as a rotated pole may count angles on a turned ellipsoid. Also raises
+when a longitude or latitude is NaN or infinite, or latitude is outside
+-90 to 90.
+
+After transforming from a planetocentric CRS to a geographic CRS with
+geodetic latitude, put the output in longitude, latitude order, in degrees
+with east and north positive. For example, a transformer made with
+`allowOtherAxes` can give latitude first and longitude positive west.
 
 Raises `ProjThreadError`, `ValueError`, `ProjError`.
 

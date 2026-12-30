@@ -3,6 +3,7 @@
 ## Seen to fail with a zero result, signed area returned as-is, and with each
 ## of the length, minimum-vertex, closing-point, point and CRS checks removed
 ## in turn. Using 1/inverseFlattening for a sphere breaks the spherical octant.
+## The derived CRS message check fails with "count" in place of "may count".
 
 import std/[math, strutils, unittest]
 import nimProjStatic
@@ -104,7 +105,7 @@ suite "geodesicArea":
       ("EPSG:4978", "needs a geographic CRS"),
       (
         "+proj=ob_tran +o_proj=longlat +o_lat_p=30 +o_lon_p=10 +datum=WGS84 +type=crs",
-        "derived",
+        "it is derived, and its angles may count on a turned ellipsoid (a rotated pole)",
       ),
       ("IAU_2015:49902", "planetocentric"),
     ]:
