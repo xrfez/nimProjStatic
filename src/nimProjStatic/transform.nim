@@ -24,7 +24,7 @@
 ## the operation depends on time and no epoch is given (it then runs at the
 ## operation's reference epoch). Here:
 ##
-## * every transform returns (arrays) or records (`lastOutcome`, points) an
+## * every transform returns (arrays) or records (`lastOutcome`, points and rectangles) an
 ##   `Outcome`: how many points failed, how many went through a ballpark
 ##   operation, outside the operation's or either CRS's area of use, through a
 ##   time-dependent one without an epoch, kept their height untransformed,
@@ -55,6 +55,11 @@ type
     ## default) when not given.
     x*, y*, z*: float
     t*: float = NoEpoch
+
+  Bounds* = object
+    ## A 2D rectangle in the transformer's axis order and CRS units.
+    ## In longitude degrees, `minX > maxX` crosses the antimeridian.
+    minX*, minY*, maxX*, maxY*: float
 
   GridUse* = object ## A grid file an operation needs.
     name*: string
@@ -1654,8 +1659,9 @@ proc lastLonLatBox(t: Transformer): Option[LonLatBox] =
       result = t.sampledBox(side, b, t.st.lastPlace)
 
 proc betterForLast*(t: Transformer): seq[Operation] =
-  ## `betterIn` for the points of the last call of `transform` or `inverse`: the
-  ## operations a missing grid or a method PROJ cannot compute keeps out that
+  ## `betterIn` for the input extent of the last point, array or rectangle
+  ## transform in either direction. It finds operations a missing grid or
+  ## a method PROJ cannot compute keeps out that
   ## would have been more accurate somewhere among them. It needs no point, so it
   ## can be asked after arrays
   ## were changed in place and after `inverse`, where `betterAt` cannot.
@@ -1871,16 +1877,202 @@ proc inverse*(t: Transformer, p: Coord): Coord =
     doAssert abs(p.x + 99.0) < 1e-9 and abs(p.y) < 1e-9
   transformPoint(t, p, PJ_INV)
 
+iterator boundsSamples(
+    b: Bounds, n: int, dx, dy: float, interior: bool
+): tuple[x, y: float] =
+  # PROJ 9.9.1 walks a ring, then samples a grid unless the output crosses
+  # the antimeridian. This order also determines the last reported operation.
+  for i in 0 ..< n:
+    yield (b.minX, b.maxY - float(i) * dy)
+  for i in 0 ..< n:
+    yield (b.minX + float(i) * dx, b.minY)
+  for i in 0 ..< n:
+    yield (b.maxX, b.minY + float(i) * dy)
+  for i in 0 ..< n:
+    yield (b.maxX - float(i) * dx, b.maxY)
+  if interior:
+    for j in 1 ..< n - 1:
+      for i in 0 ..< n:
+        yield (b.minX + float(i) * dx, b.minY + float(j) * dy)
+
+proc boundsInDirection(
+    t: Transformer, b: Bounds, densify: int, dir: static PJ_DIRECTION
+): Bounds =
+  let ctx = t.ctxChecked
+  const side = ord(dir == PJ_INV)
+  const reverseDir = (if dir == PJ_FWD: PJ_INV else: PJ_FWD)
+  let what =
+    if dir == PJ_FWD: "cannot transform bounds" else: "cannot transform bounds backwards"
+  if not (finite(b.minX) and finite(b.minY) and finite(b.maxX) and finite(b.maxY)):
+    raise (ref ProjTransformError)(msg: what & ": an edge is not a finite number")
+  if b.minY > b.maxY:
+    raise newException(ValueError, "bounds: minY exceeds maxY")
+  if densify notin 0 .. 10000:
+    raise newException(ValueError, "bounds: densify must be between 0 and 10000")
+  let crosses = b.minX > b.maxX
+  let pj = t.h.pj
+  if crosses:
+    let axes = t.axes[side]
+    if axes.len == 0 or
+        not (axes[0].direction == "east" and axes[0].angular and axes[0].isDegree):
+      raise newException(
+        ValueError, "bounds: minX exceeds maxX on an axis other than longitude degrees"
+      )
+
+  let n = densify + 1
+  let dx = (b.maxX - b.minX + (if crosses: 360.0 else: 0.0)) / float(n)
+  let dy = (b.maxY - b.minY) / float(n)
+  var operationId = cstr(proj_pj_info(pj).id)
+  if t.areaJudged and operationId in ["", "noop"]:
+    # PROJ uses the last-selected operation's ID to shortcut a no-op or refuse
+    # an unavailable operation. Try a candidate on the same handle so its
+    # options, grids and geographic axes still apply.
+    for (x, y) in boundsSamples(b, n, dx, dy, true):
+      var p: PJ_COORD
+      p.v = [x, y, 0.0, NoEpoch]
+      track(ctx):
+        discard proj_trans(pj, dir, p)
+      discard t.identify()
+      if ctx.opChanged:
+        operationId = cstr(proj_pj_info(pj).id)
+        if operationId notin ["", "noop"]:
+          break
+  let noop = operationId == "noop"
+  if crosses and not noop and proj_degree_input(pj, dir) == 0:
+    raise
+      (ref ProjTransformError)(msg: what & ": PROJ cannot sample this wrapped input")
+
+  ctx.clearLog()
+  var status: cint
+  track(ctx):
+    status = proj_trans_bounds(
+      ctx.handle,
+      pj,
+      dir,
+      b.minX,
+      b.minY,
+      b.maxX,
+      b.maxY,
+      addr result.minX,
+      addr result.minY,
+      addr result.maxX,
+      addr result.maxY,
+      cint(densify),
+    )
+  discard t.identify() # The native call can change the current operation before replay.
+  let nativeError =
+    if status == 0:
+      failure(ProjTransformError, what, ctx, proj_errno(pj))
+    else:
+      nil
+
+  var o = Outcome(operation: -1)
+  var last = -1
+  var box = InputBox()
+  var place: array[3, float]
+  var error: ref ProjTransformError = nil
+  template sample(sampleDir: static PJ_DIRECTION, x, y: float) =
+    let sx = x
+    let sy = y
+    var c: PJ_COORD
+    c.v = [sx, sy, 0.0, NoEpoch]
+    let outside = o.outsideArea + o.outsideCrs
+    ctx.clearLog()
+    last = t.onePoint(sampleDir, c, false, false, o)
+    if error == nil:
+      if last == -1:
+        if o.outsideArea + o.outsideCrs > outside:
+          let option =
+            if t.refuseOutside: "refuseOutsideArea" else: "allowBallpark = false"
+          error = (ref ProjTransformError)(
+            msg: what & ": outside the area of use (refused: " & option & ")"
+          )
+        else:
+          error = failure(ProjTransformError, what, ctx, proj_errno(pj))
+
+  # Replay the contributing pole probe, if any. Probes outside the input only
+  # test containment and their failures say nothing about this rectangle.
+  let nativeSampled = status != 0 and not noop
+  let degreeOutput = nativeSampled and proj_degree_output(pj, dir) != 0
+  if degreeOutput:
+    for latitude in [90.0, -90.0]:
+      var pole: PJ_COORD
+      pole.v = [0.0, latitude, 0.0, NoEpoch]
+      track(ctx):
+        pole = proj_trans(pj, reverseDir, pole)
+      discard t.identify()
+      if b.minX < pole.v[0] and pole.v[0] < b.maxX and b.minY < pole.v[1] and
+          pole.v[1] < b.maxY:
+        sample(reverseDir, 0.0, latitude)
+        break
+
+  let maxY =
+    if t.degrees[side]:
+      90 + areaTolerance
+    else:
+      Inf
+  for (x, y) in boundsSamples(
+    b, n, dx, dy, nativeSampled and result.minX <= result.maxX
+  ):
+    sample(dir, x, y)
+    if not t.geocentric[side] and abs(y) <= maxY:
+      let westToEast =
+        if crosses and x < b.minX:
+          x + 360.0
+        else:
+          x
+      t.remember(side, westToEast, y, 0.0, last != -1, box, place)
+
+  t.st.last = o
+  t.st.lastIndex = last
+  t.st.lastSide = side
+  t.st.lastBox = box
+  t.st.lastPlace = place
+  ctx.clearLog()
+  if error != nil:
+    raise error
+  if nativeError != nil:
+    raise nativeError
+  if degreeOutput and
+      (result.minX < -180 - areaTolerance or result.maxX > 180 + areaTolerance):
+    # A no-op candidate can leave the native grid's unrolled longitudes in the result.
+    raise (ref ProjTransformError)(
+      msg: what & ": PROJ returned a longitude outside -180 to 180"
+    )
+
+proc transformBounds*(t: Transformer, b: Bounds, densify = 21): Bounds =
+  ## Estimates the extent in the target CRS from PROJ's sampled edges and
+  ## interior. `densify` adds points per edge (0 to 10000). PROJ generally
+  ## needs at least 2 when the output is in longitude and latitude degrees.
+  ##
+  ## For longitude degrees, give a crossing box with `minX > maxX`.
+  ## Split a crossing result into `[minX, 180]` and `[-180, maxX]`
+  ## with the same `minY` and `maxY` in each.
+  ##
+  ## Raises `ValueError` for reversed limits other than a longitude crossing
+  ## or a `densify` outside 0 to 10000. Raises `ProjTransformError` for a
+  ## non-finite edge, a sample that fails or is refused, or a rectangle PROJ
+  ## cannot bound. Sampling uses z = 0 and no epoch. `lastOutcome` reports the
+  ## audited samples, including failures. Extrema between samples can fall
+  ## beyond the returned bounds.
+  boundsInDirection(t, b, densify, PJ_FWD)
+
+proc inverseBounds*(t: Transformer, b: Bounds, densify = 21): Bounds =
+  ## Estimates the extent in the source CRS, given a rectangle in the target
+  ## CRS. See `transformBounds` for sampling, antimeridian splitting,
+  ## `lastOutcome` and errors.
+  boundsInDirection(t, b, densify, PJ_INV)
+
 proc lastOutcome*(t: Transformer): Outcome {.inline.} =
-  ## The `Outcome` of the last call to `transform` or `inverse` (point or
-  ## arrays); all zero, with `operation == -1`, before the first.
+  ## The `Outcome` of the last point, array or rectangle transform in either
+  ## direction. Before the first, all counts are zero and `operation == -1`.
   discard t.ctxChecked
   t.st.last
 
 proc lastUsedOperation*(t: Transformer): Option[Operation] =
-  ## The operation used for the last point transformed (the last of an
-  ## array), with its accuracy; none before the first transform and when that
-  ## point failed or was refused. Points far apart may use different
+  ## The operation used for the last point of the last transform, with its
+  ## accuracy. Returns none before the first transform or if that point
+  ## failed or was refused. Points far apart may use different
   ## operations: see `Outcome`, or the array forms with `used`.
   discard t.ctxChecked
   let i = t.st.lastIndex

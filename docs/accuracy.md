@@ -21,7 +21,8 @@ a 2D destination has no place for one. [Limits](limits.md) says what to use inst
 
 ## Per call: the `Outcome`
 
-Every array transform returns an `Outcome`; a point transform records one (`lastOutcome`).
+Every array transform returns an `Outcome`. Point and rectangle transforms record one in
+`lastOutcome`.
 
 | field | counts the points |
 |---|---|
@@ -36,6 +37,14 @@ Every array transform returns an `Outcome`; a point transform records one (`last
 | `unknownAccuracy` | through an operation whose accuracy is not stated |
 | `worstAccuracy` | the worst stated accuracy, in metres, of the operations used |
 | `operation`, `mixed` | not counts: the index in `candidates` of the operation every transformed point used; -1 when none was transformed or they used more than one (`mixed`); -2 for an operation not among the candidates (not seen) |
+
+`transformBounds` and `inverseBounds` use PROJ for the extent and replay its samples to
+record their operations and apply the transformer's refusals. With the default `densify = 21`
+the report covers 88 perimeter points and, when PROJ samples the grid inside, another 440
+points. When PROJ includes a pole by testing it in the opposite direction, the contributing
+probe also counts. An identity extent still reports its perimeter. The interior cost grows
+quadratically with `densify`. The report describes the samples, with z set to zero and no
+epoch supplied. `lastOutcome` is updated after sampling, including when a sampled point fails.
 
 A lone conversion between two CRS without an added datum shift (`+towgs84`, `+nadgrids`,
 TOWGS84) reports 0.0 m when PROJ gives no accuracy.
@@ -115,7 +124,7 @@ another pair of systems does.
 
 | | |
 |---|---|
-| `betterForLast` | better somewhere in the box of the points of the last `transform` or `inverse` |
+| `betterForLast` | better somewhere in the input extent of the last point, array or rectangle transform |
 | `betterAt(p)` | better at the point `p`, given in the source CRS, as before the transform |
 | `betterIn(box)`, `betterIn(xs, ys)` | better somewhere in a box in degrees, or in the bounding box of points given in the source CRS |
 | `betterAnywhere` | better somewhere in the transformer's `area`, or anywhere in the world when none was given |

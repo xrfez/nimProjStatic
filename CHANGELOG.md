@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `transformBounds` and `inverseBounds` estimate the transformed extent of a map rectangle
+  and record the sampled operations and their accuracy in `lastOutcome`.
 
 - `geodesicArea` measures the area and perimeter of a ring on the ellipsoid of a geographic CRS.
 - Native recipe 9 adds MinGW GCC and llvm-mingw Clang linking on Windows x86-64,

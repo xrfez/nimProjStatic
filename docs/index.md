@@ -5,6 +5,7 @@ For people and for coding agents. Start here, read the one page your task needs.
 | You want to | Read |
 |---|---|
 | use it for the first time | [guide/getting-started.md](guide/getting-started.md) |
+| transform a map window or bounding box | [Map rectangles](guide/getting-started.md#map-rectangles) |
 | get a more accurate result; a grid is reported missing | [guide/grids.md](guide/grids.md) |
 | find a CRS by name or place; get EPSG codes for a WKT without one; read a code, WKT or a PROJ string; axis order and units | [guide/find-a-crs.md](guide/find-a-crs.md) |
 | measure how far it is and in which direction; the area and perimeter of a ring on the ellipsoid; go a distance from a point; turn a distance on the map into one on the ground; the angle from grid north to true north | [guide/distances.md](guide/distances.md) |

@@ -22,6 +22,14 @@
 - **No PROJ pipelines.** A transformer goes from one CRS to another, and PROJ chooses the
   operation. An operation given by its own string (`+proj=pipeline …`) or code is refused
   (`ProjDefinitionError`).
+- **Map rectangles.** `transformBounds` and `inverseBounds` estimate the extent by sampling.
+  Extrema between samples can fall outside the result, especially near a projection's seam
+  or limit. The two directions each build a new bounding rectangle, so a round trip through
+  bent edges can enlarge the original box. PROJ handles longitude wrapping and pole detection
+  when the operation exposes its geographic degree axes. Some sets of alternate operations
+  lack this information, and wrapped inputs to those operations raise `ProjTransformError`.
+  A mix of operations can also make PROJ return an unrolled longitude beyond ±180°.
+  The rectangle call raises `ProjTransformError` in that case.
 - **Projections PROJ cannot compute.** PROJ knows some CRS but cannot compute their projection
   as they define it, such as EPSG:2985 (Polar Stereographic (variant C)) and EPSG:3752
   (Mercator (variant A), which works in EPSG:3395). `newTransformer` refuses them; `findCrs`
@@ -139,10 +147,11 @@ them. An `AssertionDefect` is a programming error and is not caught by `Catchabl
 | `ProjTransformError` | `cannot transform (…)`, then `not a finite number` | NaN or infinity went in | check the input |
 | `ProjTransformError` | `cannot transform (…)`, then `outside the area of use` | refused by `allowBallpark = false` or `refuseOutsideArea` | check the point and its x, y order, or relax the option |
 | `ProjTransformError` | `cannot transform (…)`, then PROJ's reason and the grid files the operation read | outside the projection or a grid, a grid with wrong bytes inside, or a missing or damaged grid with `onlyBest` | Check the point and add any missing grid. If a named file may be damaged, compare its size with the published size and fetch it again. |
+| `ProjTransformError` | `cannot transform bounds` | a non-finite edge, a sample outside the projection or refused by the options, or a rectangle PROJ cannot bound | check the edges, the options and PROJ's reason |
 | `ProjTransformError` | `no scale factors in '…'` | `scaleFactors` at a place where the projection has no value (PROJ's reason follows); within 128 m of a place where the map ends, is cut or has a join, or where the scale changes too fast (`the map ends, is cut or is not smooth there`); nearer to a pole than 0.0029 degrees, 320 m (`nearer to a pole`); or a CRS whose projection method PROJ does not have (`PROJ cannot compute its projection method`), at every place | check the longitude and latitude; ask a little to the side of a cut, a join or a pole; for the last, use another CRS |
 | `ProjTransformError` | `no longitude and latitude for (…)` | `betterAt` got a point that is no place in the source CRS (such as the result of the transform), or `betterIn(xs, ys)` only such points | give the points in the source CRS, as they are before the transform |
 | `ProjTransformError` | `betterIn: X and Y without Z are no place …` | `betterIn(xs, ys)` with a geocentric source | use `betterAt` with X, Y and Z, `betterIn` with a box in degrees, or `betterForLast` after the transform |
-| `ProjTransformError` | `betterForLast: no call before it, …` | nothing was transformed yet, or the last call got empty arrays | ask after a `transform` or `inverse` of points |
+| `ProjTransformError` | `betterForLast: no call before it, …` | nothing was transformed yet, or the last call got empty arrays | ask after transforming points or a rectangle |
 | `ProjTransformError` | `betterForLast: cannot tell where any of the points …` | every point of the last call was NaN, infinite, beyond a pole or off the map, or was geocentric and came without z, or some were numbers so large that the map does not reach the edges of their box | check the input; give geocentric arrays with `zs` |
 | `ProjThreadError` | `a PROJ object made on thread …` | an object used on another thread | one context per thread |
 | `ProjError` | `cannot write '…' as …` | this WKT dialect cannot hold the CRS, or PROJ has no PROJ string for it | use `wkt2019` or `toProjJson` |
@@ -160,6 +169,7 @@ them. An `AssertionDefect` is a programming error and is not caught by `Catchabl
 | `ValueError` | `… needs a finite longitude and a latitude from -90 to 90`, `geodesicPoint needs a finite azimuth and distance` | NaN, infinity or a latitude beyond a pole went in | check the input, longitude first |
 | `ValueError` | `geodesicArea needs longitude and latitude arrays of equal length`, `geodesicArea needs at least three ring vertices` | the arrays differ in length or the ring has fewer than three vertices excluding an explicit closing point | give one longitude and one latitude for each of at least three vertices |
 | `ValueError` | `coordinate arrays of different lengths: …` | `x`, `y`, `z`, `epochs` or `used` differ in length | give arrays of one length |
+| `ValueError` | `bounds: …` | an axis has reversed limits outside a longitude-degree crossing, or `densify` is outside 0 to 10000 | give ordered limits on that axis and a supported density |
 | `ValueError` | `findCrs needs words or a place` | the words are blank and no place was given | give words, a place or both |
 | `ValueError` | `findCrs: not a longitude and latitude: (…)` | the place is NaN or infinite, or its latitude is beyond 90 | give degrees, `x` longitude and `y` latitude |
 | `OSError` | (from the system) | the current directory cannot be read, when a grid folder is added | run from a readable directory |

@@ -943,7 +943,7 @@ operation, or the first operation that needs no grid, anywhere), or when
 the operation depends on time and no epoch is given (it then runs at the
 operation's reference epoch). Here:
 
-* every transform returns (arrays) or records (`lastOutcome`, points) an
+* every transform returns (arrays) or records (`lastOutcome`, points and rectangles) an
   `Outcome`: how many points failed, how many went through a ballpark
   operation, outside the operation's or either CRS's area of use, through a
   time-dependent one without an epoch, kept their height untransformed,
@@ -987,6 +987,16 @@ A position: x is longitude or easting, y latitude or northing, z the
 height (0 when not used), t the epoch as a decimal year (such as
 2024.5) for an operation that depends on time; `NoEpoch` (the
 default) when not given.
+
+### `Bounds`
+
+```nim fragment
+Bounds = object
+  minX*, minY*, maxX*, maxY*: float
+```
+
+A 2D rectangle in the transformer's axis order and CRS units.
+In longitude degrees, `minX > maxX` crosses the antimeridian.
 
 ### `GridUse`
 
@@ -1433,8 +1443,9 @@ Raises `ValueError`, `ProjThreadError`, `ProjTransformError`, `ProjError`, `Proj
 proc betterForLast(t: Transformer): seq[Operation]
 ```
 
-`betterIn` for the points of the last call of `transform` or `inverse`: the
-operations a missing grid or a method PROJ cannot compute keeps out that
+`betterIn` for the input extent of the last point, array or rectangle
+transform in either direction. It finds operations a missing grid or
+a method PROJ cannot compute keeps out that
 would have been more accurate somewhere among them. It needs no point, so it
 can be asked after arrays
 were changed in place and after `inverse`, where `betterAt` cannot.
@@ -1483,14 +1494,49 @@ proc inverse(t: Transformer; p: Coord): Coord
 
 Raises `ProjThreadError`, `ProjTransformError`.
 
+### `transformBounds`
+
+```nim fragment
+proc transformBounds(t: Transformer; b: Bounds; densify = 21): Bounds
+```
+
+Estimates the extent in the target CRS from PROJ's sampled edges and
+interior. `densify` adds points per edge (0 to 10000). PROJ generally
+needs at least 2 when the output is in longitude and latitude degrees.
+
+For longitude degrees, give a crossing box with `minX > maxX`.
+Split a crossing result into `[minX, 180]` and `[-180, maxX]`
+with the same `minY` and `maxY` in each.
+
+Raises `ValueError` for reversed limits other than a longitude crossing
+or a `densify` outside 0 to 10000. Raises `ProjTransformError` for a
+non-finite edge, a sample that fails or is refused, or a rectangle PROJ
+cannot bound. Sampling uses z = 0 and no epoch. `lastOutcome` reports the
+audited samples, including failures. Extrema between samples can fall
+beyond the returned bounds.
+
+Raises `ProjThreadError`, `ProjTransformError`, `ValueError`.
+
+### `inverseBounds`
+
+```nim fragment
+proc inverseBounds(t: Transformer; b: Bounds; densify = 21): Bounds
+```
+
+Estimates the extent in the source CRS, given a rectangle in the target
+CRS. See `transformBounds` for sampling, antimeridian splitting,
+`lastOutcome` and errors.
+
+Raises `ProjThreadError`, `ProjTransformError`, `ValueError`.
+
 ### `lastOutcome`
 
 ```nim fragment
 proc lastOutcome(t: Transformer): Outcome
 ```
 
-The `Outcome` of the last call to `transform` or `inverse` (point or
-arrays); all zero, with `operation == -1`, before the first.
+The `Outcome` of the last point, array or rectangle transform in either
+direction. Before the first, all counts are zero and `operation == -1`.
 
 Raises `ProjThreadError`.
 
@@ -1500,9 +1546,9 @@ Raises `ProjThreadError`.
 proc lastUsedOperation(t: Transformer): Option[Operation]
 ```
 
-The operation used for the last point transformed (the last of an
-array), with its accuracy; none before the first transform and when that
-point failed or was refused. Points far apart may use different
+The operation used for the last point of the last transform, with its
+accuracy. Returns none before the first transform or if that point
+failed or was refused. Points far apart may use different
 operations: see `Outcome`, or the array forms with `used`.
 
 Raises `ProjThreadError`.

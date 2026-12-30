@@ -89,6 +89,34 @@ They also take `epoch = ...` for all points, and `used: var openArray[int16]`,
 which receives the operation of each point. `epochs`, one per point, goes with `zs`. A point
 that fails comes out as +Inf (NaN stays NaN).
 
+## Map rectangles
+
+Use `transformBounds` for a rectangle in the source CRS and `inverseBounds` for a
+rectangle in the target CRS. In this example the tile is in UTM zone 14N.
+
+```nim
+import nimProjStatic
+
+let ctx = newProjContext()
+let t = ctx.newTransformer("EPSG:4326", "EPSG:32614")
+let tile = Bounds(minX: 400_000, minY: 3_200_000, maxX: 600_000, maxY: 3_600_000)
+
+let extent = t.inverseBounds(tile)
+doAssert t.lastOutcome.isClean
+
+let southwest = t.inverse(Coord(x: tile.minX, y: tile.minY))
+let northeast = t.inverse(Coord(x: tile.maxX, y: tile.maxY))
+doAssert abs((southwest.x - extent.minX) - 0.038964) < 0.000001
+doAssert abs((extent.maxY - northeast.y) - 0.004509) < 0.000001
+```
+
+The sampled extent is about 100.064880° W to 97.935120° W and 28.924013° N to
+32.537355° N. The two corners miss about 0.038964° of longitude on the west and
+0.004509° of latitude on the north. Increase `densify` to sample more densely.
+
+For a rectangle from 170° E to 170° W, pass `minX: 170, maxX: -170`.
+For a crossing result, use `[minX, 180]` and `[-180, maxX]` with the same latitude limits.
+
 ## Reading the Outcome
 
 `failed` counts the points that were not transformed. `isClean` is true when no point

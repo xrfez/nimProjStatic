@@ -377,6 +377,17 @@ proc proj_create_crs_to_crs_from_pj*(
 
 proc proj_normalize_for_visualization*(ctx: ptr PJ_CONTEXT, p: ptr PJ): ptr PJ
 proc proj_trans*(p: ptr PJ, direction: PJ_DIRECTION, coord: PJ_COORD): PJ_COORD
+proc proj_trans_bounds*(
+  ctx: ptr PJ_CONTEXT,
+  p: ptr PJ,
+  direction: PJ_DIRECTION,
+  xmin, ymin, xmax, ymax: cdouble,
+  outXmin, outYmin, outXmax, outYmax: ptr cdouble,
+  densify: cint,
+): cint
+
+proc proj_degree_input*(p: ptr PJ, direction: PJ_DIRECTION): cint
+proc proj_degree_output*(p: ptr PJ, direction: PJ_DIRECTION): cint
 proc proj_trans_generic*(
   p: ptr PJ,
   direction: PJ_DIRECTION,
