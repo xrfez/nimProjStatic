@@ -915,7 +915,8 @@ proc newTransformer*(
   # An empty Crs has no context to compare: the plain form refuses it.
   if not source.isNil and not target.isNil and (source.ctxOf != c or target.ctxOf != c):
     raise newException(
-      ValueError, "newTransformer: the two CRS come from different contexts"
+      ValueError,
+      "newTransformer: a CRS comes from another context than the one it is called on",
     )
   result = newTransformer(
     source, target, area, allowBallpark, onlyBest, allowOtherAxes, refuseOutsideArea

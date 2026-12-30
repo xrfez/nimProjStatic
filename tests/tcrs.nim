@@ -70,6 +70,7 @@ suite "crs":
       discard ctx.newTransformer(a, south)
     check ctx.newTransformer(a, south, allowOtherAxes = true).targetAxes.len == 2
 
+  # Seen to fail with the old message "the two CRS come from different contexts".
   test "a Crs of another context than the one called on is refused":
     let other = newProjContext()
     let mine = ctx.newCrs("EPSG:4326")
@@ -79,7 +80,13 @@ suite "crs":
         discard ctx.newTransformer(source, target)
         fail()
       except ValueError as e:
-        check e.msg == "newTransformer: the two CRS come from different contexts"
+        check e.msg ==
+          "newTransformer: a CRS comes from another context than the one it is called on"
+    try:
+      discard newTransformer(mine, theirs)
+      fail()
+    except ValueError as e:
+      check e.msg == "newTransformer: the two CRS come from different contexts"
     expect ValueError:
       discard ctx.newTransformer(Crs(), mine)
 
