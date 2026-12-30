@@ -2,9 +2,13 @@
 ## Seen to fail without Bounds, and with the finite edge, reversed edge, density,
 ## native status, unavailable wrap, prior operation, failed sample, area refusal,
 ## pole containment, interior sampling, valid place and longitude result checks removed.
+## Also seen to fail with the early failure records, split advice, and sample diagnostics
+## removed, with the west and south walks swapped, with a different PROJ version pin,
+## and with the outcome overwritten on ValueError.
 
 import std/[math, options, strutils, unittest]
 import nimProjStatic
+from nimProjStatic/private/abi import ProjVersion
 
 proc checkBounds(actual, expected: Bounds, tolerance: float) =
   for (a, e) in [
@@ -17,6 +21,11 @@ proc checkBounds(actual, expected: Bounds, tolerance: float) =
 
 suite "transformed bounds":
   let ctx = newProjContext()
+
+  test "the replay was checked against this version of PROJ":
+    checkpoint "Compare the order and positions of the pole probes, perimeter, " &
+      "and interior samples in the replay and proj_trans_bounds."
+    check ProjVersion == "9.9.1"
 
   test "PROJ's spherical Lambert azimuthal equal-area fixture":
     let t = ctx.newTransformer(
@@ -120,6 +129,9 @@ suite "transformed bounds":
   test "invalid input and failed edges":
     let t = ctx.newTransformer("EPSG:4326", "EPSG:32614")
     let b = Bounds(minX: -101, minY: 29, maxX: -97, maxY: 31)
+    let point = Coord(x: -99, y: 30)
+    let projected = t.transform(point)
+    let previous = t.lastOutcome
     for densify in [-1, 10_001]:
       expect ValueError:
         discard t.transformBounds(b, densify)
@@ -127,6 +139,7 @@ suite "transformed bounds":
       discard t.transformBounds(Bounds(minX: -101, minY: 31, maxX: -97, maxY: 29))
     expect ValueError:
       discard t.inverseBounds(Bounds(minX: 2, minY: 0, maxX: 1, maxY: 1))
+    check t.lastOutcome == previous
     for invalid in [Inf, NegInf, NaN]:
       for edge in 0 .. 3:
         var box = b
@@ -139,20 +152,27 @@ suite "transformed bounds":
           box.maxX = invalid
         else:
           box.maxY = invalid
-        try:
-          discard t.transformBounds(box)
-          check false
-        except ProjTransformError as e:
-          check "an edge is not a finite number" in e.msg
-        try:
-          discard t.inverseBounds(box)
-          check false
-        except ProjTransformError as e:
-          check "an edge is not a finite number" in e.msg
+        for forward in [true, false]:
+          discard (if forward: t.transform(point) else: t.inverse(projected))
+          require t.lastOutcome.isClean and t.lastUsedOperation.isSome
+          try:
+            discard (if forward: t.transformBounds(box) else: t.inverseBounds(box))
+            check false
+          except ProjTransformError as e:
+            check "an edge is not a finite number" in e.msg
+          check t.lastOutcome == Outcome(points: 1, failed: 1, operation: -1)
+          check not t.lastOutcome.isClean
+          check t.lastUsedOperation.isNone
+          expect ProjTransformError:
+            discard t.betterForLast
     let gnomonic = ctx.newTransformer("OGC:CRS84", "ESRI:102036")
-    expect ProjTransformError:
+    try:
       discard
         gnomonic.transformBounds(Bounds(minX: -180, minY: -90, maxX: 180, maxY: 1.3))
+      check false
+    except ProjTransformError as e:
+      check "at (-180.0, 1.3)" in e.msg
+      check "23 of 528 samples" in e.msg
     check gnomonic.lastOutcome.failed > 0
     check gnomonic.lastOutcome.failed < gnomonic.lastOutcome.points
     check not gnomonic.lastOutcome.isClean
@@ -164,14 +184,22 @@ suite "transformed bounds":
     check utm.lastOutcome.outsideCrs > 0 and utm.lastOutcome.isClean
     let strict = ctx.newTransformer("EPSG:4326", "EPSG:32614", refuseOutsideArea = true)
     try:
-      discard strict.transformBounds(b)
+      discard strict.transformBounds(b, densify = 3)
       check false
     except ProjTransformError as e:
+      check "at (-95.5, 30.0)" in e.msg
+      check "9 of 24 samples" in e.msg
+      check "WGS 84 / UTM zone 14N (EPSG:32614)" in e.msg
       check "refused: refuseOutsideArea" in e.msg
     check strict.lastOutcome.failed == strict.lastOutcome.outsideCrs
     check strict.lastOutcome.failed > 0
-    expect ProjTransformError:
+    try:
       discard strict.inverseBounds(projected)
+      check false
+    except ProjTransformError as e:
+      check "cannot transform bounds backwards at (" in e.msg
+      check "of 528 samples" in e.msg
+      check "WGS 84 / UTM zone 14N (EPSG:32614)" in e.msg
     check strict.lastOutcome.outsideCrs > 0
 
     let europe = Bounds(minX: 9, minY: 49, maxX: 11, maxY: 51)
@@ -188,6 +216,8 @@ suite "transformed bounds":
           discard noBallpark.inverseBounds(europe)
         check false
       except ProjTransformError as e:
+        check "at (9.0, 51.0)" in e.msg
+        check "528 of 528 samples" in e.msg
         check "refused: allowBallpark = false" in e.msg
       check noBallpark.lastOutcome.failed == noBallpark.lastOutcome.outsideArea
       check noBallpark.lastOutcome.failed > 0
@@ -204,6 +234,10 @@ suite "transformed bounds":
           discard best.inverseBounds(texasTarget)
         check false
       except ProjTransformError as e:
+        let input = if forward: texas else: texasTarget
+        check "at (" & $input.minX & ", " & $input.maxY & ")" in e.msg
+        let points = $best.lastOutcome.points
+        check points & " of " & points & " samples" in e.msg
         check "us_noaa_" in e.msg
       check best.lastOutcome.failed == best.lastOutcome.points
       check not best.lastOutcome.isClean
@@ -324,9 +358,20 @@ suite "transformed bounds":
     check t.lastOutcome.mixed and t.lastOutcome.ballpark > 0
 
   test "a wrapped input PROJ cannot recognize is refused":
-    let t = ctx.newTransformer("EPSG:4326", "EPSG:7844")
-    expect ProjTransformError:
-      discard t.transformBounds(Bounds(minX: 170, minY: 40, maxX: -170, maxY: 50))
+    for forward in [true, false]:
+      let t = ctx.newTransformer("EPSG:4326", "EPSG:7844")
+      var xs, ys: array[0, float]
+      # An empty transform records a clean outcome without selecting an operation.
+      require t.transform(xs, ys).isClean
+      let box = Bounds(minX: 170, minY: 40, maxX: -170, maxY: 50)
+      try:
+        discard (if forward: t.transformBounds(box) else: t.inverseBounds(box))
+        check false
+      except ProjTransformError as e:
+        check "PROJ cannot sample this wrapped input" in e.msg
+        check "split at 180 degrees and call once for each side" in e.msg
+      check t.lastOutcome == Outcome(points: 1, failed: 1, operation: -1)
+      check not t.lastOutcome.isClean
 
   test "geocentric input without Z and impossible latitudes are no place for betterForLast":
     let xyz = ctx.newTransformer("EPSG:4978", "EPSG:4978")

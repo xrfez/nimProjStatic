@@ -1506,14 +1506,20 @@ needs at least 2 when the output is in longitude and latitude degrees.
 
 For longitude degrees, give a crossing box with `minX > maxX`.
 Split a crossing result into `[minX, 180]` and `[-180, maxX]`
-with the same `minY` and `maxY` in each.
+with the same `minY` and `maxY` in each. If PROJ cannot sample a crossing
+input, split the input at 180 degrees and call once for each side.
 
 Raises `ValueError` for reversed limits other than a longitude crossing
-or a `densify` outside 0 to 10000. Raises `ProjTransformError` for a
-non-finite edge, a sample that fails or is refused, or a rectangle PROJ
-cannot bound. Sampling uses z = 0 and no epoch. `lastOutcome` reports the
-audited samples, including failures. Extrema between samples can fall
-beyond the returned bounds.
+or a `densify` outside 0 to 10000. A `ValueError` leaves the previous
+`lastOutcome` in place. Raises `ProjTransformError` for a non-finite edge,
+a sample that fails or is refused, or a rectangle PROJ cannot bound.
+A non-finite edge or a refused wrapped input records one failure in
+`lastOutcome`. For a sample failure, the error gives the first failing
+sample's x and y, how many samples failed or were refused out of the total,
+and the CRS when the sample was refused for its area of use.
+
+Sampling uses z = 0 and no epoch. `lastOutcome` reports the audited
+samples. Extrema between samples can fall beyond the returned bounds.
 
 Raises `ProjThreadError`, `ProjTransformError`, `ValueError`.
 

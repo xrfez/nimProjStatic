@@ -1799,6 +1799,12 @@ proc onePoint(
       o.mixed = true
       o.operation = -1
 
+proc crsAreaRefusal(t: Transformer): string =
+  let crs = if t.st.refusedSource: t.source else: t.target
+  let id = crs.id
+  let name = crs.name & (if id.len == 0: "" else: " (" & id & ")")
+  result = "outside the area of use of " & name & " (refused: refuseOutsideArea)"
+
 proc transformPoint(t: Transformer, p: Coord, dir: static PJ_DIRECTION): Coord =
   let ctx = t.ctxChecked
   ctx.clearLog()
@@ -1817,13 +1823,7 @@ proc transformPoint(t: Transformer, p: Coord, dir: static PJ_DIRECTION): Coord =
       (if dir == PJ_INV: " backwards" else: "")
     if o.outsideCrs > 0:
       ctx.clearLog()
-      let crs = if t.st.refusedSource: t.source else: t.target
-      let id = crs.id
-      let name = crs.name & (if id.len == 0: "" else: " (" & id & ")")
-      raise (ref ProjTransformError)(
-        msg:
-          what & ": outside the area of use of " & name & " (refused: refuseOutsideArea)"
-      )
+      raise (ref ProjTransformError)(msg: what & ": " & t.crsAreaRefusal())
     if not (finite(p.x) and finite(p.y) and finite(p.z)) or p.t.isNaN:
       ctx.clearLog()
       raise (ref ProjTransformError)(msg: what & ": not a finite number")
@@ -1895,6 +1895,15 @@ iterator boundsSamples(
       for i in 0 ..< n:
         yield (b.minX + float(i) * dx, b.minY + float(j) * dy)
 
+proc rejectBounds(t: Transformer, side: int, msg: string) {.noreturn.} =
+  t.st.last = Outcome(points: 1, failed: 1, operation: -1)
+  t.st.lastIndex = -1
+  t.st.lastSide = side
+  t.st.lastBox = InputBox()
+  t.st.lastPlace = default(array[3, float])
+  t.h.ctx.clearLog()
+  raise (ref ProjTransformError)(msg: msg)
+
 proc boundsInDirection(
     t: Transformer, b: Bounds, densify: int, dir: static PJ_DIRECTION
 ): Bounds =
@@ -1904,7 +1913,7 @@ proc boundsInDirection(
   let what =
     if dir == PJ_FWD: "cannot transform bounds" else: "cannot transform bounds backwards"
   if not (finite(b.minX) and finite(b.minY) and finite(b.maxX) and finite(b.maxY)):
-    raise (ref ProjTransformError)(msg: what & ": an edge is not a finite number")
+    t.rejectBounds(side, what & ": an edge is not a finite number")
   if b.minY > b.maxY:
     raise newException(ValueError, "bounds: minY exceeds maxY")
   if densify notin 0 .. 10000:
@@ -1939,8 +1948,11 @@ proc boundsInDirection(
           break
   let noop = operationId == "noop"
   if crosses and not noop and proj_degree_input(pj, dir) == 0:
-    raise
-      (ref ProjTransformError)(msg: what & ": PROJ cannot sample this wrapped input")
+    t.rejectBounds(
+      side,
+      what & ": PROJ cannot sample this wrapped input. " &
+        "Please split at 180 degrees and call once for each side.",
+    )
 
   ctx.clearLog()
   var status: cint
@@ -1976,19 +1988,25 @@ proc boundsInDirection(
     let sy = y
     var c: PJ_COORD
     c.v = [sx, sy, 0.0, NoEpoch]
-    let outside = o.outsideArea + o.outsideCrs
+    let outsideCrs = o.outsideCrs
+    let outsideArea = o.outsideArea
     ctx.clearLog()
     last = t.onePoint(sampleDir, c, false, false, o)
     if error == nil:
       if last == -1:
-        if o.outsideArea + o.outsideCrs > outside:
+        let sampleWhat = what & " at (" & $sx & ", " & $sy & ")"
+        if o.outsideCrs > outsideCrs:
+          error = (ref ProjTransformError)(msg: sampleWhat & ": " & t.crsAreaRefusal())
+        elif o.outsideArea > outsideArea:
           let option =
             if t.refuseOutside: "refuseOutsideArea" else: "allowBallpark = false"
           error = (ref ProjTransformError)(
-            msg: what & ": outside the area of use (refused: " & option & ")"
+            msg:
+              sampleWhat & ": outside the area of use of the operation PROJ would use " &
+              "(refused: " & option & ")"
           )
         else:
-          error = failure(ProjTransformError, what, ctx, proj_errno(pj))
+          error = failure(ProjTransformError, sampleWhat, ctx, proj_errno(pj))
 
   # Replay the contributing pole probe, if any. Probes outside the input only
   # test containment and their failures say nothing about this rectangle.
@@ -2030,6 +2048,8 @@ proc boundsInDirection(
   t.st.lastPlace = place
   ctx.clearLog()
   if error != nil:
+    error.msg.add " (" & $o.failed & " of " & $o.points &
+      " samples failed or were refused)"
     raise error
   if nativeError != nil:
     raise nativeError
@@ -2047,14 +2067,20 @@ proc transformBounds*(t: Transformer, b: Bounds, densify = 21): Bounds =
   ##
   ## For longitude degrees, give a crossing box with `minX > maxX`.
   ## Split a crossing result into `[minX, 180]` and `[-180, maxX]`
-  ## with the same `minY` and `maxY` in each.
+  ## with the same `minY` and `maxY` in each. If PROJ cannot sample a crossing
+  ## input, split the input at 180 degrees and call once for each side.
   ##
   ## Raises `ValueError` for reversed limits other than a longitude crossing
-  ## or a `densify` outside 0 to 10000. Raises `ProjTransformError` for a
-  ## non-finite edge, a sample that fails or is refused, or a rectangle PROJ
-  ## cannot bound. Sampling uses z = 0 and no epoch. `lastOutcome` reports the
-  ## audited samples, including failures. Extrema between samples can fall
-  ## beyond the returned bounds.
+  ## or a `densify` outside 0 to 10000. A `ValueError` leaves the previous
+  ## `lastOutcome` in place. Raises `ProjTransformError` for a non-finite edge,
+  ## a sample that fails or is refused, or a rectangle PROJ cannot bound.
+  ## A non-finite edge or a refused wrapped input records one failure in
+  ## `lastOutcome`. For a sample failure, the error gives the first failing
+  ## sample's x and y, how many samples failed or were refused out of the total,
+  ## and the CRS when the sample was refused for its area of use.
+  ##
+  ## Sampling uses z = 0 and no epoch. `lastOutcome` reports the audited
+  ## samples. Extrema between samples can fall beyond the returned bounds.
   boundsInDirection(t, b, densify, PJ_FWD)
 
 proc inverseBounds*(t: Transformer, b: Bounds, densify = 21): Bounds =

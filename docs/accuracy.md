@@ -42,9 +42,17 @@ Every array transform returns an `Outcome`. Point and rectangle transforms recor
 record their operations and apply the transformer's refusals. With the default `densify = 21`
 the report covers 88 perimeter points and, when PROJ samples the grid inside, another 440
 points. When PROJ includes a pole by testing it in the opposite direction, the contributing
-probe also counts. An identity extent still reports its perimeter. The interior cost grows
-quadratically with `densify`. The report describes the samples, with z set to zero and no
-epoch supplied. `lastOutcome` is updated after sampling, including when a sampled point fails.
+probe also counts. A pole exactly on an edge does not count as inside the rectangle.
+An identity extent still reports its perimeter. The interior cost grows quadratically with
+`densify`. The report describes the samples, with z set to zero and no epoch supplied.
+
+A failed or refused sample raises `ProjTransformError` with the first failing sample's x and y,
+the number of samples that failed or were refused, and the total sampled. A refusal for a CRS's
+own area names that CRS and gives its code when available. `lastOutcome` reports the audited
+samples. A non-finite edge or a wrapped input that PROJ cannot sample records a single failure
+before sampling. Invalid arguments that raise `ValueError` leave the previous outcome in place.
+See [map rectangles](guide/getting-started.md#map-rectangles) for examples of splitting a window
+at the antimeridian and allowing for sampling error.
 
 A lone conversion between two CRS without an added datum shift (`+towgs84`, `+nadgrids`,
 TOWGS84) reports 0.0 m when PROJ gives no accuracy.
