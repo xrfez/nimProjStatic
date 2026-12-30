@@ -968,13 +968,14 @@ A grid file an operation needs.
 ```nim fragment
 Operation = object
   name*: string              ## its name
-  definition*: string        ## PROJ pipeline string
+  definition*: string ## PROJ pipeline string; "" when PROJ cannot write one, and then it cannot
+                      ## run the operation (`available` is false)
   accuracy*: Option[float] ## Stated accuracy in metres. If PROJ gives none, 0.0 for a lone conversion
                            ## between two CRS without an added datum shift (`+towgs84`, `+nadgrids`,
                            ## TOWGS84). Otherwise none means unknown.
   ballpark*: bool            ## a ballpark operation: datum differences ignored,
                              ## errors of metres to hundreds of metres
-  available*: bool           ## PROJ reports the pipeline as instantiable with the grids it found
+  available*: bool           ## PROJ can run it (every grid it needs is found)
   timeDependent*: bool       ## its result depends on the epoch (`Coord.t`)
   grids*: seq[GridUse]       ## the grid files it needs
   areaName*: string          ## the name of its area of use
@@ -1103,12 +1104,12 @@ context.
   easting or northing: with any other it computes no point.
 
 Raises `ProjOperationError` when there is no operation, naming the grid
-files the operations lack (at most five missing ones, every damaged one).
-If none exports to a PROJ pipeline, it names the projection method
-PROJ cannot compute. No transformer option enables that method.
-Raises `ValueError` for an empty `Crs` or CRS of two contexts. The grids are
-looked up now: a grid directory added to the context later needs a new
-transformer.
+files the operations lack (at most five missing ones, every damaged one),
+or when PROJ can write none of those it found as a pipeline, naming the
+method it cannot compute: no option helps, another CRS for the same
+place may (`findCrs`). Raises `ValueError` for an empty `Crs` or CRS of
+two contexts. The grids are looked up now: a grid directory added to the
+context later needs a new transformer.
 
 Making one costs PROJ's search of the operations it can run, twice
 (once for the list, once inside PROJ): 0.03 s for WGS 84 to UTM, 0.25 s
@@ -1237,9 +1238,10 @@ Raises `ProjThreadError`.
 proc candidates(t: Transformer): lent seq[Operation]
 ```
 
-The PROJ pipelines considered from `source` to `target` (within the
-area of interest, if one was given), including those with unavailable
-grids (`available == false`):
+Every operation PROJ considered from `source` to `target` (within the
+area of interest, if one was given), including those it cannot run
+(`available == false`), for want of a grid or, with an empty
+`definition`, because it cannot compute their method:
 
 1. first the operations PROJ chooses from when it transforms, as its
    search without the operations needing a missing grid gives them;
@@ -1282,8 +1284,9 @@ proc betterAnywhere(t: Transformer): lent seq[Operation]
 ```
 
 The operations PROJ cannot run, because a grid file is missing or damaged (see
-their `grids`), that would be strictly more accurate somewhere in the
-transformer's `area` than every operation it can run there (or that
+their `grids`) or it cannot compute their method (an empty `definition`),
+that would be strictly more accurate somewhere in the transformer's
+`area` than every operation it can run there (or that
 would replace no operation at all there, a ballpark or one outside its
 area). Without an `area`, "somewhere" is anywhere in the world: a
 missing Alaska grid is listed for a transformer used in Texas. Use

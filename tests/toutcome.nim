@@ -5,9 +5,8 @@
 import std/[options, strutils, unittest]
 import nimProjStatic
 from nimProjStatic/private/abi import
-  proj_create, proj_destroy, PROJ_GRID_AVAILABILITY_KNOWN_AVAILABLE,
-  PROJ_GRID_AVAILABILITY_DISCARD_OPERATION_IF_MISSING_GRID
-from nimProjStatic/private/core import handle, state
+  proj_create, proj_destroy, PROJ_GRID_AVAILABILITY_KNOWN_AVAILABLE
+from nimProjStatic/private/core import fullSearches, handle, state
 import nimProjStatic/transform {.all.}
 import fixtures
 
@@ -636,8 +635,9 @@ suite "outcome":
     check matched == s.ops.len
 
   test "uncomputable projection methods are named at construction":
-    # Seen to fail without the all-empty pipeline refusal, and without
-    # descending into the unexportable step to get the method's name.
+    # Seen to fail with the first requirePipeline removed, without descending
+    # into the unexportable step to get the method's name, and with "as this
+    # CRS defines it" left out.
     let ctx = newProjContext()
     let wgs = ctx.newCrs("EPSG:4326")
     let polar = ctx.newCrs("EPSG:2985")
@@ -649,7 +649,8 @@ suite "outcome":
           discard make
         except ProjOperationError as e:
           check code in e.msg
-          check methodName in e.msg
+          check "PROJ cannot compute " in e.msg
+          check methodName & " as this CRS defines it" in e.msg
           check "No transformer option" in e.msg
           raise
 
@@ -660,7 +661,9 @@ suite "outcome":
         polar, wgs, area = antarctica, allowBallpark = false, allowOtherAxes = true
       )
     refused("EPSG:2985", "Polar Stereographic (variant C)"):
-      ctx.newTransformer(wgs, polar, area = antarctica, onlyBest = true)
+      ctx.newTransformer(
+        wgs, polar, area = antarctica, onlyBest = true, allowOtherAxes = true
+      )
 
     for (code, methodName) in [
       ("EPSG:2963", "Bonne (South Orientated)"),
@@ -677,25 +680,73 @@ suite "outcome":
     ]:
       refused(code, methodName):
         ctx.newTransformer("EPSG:4326", code, allowOtherAxes = true)
+    # The same method with other parameters.
+    check ctx.newTransformer("EPSG:4326", "EPSG:3395").candidates[0].available
 
-  test "neither operation search lists a projection without a pipeline":
-    # Seen to fail when the shared search appends operations with empty definitions.
+  test "the axes are judged before any search":
+    # Seen to fail with checkAxes after the searches: the method is named, and
+    # with onlyBest the full search has run.
     let ctx = newProjContext()
-    let c = state(ctx)
-    let src = normalized(c, ctx.newCrs("EPSG:4326"), "normalize source")
-    let dst = normalized(c, ctx.newCrs("EPSG:2985"), "normalize target")
-    for grids in [
-      PROJ_GRID_AVAILABILITY_DISCARD_OPERATION_IF_MISSING_GRID,
-      PROJ_GRID_AVAILABILITY_KNOWN_AVAILABLE,
+    let before = fullSearches
+    for onlyBest in [false, true]:
+      expect ProjAxisError:
+        discard ctx.newTransformer("EPSG:4326", "EPSG:2985", onlyBest = onlyBest)
+      expect ProjAxisError:
+        discard ctx.newTransformer("EPSG:4326", "EPSG:2065", onlyBest = onlyBest)
+    check fullSearches == before
+
+  test "an operation PROJ cannot compute stays in the reports":
+    # EPSG:11471 to EPSG:10176: PROJ runs a ballpark and knows one of 0.1 m
+    # whose method it cannot compute. Seen to fail with searchOperations
+    # leaving out an operation without a pipeline.
+    let ctx = newProjContext()
+    const lacking = "SIRGAS-Chile 2025 to IGS20 (1)"
+    let place = Coord(x: 1_800_000, y: -4_900_000, z: -3_600_000)
+    for onlyBest in [false, true]:
+      checkpoint "onlyBest = " & $onlyBest
+      let t = ctx.newTransformer("EPSG:11471", "EPSG:10176", onlyBest = onlyBest)
+      check t.candidates.len == 2
+      check t.candidates[0].ballpark and t.candidates[0].available
+      let op = t.candidates[1]
+      check op.name == lacking
+      check op.definition == "" and not op.available
+      check op.accuracy == some(0.1)
+      check not t.isBestAnywhere
+      check t.betterAnywhere.len == 1 and t.betterAnywhere[0].name == lacking
+      check t.missingGridsAnywhere.len == 0
+      if onlyBest:
+        # The transformer is made; each point fails, and the message names the
+        # operation that onlyBest insists on.
+        try:
+          discard t.transform(place)
+          check false
+        except ProjTransformError as e:
+          check lacking in e.msg
+      else:
+        discard t.transform(place)
+        check t.lastOutcome.ballpark == 1
+        check not t.lastOutcome.isClean
+
+  test "nothing left but what PROJ cannot compute is refused":
+    # The first two pairs: seen to fail with the first requirePipeline removed.
+    # The last: only the full search finds its operation, for want of a grid
+    # that would not help. Seen to fail with the second requirePipeline removed
+    # (the message then names the grid). No CRS defines these methods.
+    let ctx = newProjContext()
+    for (source, target, methodName) in [
+      ("EPSG:11471", "EPSG:10176", "Time-specific Position Vector transform (geocen)"),
+      ("EPSG:10176", "EPSG:11471", "Time-specific Position Vector transform (geocen)"),
+      ("EPSG:11036", "EPSG:9287", "Geographic3D to Depth (gtx)"),
     ]:
-      var listed: seq[Operation]
-      var flags: seq[bool]
-      var unsupportedMethod: string
-      discard searchOperations(
-        c, src, dst, none(LonLatBox), true, grids, listed, flags, unsupportedMethod
-      )
-      check listed.len == 0
-      check flags.len == 0
+      checkpoint source & " to " & target
+      try:
+        discard ctx.newTransformer(
+          source, target, allowBallpark = false, allowOtherAxes = true
+        )
+        check false
+      except ProjOperationError as e:
+        check "PROJ cannot compute " in e.msg
+        check methodName & ". No transformer option" in e.msg
 
   test "exportable forward-only projections remain available":
     let ctx = newProjContext()
