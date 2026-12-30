@@ -1,5 +1,5 @@
 # Installs a finished archive of the native libraries on a Windows computer, with
-# what Windows 10 (1803) and newer have: curl.exe, certutil.exe and tar.exe.
+# what Windows 10 (1803) and newer have: curl.exe, certutil.exe, tar.exe and fc.exe.
 #
 #   nim e fetch.nims ROOT TARGET ARCHIVE SHA256 STAMP REQUIRED_FILES URL...
 #
@@ -16,7 +16,8 @@
 # Everything happens in a folder of this run's own, ROOT\TARGET.partN, which is
 # renamed when it is finished. So there is no lock: of two runs at once, the second
 # uses the first one's TARGET if it has the same build files. An occupied TARGET
-# with different contents stops the install. A killed run can leave its .partN behind.
+# with different contents stops the install, and so does one that another program
+# keeps from being read for all of ten tries. A killed run can leave its .partN behind.
 #
 # Exit code 0: TARGET is installed. 3: ROOT cannot be written. 1: any other error.
 
@@ -76,17 +77,33 @@ proc receive(url: string): bool =
       echo e.msg
       result = false
 
-proc sameFiles(mine, other: string): bool =
-  # Whether `other` has every file of `mine`, with the same contents.
-  result = true
-  try:
-    for file in listFiles(mine):
-      let twin = other / file.extractFilename
-      result = result and fileExists(twin) and readFile(file) == readFile(twin)
-    for dir in listDirs(mine):
-      result = result and sameFiles(dir, other / dir.extractFilename)
-  except IOError, OSError:
-    result = false
+type Comparison = enum
+  same
+  different
+  unreadable
+
+proc compare(mine, other: string): Comparison =
+  # Whether `other` has every file of `mine`, with the same contents. fc.exe reads
+  # them: NimScript cannot catch the failure of readFile when another program holds one.
+  result = same
+  for file in listFiles(mine):
+    if result == same:
+      let
+        twin = other / file.extractFilename
+        fc =
+          "\"!SystemRoot!\\System32\\fc.exe\" /b \"" & file & "\" \"" & twin &
+          "\" > nul 2>&1"
+      if not fileExists(twin):
+        result = different
+      elif not cmd(fc):
+        # Only 1 means that both were read; the file can be free again by now.
+        if cmd(fc & " & (if errorlevel 1 if not errorlevel 2 exit 0) & exit 1"):
+          result = different
+        else:
+          result = unreadable
+  for dir in listDirs(mine):
+    if result == same:
+      result = compare(dir, other / dir.extractFilename)
 
 proc unpack(): string =
   # Fills the current folder; the result says what went wrong, or is "".
@@ -129,19 +146,27 @@ proc install(part: var string): string =
     if cmd("ren \"" & part & "\" \"" & target & "\""):
       part = "" # Another run can now take this staging name.
       break
-    if dirExists(target) or fileExists(target):
-      if not sameFiles(part, target):
+    let occupied = dirExists(target) or fileExists(target)
+    if occupied:
+      let found = compare(part, target)
+      if found == different:
         result =
           root / target & " holds no finished build of this recipe. Move it away or " &
           "delete it, and compile again"
-      break
-    if tries == 10:
+      if found != unreadable:
+        break
+    if tries == 10 and occupied:
+      result =
+        "cannot read every file in " & root / target &
+        ". Another program, such as a virus scanner, may hold one: compile again"
+    elif tries == 10:
       result =
         "cannot rename " & root / part & " to " & target &
         ". Another program, such as a virus scanner, may hold a file in the staging " &
         "folder: compile again"
     else:
-      echo "== waiting: ", root / target, " cannot be named yet"
+      echo "== waiting: ",
+        root / target, (if occupied: " cannot be read yet" else: " cannot be named yet")
       discard cmd("\"!SystemRoot!\\System32\\ping.exe\" -n 2 127.0.0.1 > nul")
 
 proc cannotWrite(why: string) =
@@ -164,14 +189,19 @@ cd root
 
 var
   part = ""
-  n = 0
+  n = 1
+  failed = false # `md` of this name, with nothing there
 while part.len == 0:
-  inc n
   let name = target & ".part" & $n
   if cmd("md \"" & name & "\""): # one step: it fails on a name another run has taken
     part = name
-  elif not dirExists(name):
+  elif dirExists(name):
+    inc n
+    failed = false
+  elif failed:
     cannotWrite "no folder can be made there"
+  else:
+    failed = true # That run can have renamed its folder in between.
 
 var error = ""
 try:

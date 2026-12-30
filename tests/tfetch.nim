@@ -1,14 +1,18 @@
 ## A first compile on Windows itself: native/fetch.nims installs a small archive from a
 ## folder, and private/nativebuild.nim runs it, or says what to do. Paths include spaces,
 ## "ü" and cmd.exe metacharacters. A program named sh, first on PATH, must never be run.
-## It uses Windows' own curl.exe, certutil.exe and tar.exe, and no network. Wine has none of
-## the three that works: there, put stand-ins into the prefix's System32.
+## It uses Windows' own curl.exe, certutil.exe, tar.exe and fc.exe, and no network. Wine has
+## none of the four that works: there, put stand-ins into the prefix's System32.
 ##
 ## Seen to fail with each of these changed alone. In fetch.nims: the SHA-256 not compared; the
 ## next address tried after wrong bytes; no address after the first; `://` not given to
 ## curl.exe; an error of tar.exe passed over; one `.partN` for two runs; any TARGET taken for
 ## the same, or none; a stale TARGET replaced; one try to rename; the staging name kept
-## after a successful rename; ROOT passed through cmd; a file in ROOT's path passed to mkDir;
+## after a successful rename; a file that cannot be read taken for a different one, for the
+## same, or read by readFile; one that is free by the second fc.exe taken for a different
+## one; one try to read it; the message on the staging folder for it; a missing file left to
+## fc.exe; one failed `md` taken for a folder that cannot be written, and that failure still
+## counted for the next name; ROOT passed through cmd; a file in ROOT's path passed to mkDir;
 ## mkDir's error passed through with another exit code; a network folder
 ## accepted; the `.partN` folder kept. In nativebuild.nim: the script asked on Windows; each
 ## condition of fetchNative left out; the user's own folder not tried, or always; the user's
@@ -95,9 +99,10 @@ when defined(windows) and not defined(zigcc):
   proc fetch(root, sum: string, urls: varargs[string]): (string, int) =
     startFetch(root, sum, urls).finish
 
-  proc fetchWithRename(root, hook: string): (string, int) =
-    # Run a copy with a callback around ren to reproduce a specific interleaving.
-    let script = tmp / "at_rename.nims"
+  proc fetchWithHook(root, command, hook: string): (string, int) =
+    # Run a copy with a callback around `command` of cmd.exe to reproduce a specific
+    # interleaving.
+    let script = tmp / "hooked.nims"
     let source = readFile(native / "fetch.nims")
     const
       cmd = "proc cmd(command: string): bool ="
@@ -107,16 +112,17 @@ when defined(windows) and not defined(zigcc):
       script,
       source.replace(cmd, "proc plainCmd(command: string): bool =").replace(
         receive,
-        cmd & "\n" & "  if command.startsWith(\"ren \"):\n" & hook &
+        cmd & "\n" & "  if command.startsWith(" & escape(command & " ") & "):\n" & hook &
           "  else:\n    result = plainCmd(command)\n\n" & receive,
       ),
     )
     result = startFetch(root, sum, mirror / archive, script = script).finish
 
-  proc hold(dir: string): Handle =
-    ## Opens `dir` for this program alone, as a scanner does: nobody can rename it.
+  proc hold(path: string): Handle =
+    ## Opens a folder or a file for this program alone, as a scanner does: nobody can
+    ## rename it, or read the file.
     result = createFileW(
-      newWideCString(dir),
+      newWideCString(path),
       GENERIC_READ,
       0,
       nil,
@@ -205,8 +211,8 @@ when defined(windows) and not defined(zigcc):
 
     test "a staging folder that another run takes after rename stays":
       let root = tmp / "handoff"
-      let (output, code) = fetchWithRename(
-        root,
+      let (output, code) = fetchWithHook(
+        root, "ren",
         """
     result = plainCmd(command)
     if result:
@@ -225,7 +231,7 @@ when defined(windows) and not defined(zigcc):
 
     test "a rename that keeps failing stops after ten tries":
       let root = tmp / "held"
-      let (output, code) = fetchWithRename(root, "    result = false\n")
+      let (output, code) = fetchWithHook(root, "ren", "    result = false\n")
       checkpoint output
       check code == 1
       check output.count("== waiting: " & (root / target)) == 9
@@ -242,6 +248,67 @@ when defined(windows) and not defined(zigcc):
       check code == 0
       check "waiting" notin output
       check installed(tmp / "same")
+
+    test "a file of the same download that another program holds: read when it is free":
+      let
+        root = tmp / "busy"
+        file = root / target / "lib" / "libz.a"
+      check fetch(root, sum, mirror / archive)[1] == 0
+      var held = hold(file)
+      let (output, code) = fetch(root, sum, mirror / archive)
+      discard closeHandle(held)
+      checkpoint output
+      check code == 1
+      check "cannot read every file in " & (root / target) & ". Another" in output
+      check output.count("== waiting: " & (root / target) & " cannot be read yet") == 9
+      check "holds no finished build" notin output
+      check installed(root)
+
+      held = hold(file)
+      let second = startFetch(root, sum, mirror / archive)
+      var line = ""
+      while "== waiting" notin line and second.outputStream.readLine(line):
+        checkpoint line
+      discard closeHandle(held)
+      check "cannot be read yet" in line
+      let (rest, secondCode) = second.finish
+      checkpoint rest
+      check secondCode == 0
+      check installed(root)
+
+    test "a file that is free again right after the comparison is not a different one":
+      let root = tmp / "free again"
+      check fetch(root, sum, mirror / archive)[1] == 0
+      let (output, code) = fetchWithHook(
+        root, "\"!SystemRoot!\\System32\\fc.exe\"",
+        """
+    result = getEnv("NPS_TEST_FC") == "held" and plainCmd(command)
+    putEnv("NPS_TEST_FC", "held")
+""",
+      )
+      checkpoint output
+      check code == 0
+      check output.count("cannot be read yet") == 1
+      check installed(root)
+
+    test "a staging name that another run gives up at once is tried again":
+      # The first and the third `md` fail with nothing there; at the second, .part1 is.
+      let root = tmp / "given up"
+      let (output, code) = fetchWithHook(
+        root, "md",
+        """
+    let tries = getEnv("NPS_TEST_MD") & "."
+    putEnv("NPS_TEST_MD", tries)
+    if tries.len == 2:
+      mkDir(target & ".part1")
+    result = tries.len > 3 and plainCmd(command)
+""",
+      )
+      checkpoint output
+      check code == 0
+      check names(root / (target & ".part1")).len == 0
+      removeDir(root / (target & ".part1"))
+      check installed(root)
 
     test "a file that is no archive installs nothing":
       let odd = tmp / "odd"
