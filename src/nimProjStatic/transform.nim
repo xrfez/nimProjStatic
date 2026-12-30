@@ -2003,10 +2003,12 @@ proc boundsInDirection(
     last = t.onePoint(sampleDir, c, false, false, o)
     if error == nil:
       if last == -1:
-        # A crossing box samples past 180; the message names the longitude as given.
+        # A crossing box can sample beyond either end of the longitude range.
         let shownX =
           if crosses and sx > 180:
             sx - 360
+          elif crosses and sx < -180:
+            sx + 360
           else:
             sx
         let where =
@@ -2128,7 +2130,8 @@ proc lastOutcome*(t: Transformer): Outcome {.inline.} =
 proc lastUsedOperation*(t: Transformer): Option[Operation] =
   ## The operation used for the last point of the last transform, with its
   ## accuracy. Returns none before the first transform or if that point
-  ## failed or was refused. Points far apart may use different
+  ## failed or was refused. A rectangle PROJ refuses after sampling still returns
+  ## the operation of its last sample. Points far apart may use different
   ## operations: see `Outcome`, or the array forms with `used`.
   discard t.ctxChecked
   let i = t.st.lastIndex

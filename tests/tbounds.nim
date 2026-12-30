@@ -7,7 +7,8 @@
 ## and with the outcome overwritten on ValueError.
 ## Also seen to fail with the refused-rectangle count (native status and longitude
 ## exits) removed, with the pole and crossing names and the split advice reverted,
-## and with the refused-rectangle cause or its clearing in each writer removed.
+## with a crossing longitude below -180 left unwrapped, and with the refused-
+## rectangle cause or its clearing in each writer removed.
 
 import std/[math, options, strutils, unittest]
 import nimProjStatic
@@ -264,6 +265,16 @@ suite "transformed bounds":
     except ProjTransformError as e:
       check "at (-177.5, 10.0)" in e.msg
       check "9 of 24 samples" in e.msg
+
+    let ortho = ctx.newTransformer(
+      "EPSG:4326", "+proj=ortho +lat_0=-45 +lon_0=-10 +type=crs", allowOtherAxes = true
+    )
+    try:
+      discard
+        ortho.transformBounds(Bounds(minX: 150, minY: -60, maxX: -150, maxY: -44.9), 11)
+      check false
+    except ProjTransformError as e:
+      check "at (170.0, -44.9)" in e.msg
 
   test "ten pairs agree with independent sampling of 1000 positions per edge":
     for (source, target, x, y) in [

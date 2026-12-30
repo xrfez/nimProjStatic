@@ -1556,7 +1556,8 @@ proc lastUsedOperation(t: Transformer): Option[Operation]
 
 The operation used for the last point of the last transform, with its
 accuracy. Returns none before the first transform or if that point
-failed or was refused. Points far apart may use different
+failed or was refused. A rectangle PROJ refuses after sampling still returns
+the operation of its last sample. Points far apart may use different
 operations: see `Outcome`, or the array forms with `used`.
 
 Raises `ProjThreadError`.
