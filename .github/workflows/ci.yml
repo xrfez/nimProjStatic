@@ -526,10 +526,26 @@ jobs:
           if (!$source.Success) { throw 'README.md has no Nim example' }
           $example = Join-Path $env:RUNNER_TEMP example.nim
           Set-Content -Path $example -Value $source.Groups[1].Value -Encoding utf8
-          nim c --skipParentCfg --hints:off --listCmd "--path:$env:GITHUB_WORKSPACE/src" `
-            "-d:nimProjStaticDir=$build" -d:nimProjStaticNoAutoBuild -r $example
+          $exe = Join-Path $env:RUNNER_TEMP example.exe
+          nim c --skipParentCfg --hints:off --listCmd --debugger:native `
+            "--path:$env:GITHUB_WORKSPACE/src" "-d:nimProjStaticDir=$build" `
+            -d:nimProjStaticNoAutoBuild "-o:$exe" $example
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          objdump -p $exe | Select-String '^\s*DLL Name:'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $exe
+          $exampleExit = $LASTEXITCODE
+          if ($exampleExit -ne 0) {
+            $gdb = Join-Path $env:RUNNER_TEMP nim-windows/mingw64/bin/gdb.exe
+            if (Test-Path -LiteralPath $gdb -PathType Leaf) {
+              & $gdb -nx -batch -ex run -ex bt -ex 'info sharedlibrary' `
+                -ex 'info registers' --args $exe
+            }
+            exit $exampleExit
+          }
 
       - name: Run the test suite on Windows
+        if: ${{ !cancelled() }}
         shell: pwsh
         run: |
           $build = (Resolve-Path build/windows-x86_64).Path
@@ -538,7 +554,7 @@ jobs:
             throw 'The native build artifact is missing the SQLite amalgamation'
           }
           nim c --skipParentCfg --hints:off -o:tests/bin/tester.exe -r tests/tester.nim --jobs:3 `
-            "-d:nimProjStaticDir=$build" -d:nimProjStaticNoAutoBuild
+            --debugger:native "-d:nimProjStaticDir=$build" -d:nimProjStaticNoAutoBuild
 
   container:                           # contrib/devcontainer works for someone who just cloned this
     if: ${{ !github.event.repository.private }}   # free on public repositories only
