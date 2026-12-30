@@ -10,6 +10,7 @@
 ## checksum of an action or of the image, and with `ug-s` removed from pack.sh's
 ## --mode (setgid folders).
 ## Seen to fail when a native.yml build command omits `--from-source`.
+## Seen to fail without the Windows directives or symbol refusal, or the MinGW link.
 ## Seen to fail with the checkout's old build selected despite a build-root override.
 ## The Darwin pack fails without the GNU tar selection, the refusal when no
 ## GNU tar exists, or the shasum fallback.
@@ -57,6 +58,18 @@ when defined(linux):
       doAssert yaml.count("build.sh") == 2 and
         yaml.count("sh \"$native/build.sh\" --from-source \"$TARGET\"\n") == 2,
         "both native.yml build jobs must call build.sh with --from-source"
+      for command in [
+        "llvm-objdump --section-headers lib/libproj.a",
+        "llvm-nm --defined-only --format=posix lib/libproj.a",
+        "x86_64-w64-mingw32-gcc -Iinclude mingw-check.c",
+      ]:
+        doAssert command in yaml, "native.yml must run " & command
+      for diagnostic in [
+        "libproj.a contains linker directives",
+        "libproj.a defines unprefixed C++ or unwinder symbols",
+      ]:
+        doAssert diagnostic in yaml,
+          "native.yml must refuse the archive when " & diagnostic
       for word in ["contents: write", "write-all", "gh release", "tags:"]:
         doAssert word notin yaml, "native.yml must not publish: it has `" & word & "`"
       doAssert ": write" notin yaml[0 ..< attest] and yaml.count(": write") == 2,

@@ -42,6 +42,10 @@ jobs:
           dnf -y --enablerepo=powertools install \
             ca-certificates cmake curl gcc gcc-c++ git gzip ninja-build tar unzip xz
 
+      - name: Install Windows archive tools
+        if: matrix.target == 'windows-x86_64'
+        run: dnf -y --enablerepo=powertools install llvm
+
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
@@ -116,6 +120,40 @@ jobs:
             "$TARGET/lib/libproj.a" "$TARGET/lib/libtiff.a" \
             "$TARGET/lib/libz.a" "$TARGET/lib/libsqlite3.a" \
             -Wl,--no-whole-archive -lstdc++ -lm -lpthread -ldl -o shared-check.so
+
+      - name: Inspect the Windows archive and link a MinGW executable when available
+        if: matrix.target == 'windows-x86_64'
+        env:
+          COPY: ${{ matrix.copy }}
+        run: |
+          set -eu
+          cd "$GITHUB_WORKSPACE/build-$COPY/windows-x86_64"
+          llvm-objdump --section-headers lib/libproj.a > sections
+          if grep -F .drectve sections; then
+            echo "libproj.a contains linker directives"
+            exit 1
+          fi
+          llvm-nm --defined-only --format=posix lib/libproj.a > symbols
+          if grep -E '^(\.refptr\.|\.weak\.)?(_Z|__cxa_|_Unwind_|__gxx_|unw_|__unw_|__libunwind_|__gcc_personality|_GCC_specific_handler|__clang_call_terminate|__abort_message|__dynamic_cast|mbsnrtowcs|wcsnrtombs)' symbols; then
+            echo "libproj.a defines unprefixed C++ or unwinder symbols"
+            exit 1
+          fi
+          if dnf -q --enablerepo=powertools list mingw64-gcc; then
+            dnf -y --enablerepo=powertools install mingw64-gcc
+            cat > mingw-check.c <<'C'
+          #include <proj.h>
+          int main(void) {
+            PJ_CONTEXT *ctx = proj_context_create();
+            proj_context_destroy(ctx);
+            return 0;
+          }
+          C
+            x86_64-w64-mingw32-gcc -Iinclude mingw-check.c \
+              lib/libproj.a lib/libtiff.a lib/libz.a lib/libsqlite3.a \
+              -lshell32 -lole32 -lucrt -o mingw-check.exe
+          else
+            echo "Skipping MinGW link: mingw64-gcc is unavailable in the enabled AlmaLinux 8 repositories."
+          fi
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
