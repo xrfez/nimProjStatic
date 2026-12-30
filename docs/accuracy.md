@@ -16,9 +16,8 @@ it. Three things can make that choice much worse than the caller thinks:
 - **A time-dependent operation without an epoch.** PROJ runs it at the operation's
   reference epoch.
 
-The report also flags missing height axes. A 2D source supplies no height in its own CRS, and
-a 2D destination has no place for a height. To transform heights, use a destination with a
-height axis, such as `EPSG:2056+5728`, and check that any required grid is available.
+The report also flags missing height axes: a 2D source supplies no height in its own CRS, and
+a 2D destination has no place for one. [Limits](limits.md) says what to use instead.
 
 ## Per call: the `Outcome`
 
@@ -38,7 +37,8 @@ Every array transform returns an `Outcome`; a point transform records one (`last
 | `worstAccuracy` | the worst stated accuracy, in metres, of the operations used |
 | `operation`, `mixed` | not counts: the index in `candidates` of the operation every transformed point used; -1 when none was transformed or they used more than one (`mixed`); -2 for an operation not among the candidates (not seen) |
 
-A lone conversion between two unbound CRS reports 0.0 m when PROJ gives no accuracy.
+A lone conversion between two CRS without an added datum shift (`+towgs84`, `+nadgrids`,
+TOWGS84) reports 0.0 m when PROJ gives no accuracy.
 This includes a WGS 84 map projection defined with a PROJ string.
 
 `isClean` is true when no point failed and the counts from `ballpark` to `unknownAccuracy` are

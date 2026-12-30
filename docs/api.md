@@ -970,7 +970,8 @@ Operation = object
   name*: string              ## its name
   definition*: string        ## PROJ pipeline string; "" when PROJ cannot write one
   accuracy*: Option[float] ## Stated accuracy in metres. If PROJ gives none, 0.0 for a lone conversion
-                           ## between two unbound CRS. Otherwise none means unknown.
+                           ## between two CRS without an added datum shift (`+towgs84`, `+nadgrids`,
+                           ## TOWGS84). Otherwise none means unknown.
   ballpark*: bool            ## a ballpark operation: datum differences ignored,
                              ## errors of metres to hundreds of metres
   available*: bool           ## PROJ can run it (every grid it needs is found)

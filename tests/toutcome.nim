@@ -4,7 +4,8 @@
 
 import std/[options, strutils, unittest]
 import nimProjStatic
-from nimProjStatic/private/abi import proj_create, proj_destroy
+from nimProjStatic/private/abi import
+  proj_create, proj_destroy, PROJ_GRID_AVAILABILITY_KNOWN_AVAILABLE
 from nimProjStatic/private/core import handle, state
 import nimProjStatic/transform {.all.}
 import fixtures
@@ -584,3 +585,49 @@ suite "outcome":
     var ys = [91.0]
     let o = t.transform(xs, ys)
     check o.failed == 0 and o.ballpark == 1 and o.outsideArea == 0
+
+  test "flags after the full search stand beside their operations":
+    # Fails when completeSearch stops adding a flag with its operation
+    # (st.onlyConverts.add): the flags then fall short of the operations, and
+    # a flag can be another operation's. The state is private, so it is read
+    # by field name; each flag must be that of its operation in a fresh
+    # listing of the same pair, which the full search made too.
+    proc stateOf(
+        t: Transformer
+    ): tuple[ops: seq[Operation], flags: seq[bool], normal: array[2, Crs]] =
+      for n, v in fieldPairs(t):
+        when n == "st":
+          for m, w in fieldPairs(v[]):
+            when m == "ops":
+              result.ops = w
+            elif m == "onlyConverts":
+              result.flags = w
+        elif n == "normal":
+          result.normal = v
+
+    let ctx = newProjContext()
+    let t = ctx.newTransformer("EPSG:4326", "EPSG:26915")
+    let firstPart = stateOf(t).ops.len
+    let total = t.candidates.len # runs the full search
+    let s = stateOf(t)
+    check firstPart < total and s.ops.len == total
+    check s.flags.len == s.ops.len
+    var listed: seq[Operation]
+    var listedFlags: seq[bool]
+    discard searchOperations(
+      state(ctx),
+      s.normal[0],
+      s.normal[1],
+      none(LonLatBox),
+      true,
+      PROJ_GRID_AVAILABILITY_KNOWN_AVAILABLE,
+      listed,
+      listedFlags,
+    )
+    var matched = 0
+    for i, op in s.ops:
+      for j, l in listed:
+        if l.name == op.name:
+          inc matched
+          check s.flags[i] == listedFlags[j]
+    check matched == s.ops.len

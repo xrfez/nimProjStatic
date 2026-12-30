@@ -18,17 +18,17 @@
 - **No PROJ pipelines.** A transformer goes from one CRS to another, and PROJ chooses the
   operation. An operation given by its own string (`+proj=pipeline …`) or code is refused
   (`ProjDefinitionError`).
-- **Added shifts.** When a CRS names a known datum and adds a shift, PROJ uses the datum
-  without the added shift.
+- **Added shifts.** A shift added to a CRS (`+towgs84`, `+nadgrids`, TOWGS84) is ignored
+  between two CRS that name the same datum, so the point is not moved twice. Into another
+  datum, PROJ uses the shift; its accuracy is unknown, so the point is not clean.
 - **Heights.** From a 2D CRS into a CRS with heights, the supplied z passes through and
   `Outcome.heightUntransformed` counts the point. From a CRS with heights or geocentric XYZ
   into a CRS with neither, a nonzero z counts if the operation moves the point or is a ballpark.
-  Any counted point makes `isClean` false. Operations made up of conversions and null steps
-  carry the height without a warning, as when converting a GPS file to WGS 84 / UTM.
-  Between two 2D CRS, z is carried along without a warning. Arrays without `zs` supply no
-  height. Use a destination with a height axis, such as `EPSG:2056+5728`, and check that its
-  grid is available. A vertical CRS on its own is refused (`ProjAxisError`) unless
-  `allowOtherAxes = true`.
+  Operations made up of conversions and null steps carry the height without a warning, as a
+  GPS file's into WGS 84 / UTM. Between two 2D CRS, z is carried along without a warning.
+  Arrays without `zs` supply no height. Use a destination with a height axis, such as
+  `EPSG:2056+5728`, and check that its grid is available. A vertical CRS on its own is refused
+  (`ProjAxisError`) unless `allowOtherAxes = true`.
 - **Axes that say one thing and mean another.** ESRI:102470 to ESRI:102489 (the
   Cape_Lo and Hartebeesthoek94_Lo systems) state east, north, but their scale factor is -1:
   x runs west and y south. Any CRS with a negative scale factor is refused (`ProjAxisError`) unless
