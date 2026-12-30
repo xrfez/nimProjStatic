@@ -103,10 +103,11 @@ The field covers 42,655.64 m² (4.27 hectares) on the ellipsoid and has an
 `areal` scale of 0.99958562 gives about 42,655.64 m². The approximation uses
 one factor for the whole field and straight segments between projected corners.
 
-Give at least three vertices, in order along the boundary. Where a ring crosses
-itself, its loops cancel each other and the area can be 0: the corners of a
-one-degree cell in bowtie order (`lon` 0, 1, 1, 0 and `lat` 0, 1, 0, 1) give 0,
-with no error. A ring may cross the antimeridian or enclose a pole. Either winding gives the smaller enclosed area for a simple ring,
+Give at least three vertices, in order along the boundary. Where a ring crosses itself, loops
+that run the same way add up and loops that run opposite ways cancel: the corners of a
+one-degree cell in bowtie order (`lon` 0, 1, 1, 0 and `lat` 0, 1, 0, 1) give 0, with no error.
+A ring may cross the antimeridian or enclose a pole. Either winding gives the smaller enclosed
+area for a simple ring,
 so an intended region larger than half the ellipsoid gives the area of its
 complement.
 
