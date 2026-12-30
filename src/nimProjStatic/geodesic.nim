@@ -85,7 +85,7 @@ proc geodesic*(c: Crs, a, b: Coord): Geodesic =
   ## is not the distance on a map (`scaleFactors` relates the two).
   ##
   ## From a point to itself the distance is 0 apart from rounding (a joined
-  ## multiplication and addition can leave about 1e-11 m), and both azimuths are
+  ## multiplication and addition can leave less than 1e-9 m), and both azimuths are
   ## 180, or 0 south of the equator (at a pole given with two longitudes, other
   ## values): none says anything about a direction. Between opposite points (and
   ## nearly opposite ones on the equator) there are several shortest lines: the

@@ -130,11 +130,16 @@ suite "geodesic":
 
   test "the same point twice":
     let a = Coord(x: 3, y: 4)
-    check wgs.geodesic(a, a) == Geodesic(distance: 0, azimuth1: 180, azimuth2: 180)
+    # Not 0: a joined multiplication and addition can leave about 2e-11 m.
+    let g = wgs.geodesic(a, a)
+    check g.distance < 1e-9
+    check g.azimuth1 == 180 and g.azimuth2 == 180
     check abs(wgs.geodesicPoint(a, 37, 0).y - 4) < 1e-12
     # South of the equator the same point gives 0, not 180.
     let south = Coord(x: 3, y: -4)
-    check wgs.geodesic(south, south) == Geodesic(distance: 0, azimuth1: 0, azimuth2: 0)
+    let s = wgs.geodesic(south, south)
+    check s.distance < 1e-9
+    check s.azimuth1 == 0 and s.azimuth2 == 0
 
   test "x is east positive, also where the CRS counts longitude west":
     # IAU_2015:49901 (Mars Ographic) counts longitude west, its axis is west.

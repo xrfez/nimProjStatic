@@ -18,8 +18,8 @@
 ## run): it must succeed, whether or not the native build is there.
 ##
 ## Options (any other argument that starts with `-` goes to the compiler, for every file):
-##   --jobs:N          parallel files. Default: the number follows the free memory
-##                     only where /proc/meminfo is; elsewhere half the cores
+##   --jobs:N          parallel files (default: half the cores, fewer when /proc/meminfo
+##                     shows too little memory for so many)
 ##   --timeout:S       seconds before a file counts as hung (default 900, as tbuildscript took
 ##                     more than 200 on a busy computer; 0: never)
 ##   --stop:S          seconds between SIGTERM and SIGKILL when a file is stopped (default 5).

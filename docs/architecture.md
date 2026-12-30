@@ -89,8 +89,8 @@ The link flags name the libraries in that folder. `nim check` and nimsuggest run
 nim c --skipParentCfg -r --hints:off -o:tests/bin/tester tests/tester.nim tgrids tcrs
 ```
 
-Several files are compiled and run at a time. The number of jobs follows the free memory
-only where /proc/meminfo is; elsewhere half the cores. `--jobs:N` sets another number.
+Several files are compiled and run at a time. The default number of jobs is half the cores,
+fewer when /proc/meminfo shows too little memory for so many. `--jobs:N` sets another number.
 Arguments such as `-d:release` go to the compiler. The runner prints one line for each
 file as it ends, and the end of the output of one that fails; every log is in
 `tests/bin/cache`. The comment at the top of `tests/tester.nim` has the other options.

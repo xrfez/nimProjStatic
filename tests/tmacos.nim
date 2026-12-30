@@ -2,8 +2,7 @@
 ## Seen to fail on Linux without the macOS target, libc++, the early PROJ archive
 ## or the underscored `-u` symbol, if the shared library repeats the PROJ archive,
 ## and if the bundled SQLite archive stays in the external SQLite link. Seen to
-## crash on a Mac (exit 139) without those two early-link lines. Those Mac link
-## guards were not tried on the Mac.
+## The link guards were tried on Linux only; tsharedlib runs such a library on a Mac.
 
 when defined(linux):
   import std/[assertions, json, os, osproc, strutils, tempfiles]
