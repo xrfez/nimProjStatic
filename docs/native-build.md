@@ -1,7 +1,7 @@
 # The native build
 
-`src/nimProjStatic/native/build.sh [--quiet] [--where | --download | --stamp] [TARGET] [OUTDIR]` builds four static libraries and
-copies their headers:
+`src/nimProjStatic/native/build.sh [--quiet] [--from-source] [--where | --download | --stamp] [TARGET] [OUTDIR]`
+supplies four static libraries and their headers:
 
 | Library | Version | How |
 |---|---|---|
@@ -10,7 +10,7 @@ copies their headers:
 | `libtiff.a` | libtiff 4.7.2 | CMake, the deflate codec only, no tools |
 | `libproj.a` | PROJ 9.9.1 | CMake, see below |
 
-Each archive is downloaded once into `build/downloads/` and must match the SHA-256 pinned in
+Each source archive is downloaded once into `build/downloads/` and must match the SHA-256 pinned in
 the script; a mismatch is refused and the next URL tried. An unpacked source tree is reused
 only when a marker, written after unpacking, holds the SHA-256 of the archive it came from
 (otherwise it is removed and unpacked again). The script also compiles a `sqlite3` program
@@ -33,12 +33,16 @@ PROJ's CMake options:
 ## When it runs
 
 Compiling a program that imports `nimProjStatic` runs the script by itself when the
-libraries for the target are missing, at compile time (`private/nativebuild.nim`, from
+libraries for the target are missing or stale, at compile time (`private/nativebuild.nim`, from
 `private/abi.nim`). The target comes from the compile flags, not the machine: Linux
 (x86-64 or aarch64, as `--cpu` says, on a machine of that kind), or Windows x86-64 with
-`--os:windows` and zig (see [building for Windows](guide/windows.md)). The compiler prints one line saying what it builds
-and where the log is (`build-<target>.log`); a failed build stops the compile with the end of
-the log and what is missing.
+`--os:windows` and zig (see [building for Windows](guide/windows.md)). The compiler says
+whether it will try a finished archive or build from source and where the log is
+(`build-<target>.log`). A failure stops the compile with the end of the log.
+
+When the script has a pinned SHA-256 for a compatible finished archive, it tries that archive
+(about 6 MB), checks its checksum and marks the installed build with `PREBUILT`. If it receives
+nothing, it says so and builds from the pinned sources. A checksum mismatch stops the compile.
 
 - **Where.** `build/<target>/` beside `nimProjStatic.nimble` (a Nimble `pkgs2` folder, a
   `deps/` folder or this repository), also when that folder is read-only but holds a finished
@@ -57,6 +61,10 @@ the log and what is missing.
   fields must match the current recipe and target, and the required files must be present.
   Changing a pinned version or checksum or the recipe number triggers a rebuild.
   A stamp converted to CRLF is treated as unfinished.
+- **Requiring a source build.** Compile with `-d:nimProjStaticFromSource` to use the pinned
+  sources. A folder marked `PREBUILT` is treated as unfinished, including with
+  `-d:nimProjStaticDir`. A finished build from source can be reused. The script option is
+  `--from-source`.
 - **Two compiles at once.** The script takes a lock, the directory `build.lock` in the
   parent folder (created atomically, removed on exit, also on a signal), with the pid and
   start time of its owner inside. Then it takes one of the same kind for the output folder,
@@ -69,24 +77,23 @@ the log and what is missing.
   at once and names the folder. A waiter stopped just after it makes `<lock>.reap`, before it
   writes its pid there, leaves that folder with no owner; no waiter removes it for two to three
   minutes, and the dead build's lock stays until then, so the next compile can wait that long.
-- **Switching it off.** `-d:nimProjStaticNoAutoBuild` stops the compile with the message
-  naming the command, as before. `nim buildNative` and `nim buildNativeWindows` run the
-  same script in the foreground.
+- **Switching it off.** `-d:nimProjStaticNoAutoBuild` stops a compile that needs a build
+  with a command to run by hand. `nim check` can run without a native build.
 
-The tools it needs are listed under
+The tools for a source build are listed under
 [the first compile](guide/getting-started.md#the-first-compile); Ninja is used when present.
-Nothing is built by `nimble install`, only by the first compile that needs it. It downloads about 15 MB of pinned source archives from `github.com`
+Nothing is built by `nimble install`. A source build downloads about 15 MB of pinned source archives from `github.com`
 (PROJ, zlib), `www.sqlite.org` (SQLite) and `download.osgeo.org` (libtiff; PROJ's
 `download.osgeo.org`, zlib's `zlib.net/fossils` and SQLite's mirrors `www2.sqlite.org` and
 `www3.sqlite.org` are the further addresses tried; libtiff has one official site), each
 checked against its SHA-256. curl abandons a transfer that stalls (under 1 kB/s for a
 minute) and retries on every error where it can (curl 7.71 and newer).
 `NIMPROJSTATIC_MIRROR=URL-or-folder` is tried first for every archive (by file name);
-`--download` fetches and checks the archives only, to build later without the network.
+`--download` fetches and checks the source archives only, to build later without the network.
 Measured on a 32-core machine, with the archives already downloaded: 1 min 32 s to
 1 min 41 s for Linux x86-64 (7 CPU-minutes, so about 8 minutes on 4 cores), 55 to 92 s for
 Windows. It takes about 0.5 GB of disk while building and leaves about 25 MB of
-libraries for each system. Every later compile only reads the finished `BUILD-INFO`.
+libraries for each system. Later compiles reuse a finished build that meets the checks above.
 
 Paths of the build machine are kept out of the libraries: the script passes `-g0` and maps
 its build folder with `-ffile-prefix-map` and `-fdebug-prefix-map`; the Windows build also
@@ -174,6 +181,8 @@ nim buildNative          # this machine: build/linux-x86_64 (on x86-64)
 nim buildNativeWindows   # build/windows-x86_64, with zig
 ```
 
+Both tasks accept `-d:nimProjStaticFromSource` before the task name.
+
 In a project that uses this package, run the script:
 
 ```sh
@@ -254,6 +263,7 @@ The result, in `OUTDIR` (default `build/<target>/` beside `nimProjStatic.nimble`
 
 ```
 BUILD-INFO      the stamp, written last; the Nim code refuses anything but a finished PROJ build
+PREBUILT        archive name and SHA-256, present for an installed finished archive
 include/        proj.h, geodesic.h, sqlite3.h, zlib.h, ...
 lib/            libproj.a libtiff.a libz.a libsqlite3.a
 ```

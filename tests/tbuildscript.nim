@@ -272,6 +272,11 @@ echo "$FIXTURE_GLIBC"
       p.close
 
 suite "the native build script":
+  when defined(nimProjStaticRunner):
+    # Seen to fail without the define in the runner's compiler arguments.
+    test "the runner requests source builds":
+      check defined(nimProjStaticFromSource)
+
   when defined(linux):
     test "a complete build in a read-only package is used":
       let pkg = createTempDir("nimProjStatic-", "-pkg")
@@ -523,7 +528,7 @@ exit 2
       check "user header" == readFile(f.outDir / "include" / "keep.h")
       check not fileExists(tmp / "builds")
 
-    # Seen to fail with the checksum error's exit removed.
+    # Seen to fail with the checksum error's exit removed or source needs in the compiler error.
     test "received bytes with the wrong checksum stop the build":
       let tmp = expandFilename(createTempDir("nimProjStatic-", "-prebuilt-checksum"))
       defer:
@@ -555,13 +560,16 @@ exit 2
       )
       checkpoint compile
       check compileCode == 0 # the probe prints resolveNative's compile-time error
+      check "downloading " & f.archive & ", about 6 MB, checked by SHA-256" in compile
+      check "getting the native PROJ failed" in compile
+      check "Needs: CMake" notin compile
       check "The end of the build log:" in compile
       check "SHA-256 " & got & ", expected " & f.sum in compile
       check "nothing was installed" in compile
       check not fileExists(tmp / "builds")
 
     # Seen to fail when a missing archive ends the build, and without the tool check
-    # after the fallback.
+    # after the fallback, or with the compiler's fallback check removed.
     test "an archive that could not be downloaded falls back to the sources":
       let tmp = expandFilename(createTempDir("nimProjStatic-", "-prebuilt-missing"))
       defer:
@@ -577,6 +585,13 @@ exit 2
       check reason & ": building from source" in noTools
       check "'cmake' not found: install CMake 3.22.1 or newer (" & reason & ")" in
         noTools
+      let (compile, compileCode) = execCmdEx(
+        f.environment() & "timeout 60 " & compileCommand(tmp, "fallback", f.script, "")
+      )
+      checkpoint compile
+      check compileCode == 0
+      check "Needs: CMake (3.22.1+)" in compile
+      check reason & ": building from source" in compile
       let (output, code) = f.call(withBuildTools = true)
       checkpoint output
       require code == 0
@@ -584,6 +599,69 @@ exit 2
       check "nimProjStatic-state: complete" in output
       check "build\n" == readFile(tmp / "builds")
       check not fileExists(f.outDir / "PREBUILT")
+
+    # Seen to fail when the PREBUILT check is missing or unconditional, or with
+    # --from-source omitted from --where, --quiet or the hand-run command.
+    test "the compiler only reuses an installed archive without FromSource":
+      let tmp = expandFilename(createTempDir("nimProjStatic-", "-from-source"))
+      defer:
+        removeDir(tmp)
+      let
+        f = prebuiltFixture(tmp)
+        marker = f.outDir / "PREBUILT"
+        given = "-d:nimProjStaticDir=" & quoteShell(f.outDir)
+        fromSource = " -d:nimProjStaticFromSource"
+        noAuto = " -d:nimProjStaticNoAutoBuild"
+        timeout = quoteShell(findExe("timeout")) & " 60 "
+        buildEnv = f.environment(withBuildTools = true)
+
+      let (installed, installedCode) = f.call()
+      checkpoint installed
+      require installedCode == 0 and fileExists(marker)
+
+      proc compile(name, flags, env: string): string =
+        let (output, code) =
+          execCmdEx(env & timeout & compileCommand(tmp, name, f.script, given & flags))
+        checkpoint output
+        check code == 0
+        result = output
+
+      let reuse = compile("reuse", noAuto, "PATH=" & quoteShell(tmp / "no-shell") & " ")
+      check "dir=" & f.outDir & "\nerror=\n" in reuse
+      let refused = compile("refused", fromSource & noAuto, buildEnv)
+      check "no finished build of this recipe" in refused
+      check "run `sh " & quoteShell(f.script) & " --from-source " & target & " " &
+        quoteShell(f.outDir) & "` once" in refused
+      require fileExists(marker)
+
+      let rebuilt = compile("rebuilt", fromSource, buildEnv)
+      check "building from source (--from-source requested): a few minutes, needs CMake" in
+        rebuilt
+      check "dir=" & f.outDir & "\nerror=\n" in rebuilt
+      check fileExists(tmp / "builds")
+      check not fileExists(marker)
+
+    # Seen to fail when the compiler ignores -d:nimProjStaticNoAutoBuild.
+    test "the compiler only asks where with NoAutoBuild":
+      let tmp = expandFilename(createTempDir("nimProjStatic-", "-no-auto-build"))
+      defer:
+        removeDir(tmp)
+      let
+        f = prebuiltFixture(tmp)
+        called = tmp / "download-called"
+      for tool in ["curl", "wget"]:
+        writeFile(
+          tmp / "bin" / tool, "#!/bin/sh\ntouch " & quoteShell(called) & "\nexit 1\n"
+        )
+      let (output, code) = execCmdEx(
+        f.environment(withBuildTools = true) & "timeout 60 " &
+          compileCommand(tmp, "noautobuild", f.script, "-d:nimProjStaticNoAutoBuild")
+      )
+      checkpoint output
+      check code == 0
+      check "no finished build of this recipe" in output
+      check not fileExists(called)
+      check not fileExists(f.root / target / "BUILD-INFO")
 
     # Seen to fail with the BUILD-INFO move before the libraries and PREBUILT,
     # and with the removal of the interrupted staging directory omitted.
@@ -808,7 +886,7 @@ exec /bin/mv "$@"
 
     # Seen to fail with resolveNative's old DIR/../build-TARGET.log expression.
     # Seen to fail with the relative guide path or the guide omitted from the build error.
-    # Seen to fail with 3.16 in the compile-time failure message.
+    # Seen to fail with the old progress and failure messages, or with 3.16 in the error.
     # Seen to fail with the root skip disabled: the cache log was missing and the
     # compiler named the package log instead.
     test "the compiler names the log written by a first build":
@@ -866,9 +944,9 @@ exec /bin/mv "$@"
             discard execCmdEx("chmod -R a-w " & quoteShell(pkg))
           let flags =
             if outDir.len == 0:
-              ""
+              "-d:nimProjStaticFromSource"
             else:
-              "-d:nimProjStaticDir=" & quoteShell(outDir)
+              "-d:nimProjStaticFromSource -d:nimProjStaticDir=" & quoteShell(outDir)
           commands.add "PATH=" & quoteShell(tools) & ":\"$PATH\" CC=cc CXX=c++ " &
             "XDG_CACHE_HOME=" & quoteShell(cacheHome) & " NIMPROJSTATIC_BUILD_ROOT=" &
             quoteShell(buildRoot) & " " & quoteShell(getCurrentCompilerExe()) &
@@ -883,8 +961,9 @@ exec /bin/mv "$@"
           check code != 0
           check fileExists(log)
           check "; log: " & log & "\n" in output
-          check "pinned sources (see " & NativeBuildGuide & "); log: " in output
-          check "Needs: cmake (3.22.1+)" in output
+          check "building from source (--from-source requested): a few minutes, needs CMake" in
+            output
+          check "getting the native PROJ failed. Needs: CMake (3.22.1+)" in output
           check "for Windows. See " & NativeBuildGuide & ". The end of the build log:" in
             output
       finally:
@@ -973,6 +1052,7 @@ exec /bin/mv "$@"
     # Seen to fail with the Windows guide in the no-auto-build diagnostic.
     # Seen to fail with the refusal's old words, "no native PROJ build": the stale recipe cases.
     # Seen to fail with RECIPE left at 6.
+    # Seen to fail with the old source-build progress message.
     # Seen to fail with the geodesic.h check removed from either completion check:
     # --where reported complete, or an explicit directory compiled without the header.
     test "the compile-time stamp matches --stamp for each target":
@@ -1043,7 +1123,7 @@ esac
         proc folder(name: string): string =
           tmp / name / target
 
-        add("target stamp", stamp, calls = "")
+        add("target stamp", stamp, flags = " -d:nimProjStaticFromSource", calls = "")
         add(
           "windows stamp",
           windowsStamp,
@@ -1101,10 +1181,19 @@ esac
           recipe6,
           flags = "",
           calls = "--where\n--quiet\n",
-          says = @["a few minutes; downloads"],
+          says = @[
+            "building from source (no archive for recipe " & stamp.value("recipe=") &
+              "): a few minutes, needs CMake"
+          ],
         )
         let crlf = stamp.replace("\n", "\r\n")
-        add("nim check with stale stamp", crlf, action = "check", calls = "")
+        add(
+          "nim check with stale stamp",
+          crlf,
+          flags = " -d:nimProjStaticFromSource -d:nimProjStaticNoAutoBuild",
+          action = "check",
+          calls = "",
+        )
         add("rebuild", crlf, flags = "", calls = "--where\n--quiet\n")
         for f in requiredFiles:
           add("missing " & f.extractFilename, stamp, fails = true, missing = f)

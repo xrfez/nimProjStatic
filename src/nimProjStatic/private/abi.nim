@@ -3,8 +3,8 @@
 # Not part of the public API: the modules beside this one wrap it.
 
 when not defined(gcDestructors): # arc, atomicArc and orc define it
-  # First, before the native build below is looked for: on a first compile that
-  # build takes minutes, and the other memory managers would only fail after it.
+  # Check before looking for the native build. A first compile may download a
+  # finished archive or spend minutes building from source.
   {.
     fatal:
       "nimProjStatic: compile with --mm:orc (the default since Nim 2.0) or --mm:arc. " &
@@ -52,7 +52,7 @@ when targetName == "windows-x86_64" and not defined(clang):
   .}
 
 const
-  # The native build for the target: found, or built now by native/build.sh
+  # The native build for the target: found or obtained by native/build.sh
   # (nativebuild.nim), unless -d:nimProjStaticNoAutoBuild.
   native = resolveNative(moduleDir & "/native/build.sh", targetName, ProjVersion)
   nativeDir = native.dir

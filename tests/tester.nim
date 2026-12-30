@@ -470,6 +470,7 @@ proc main() =
       if not cross:
         args.add "-d:nimProjStaticRunner"
       args.add flags
+    args.add "-d:nimProjStaticFromSource"
     args.add t.file
     wrapped(t.compileLog, nim, args, freshTmp(t))
 

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Compile with `-d:nimProjStaticFromSource` to require a source build, including over a
+  finished archive marked `PREBUILT`.
 - When PROJ rejects bare digits, the CRS error keeps PROJ's reason and suggests `EPSG:N`.
 - Native recipe 7 bundles PROJ 9.9.1, EPSG v13.108 (2026-11-30), SQLite 3.55.0,
   zlib 1.4 and libtiff 4.7.2. The new EPSG dataset adds CRSs such as EPSG:23914

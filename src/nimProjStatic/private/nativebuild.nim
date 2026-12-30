@@ -1,10 +1,10 @@
-# Finds, and when it is missing builds, the native PROJ libraries for the
-# target, at compile time (native/build.sh does the work). Not part of the
-# public API.
+# Finds or obtains the native PROJ libraries for the target at compile time
+# (native/build.sh does the work). Not part of the public API.
 #
 #   -d:nimProjStaticDir=DIR       use (and, when incomplete, build into) DIR,
 #                                 an absolute path
-#   -d:nimProjStaticNoAutoBuild   never build: stop with a message instead
+#   -d:nimProjStaticNoAutoBuild   stop when there is no usable build
+#   -d:nimProjStaticFromSource    require a build from the pinned sources
 #
 # The environment variable NIMPROJSTATIC_BUILD_ROOT, read by build.sh, must be
 # absolute too in a compile.
@@ -15,6 +15,8 @@ const
   nimProjStaticDir {.strdefine.} = ""
   NativeBuildGuide =
     "https://github.com/xrfez/nimProjStatic/blob/HEAD/docs/native-build.md"
+  fromSource = defined(nimProjStaticFromSource)
+  sourceFlag = if fromSource: " --from-source" else: ""
   autoBuild* = not defined(nimProjStaticNoAutoBuild)
   checkOnly* = defined(nimcheck) or defined(nimsuggest)
     ## `nim check` and nimsuggest (editors) never link, and the compiler makes
@@ -82,10 +84,10 @@ complete=yes
     result = ""
 
 proc completeIn(dir, script, target: string): bool =
-  ## Check the whole stamp and required files without a shell.
+  ## Check the stamp, required files and requested build origin without a shell.
   let info = dir & "/BUILD-INFO"
   result = false
-  if fileExists(info):
+  if fileExists(info) and (not fromSource or not fileExists(dir & "/PREBUILT")):
     let stamp = stampText(script, target)
     result = stamp.len > 0 and staticRead(info) == stamp
     for f in [
@@ -95,8 +97,9 @@ proc completeIn(dir, script, target: string): bool =
       result = result and fileExists(dir & f)
 
 proc resolveNative*(script, target, version: string): tuple[dir, error: string] =
-  ## The directory with the native build of PROJ `version` for `target`, built
-  ## now when it is missing (and building is allowed); otherwise `error` says why not.
+  ## The directory with the native build of PROJ `version` for `target`, obtained
+  ## now if needed and allowed; otherwise `error` says why not.
+  ## -d:nimProjStaticFromSource treats a build marked PREBUILT as unfinished.
   ## A relative -d:nimProjStaticDir or NIMPROJSTATIC_BUILD_ROOT is an error: no
   ## file is read and no script runs.
   ## With -d:nimProjStaticDir, check the whole stamp and required files without a
@@ -126,8 +129,8 @@ proc resolveNative*(script, target, version: string): tuple[dir, error: string] 
       )
     if completeIn(nimProjStaticDir, script, target):
       return (nimProjStaticDir, "")
-  let build = scriptCommand(script, " --quiet", target, nimProjStaticDir)
-  var byHand = scriptCommand(script, "", target, nimProjStaticDir)
+  let build = scriptCommand(script, " --quiet" & sourceFlag, target, nimProjStaticDir)
+  var byHand = scriptCommand(script, sourceFlag, target, nimProjStaticDir)
   # Without DIR the script builds under the root, which the shell may not have
   # (config.nims can set it for the compiler alone).
   if buildRoot.len > 0 and nimProjStaticDir.len == 0:
@@ -136,7 +139,7 @@ proc resolveNative*(script, target, version: string): tuple[dir, error: string] 
     "run `" & byHand & "` once (see " & NativeBuildGuide &
     "#running-it-yourself), or compile without -d:nimProjStaticNoAutoBuild"
   var (output, code) =
-    gorgeEx(scriptCommand(script, " --where", target, nimProjStaticDir))
+    gorgeEx(scriptCommand(script, " --where" & sourceFlag, target, nimProjStaticDir))
   when checkOnly:
     # The script did not run (see checkOnly): assume the conventional folder,
     # with no stamp check and no build, so that a check passes without one.
@@ -158,17 +161,30 @@ proc resolveNative*(script, target, version: string): tuple[dir, error: string] 
         "nimProjStatic: no finished build of this recipe for " & target & " in " &
           result.dir & " (-d:nimProjStaticNoAutoBuild is set): " & hint,
       )
-    echo "nimProjStatic: building PROJ " & version & " (static, database embedded) for " &
-      target & " into " & result.dir & ": a few minutes; downloads " &
-      "pinned sources (see " & NativeBuildGuide & "); log: " &
-      lastValue(output, "nimProjStatic-log:")
+    let
+      archive = lastValue(output, "nimProjStatic-archive:")
+      sourceBuild = archive.startsWith("none ")
+      action =
+        if sourceBuild:
+          "building from source " & archive.substr("none ".len) &
+            ": a few minutes, needs CMake"
+        else:
+          "downloading " & archive & ", about 6 MB, checked by SHA-256"
+    echo "nimProjStatic: getting PROJ " & version & " (static, database embedded) for " &
+      target & " into " & result.dir & ": " & action & " (see " & NativeBuildGuide &
+      "); log: " & lastValue(output, "nimProjStatic-log:")
     (output, code) = gorgeEx(build)
     if code != 0:
+      let fallback = "== " & archive & " could not be downloaded: building from source"
+      let needs =
+        if sourceBuild or fallback in output:
+          "Needs: CMake (3.22.1+), a C and a C++17 compiler, curl or wget, and zig for Windows. "
+        else:
+          ""
       return (
         "",
-        "nimProjStatic: building the native PROJ failed. Needs: cmake (3.22.1+), " &
-          "a C and a C++17 compiler, curl, and zig for Windows. See " & NativeBuildGuide &
-          ". The end of the build log:\n" & tailOf(output),
+        "nimProjStatic: getting the native PROJ failed. " & needs & "See " &
+          NativeBuildGuide & ". The end of the build log:\n" & tailOf(output),
       )
     result.dir = lastValue(output, "nimProjStatic-dir:")
   if result.dir.len == 0:
