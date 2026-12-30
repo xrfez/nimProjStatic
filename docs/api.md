@@ -1514,9 +1514,11 @@ or a `densify` outside 0 to 10000. A `ValueError` leaves the previous
 `lastOutcome` in place. Raises `ProjTransformError` for a non-finite edge,
 a sample that fails or is refused, or a rectangle PROJ cannot bound.
 A non-finite edge or a refused wrapped input records one failure in
-`lastOutcome`. For a sample failure, the error gives the first failing
-sample's x and y, how many samples failed or were refused out of the total,
-and the CRS when the sample was refused for its area of use.
+`lastOutcome`, and a rectangle PROJ refuses after every sample passed adds
+one point and one failure, so the outcome is never clean. For a sample
+failure, the error gives the first failing sample's x and y, how many
+samples failed or were refused out of the total, and the CRS when the
+sample was refused for its area of use.
 
 Sampling uses z = 0 and no epoch. `lastOutcome` reports the audited
 samples. Extrema between samples can fall beyond the returned bounds.

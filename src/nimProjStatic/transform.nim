@@ -169,6 +169,7 @@ type
     lastSide: int # the last call's points came in on: 0 source, 1 target
     lastBox: InputBox # their box: those that are a place
     lastPlace: array[3, float] # one of them, when the call was of arrays
+    refusedRectangle: bool # the last call refused its rectangle before sampling it
     refusedSource: bool # which CRS caused the most recent CRS refusal
     lonLat: array[2, OpHandle] # source, target -> longitude, latitude
     lonLatMade: array[2, bool]
@@ -1698,12 +1699,18 @@ proc betterForLast*(t: Transformer): seq[Operation] =
   let box = t.lastLonLatBox
   t.h.ctx.clearLog()
   if box.isNone:
+    # A refused rectangle has no point that is a place: none of the other causes apply.
+    let cause =
+      if t.st.refusedRectangle:
+        "the last call refused its rectangle"
+      else:
+        "NaN, infinity, a latitude beyond 90, outside the map, " &
+          "geocentric X and Y without Z, or numbers so large that the map does not " &
+          "reach them"
     raise (ref ProjTransformError)(
       msg:
         "betterForLast: cannot tell where any of the points of the last call (" & $points &
-        ") is: NaN, infinity, a latitude beyond 90, outside the map, " &
-        "geocentric X and Y without Z, or numbers so large that the map does not " &
-        "reach them"
+        ") is: " & cause
     )
   t.complete()
   betterIn(t.st.ops, box.get)
@@ -1817,6 +1824,7 @@ proc transformPoint(t: Transformer, p: Coord, dir: static PJ_DIRECTION): Coord =
   t.st.lastIndex = used
   t.st.lastSide = side
   t.st.lastBox = InputBox(low: [p.x, p.y, p.z], high: [p.x, p.y, p.z])
+  t.st.refusedRectangle = false
   if o.failed > 0:
     let what =
       "cannot transform (" & $p.x & ", " & $p.y & ", " & $p.z & ")" &
@@ -1901,6 +1909,7 @@ proc rejectBounds(t: Transformer, side: int, msg: string) {.noreturn.} =
   t.st.lastSide = side
   t.st.lastBox = InputBox()
   t.st.lastPlace = default(array[3, float])
+  t.st.refusedRectangle = true
   t.h.ctx.clearLog()
   raise (ref ProjTransformError)(msg: msg)
 
@@ -1951,7 +1960,7 @@ proc boundsInDirection(
     t.rejectBounds(
       side,
       what & ": PROJ cannot sample this wrapped input. " &
-        "Please split at 180 degrees and call once for each side.",
+        "Split it at 180 degrees and call once for each side.",
     )
 
   ctx.clearLog()
@@ -1983,7 +1992,7 @@ proc boundsInDirection(
   var box = InputBox()
   var place: array[3, float]
   var error: ref ProjTransformError = nil
-  template sample(sampleDir: static PJ_DIRECTION, x, y: float) =
+  template sample(sampleDir: static PJ_DIRECTION, x, y: float, pole = false) =
     let sx = x
     let sy = y
     var c: PJ_COORD
@@ -1994,7 +2003,18 @@ proc boundsInDirection(
     last = t.onePoint(sampleDir, c, false, false, o)
     if error == nil:
       if last == -1:
-        let sampleWhat = what & " at (" & $sx & ", " & $sy & ")"
+        # A crossing box samples past 180; the message names the longitude as given.
+        let shownX =
+          if crosses and sx > 180:
+            sx - 360
+          else:
+            sx
+        let where =
+          if pole:
+            "the pole (longitude " & $shownX & ", latitude " & $sy & ")"
+          else:
+            "(" & $shownX & ", " & $sy & ")"
+        let sampleWhat = what & " at " & where
         if o.outsideCrs > outsideCrs:
           error = (ref ProjTransformError)(msg: sampleWhat & ": " & t.crsAreaRefusal())
         elif o.outsideArea > outsideArea:
@@ -2021,7 +2041,7 @@ proc boundsInDirection(
       discard t.identify()
       if b.minX < pole.v[0] and pole.v[0] < b.maxX and b.minY < pole.v[1] and
           pole.v[1] < b.maxY:
-        sample(reverseDir, 0.0, latitude)
+        sample(reverseDir, 0.0, latitude, pole = true)
         break
 
   let maxY =
@@ -2041,11 +2061,20 @@ proc boundsInDirection(
           x
       t.remember(side, westToEast, y, 0.0, last != -1, box, place)
 
+  # PROJ refused the rectangle after every sample passed: one more failure, so the
+  # outcome is never clean.
+  let longitudeOut =
+    degreeOutput and
+    (result.minX < -180 - areaTolerance or result.maxX > 180 + areaTolerance)
+  if error == nil and (nativeError != nil or longitudeOut):
+    inc o.points
+    inc o.failed
   t.st.last = o
   t.st.lastIndex = last
   t.st.lastSide = side
   t.st.lastBox = box
   t.st.lastPlace = place
+  t.st.refusedRectangle = false
   ctx.clearLog()
   if error != nil:
     error.msg.add " (" & $o.failed & " of " & $o.points &
@@ -2053,8 +2082,7 @@ proc boundsInDirection(
     raise error
   if nativeError != nil:
     raise nativeError
-  if degreeOutput and
-      (result.minX < -180 - areaTolerance or result.maxX > 180 + areaTolerance):
+  if longitudeOut:
     # A no-op candidate can leave the native grid's unrolled longitudes in the result.
     raise (ref ProjTransformError)(
       msg: what & ": PROJ returned a longitude outside -180 to 180"
@@ -2075,9 +2103,11 @@ proc transformBounds*(t: Transformer, b: Bounds, densify = 21): Bounds =
   ## `lastOutcome` in place. Raises `ProjTransformError` for a non-finite edge,
   ## a sample that fails or is refused, or a rectangle PROJ cannot bound.
   ## A non-finite edge or a refused wrapped input records one failure in
-  ## `lastOutcome`. For a sample failure, the error gives the first failing
-  ## sample's x and y, how many samples failed or were refused out of the total,
-  ## and the CRS when the sample was refused for its area of use.
+  ## `lastOutcome`, and a rectangle PROJ refuses after every sample passed adds
+  ## one point and one failure, so the outcome is never clean. For a sample
+  ## failure, the error gives the first failing sample's x and y, how many
+  ## samples failed or were refused out of the total, and the CRS when the
+  ## sample was refused for its area of use.
   ##
   ## Sampling uses z = 0 and no epoch. `lastOutcome` reports the audited
   ## samples. Extrema between samples can fall beyond the returned bounds.
@@ -2167,6 +2197,7 @@ proc transformArrays(
   t.st.lastSide = side
   t.st.lastBox = box
   t.st.lastPlace = place
+  t.st.refusedRectangle = false
 
 template zPtr(z: openArray[float]): ptr UncheckedArray[float] =
   (if z.len > 0: cast[ptr UncheckedArray[float]](addr z[0]) else: nil)

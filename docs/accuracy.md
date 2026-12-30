@@ -50,7 +50,9 @@ A failed or refused sample raises `ProjTransformError` with the first failing sa
 the number of samples that failed or were refused, and the total sampled. A refusal for a CRS's
 own area names that CRS and gives its code when available. `lastOutcome` reports the audited
 samples. A non-finite edge or a wrapped input that PROJ cannot sample records a single failure
-before sampling. Invalid arguments that raise `ValueError` leave the previous outcome in place.
+before sampling. A rectangle that PROJ refuses after every sample passed adds one point and one
+failure, so the outcome is never clean. Invalid arguments that raise `ValueError` leave the
+previous outcome in place.
 See [map rectangles](guide/getting-started.md#map-rectangles) for examples of splitting a window
 at the antimeridian and allowing for sampling error.
 

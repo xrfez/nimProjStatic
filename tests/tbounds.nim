@@ -5,6 +5,9 @@
 ## Also seen to fail with the early failure records, split advice, and sample diagnostics
 ## removed, with the west and south walks swapped, with a different PROJ version pin,
 ## and with the outcome overwritten on ValueError.
+## Also seen to fail with the refused-rectangle count (native status and longitude
+## exits) removed, with the pole and crossing names and the split advice reverted,
+## and with the refused-rectangle cause or its clearing in each writer removed.
 
 import std/[math, options, strutils, unittest]
 import nimProjStatic
@@ -242,6 +245,26 @@ suite "transformed bounds":
       check best.lastOutcome.failed == best.lastOutcome.points
       check not best.lastOutcome.isClean
 
+  test "refused samples name the pole and a crossing longitude as given":
+    let pole =
+      ctx.newTransformer("EPSG:4326", "EPSG:3035").transform(Coord(x: 0.0, y: 90.0))
+    let polar = ctx.newTransformer("EPSG:4326", "EPSG:3035", refuseOutsideArea = true)
+    let around = Bounds(
+      minX: pole.x - 1e6, minY: pole.y - 1e6, maxX: pole.x + 1e6, maxY: pole.y + 1e6
+    )
+    try:
+      discard polar.inverseBounds(around)
+      check false
+    except ProjTransformError as e:
+      check "backwards at the pole (longitude 0.0, latitude 90.0)" in e.msg
+    let utm = ctx.newTransformer("EPSG:4326", "EPSG:32660", refuseOutsideArea = true)
+    try:
+      discard utm.transformBounds(Bounds(minX: 175, minY: 10, maxX: -175, maxY: 12), 3)
+      check false
+    except ProjTransformError as e:
+      check "at (-177.5, 10.0)" in e.msg
+      check "9 of 24 samples" in e.msg
+
   test "ten pairs agree with independent sampling of 1000 positions per edge":
     for (source, target, x, y) in [
       ("EPSG:4326", "EPSG:3857", -100.0, 30.0),
@@ -330,6 +353,8 @@ suite "transformed bounds":
       check false
     except ProjTransformError as e:
       check "densify" in e.msg
+    check t.lastOutcome.failed == 1 and t.lastOutcome.points == 9
+    check not t.lastOutcome.isClean
 
   test "a previous ballpark identity cannot make the next box an identity":
     let t = ctx.newTransformer("EPSG:4267", "EPSG:4269")
@@ -356,6 +381,7 @@ suite "transformed bounds":
     expect ProjTransformError:
       discard t.transformBounds(alaska)
     check t.lastOutcome.mixed and t.lastOutcome.ballpark > 0
+    check t.lastOutcome.failed == 1 and not t.lastOutcome.isClean
 
   test "a wrapped input PROJ cannot recognize is refused":
     for forward in [true, false]:
@@ -369,9 +395,46 @@ suite "transformed bounds":
         check false
       except ProjTransformError as e:
         check "PROJ cannot sample this wrapped input" in e.msg
-        check "split at 180 degrees and call once for each side" in e.msg
+        check "Split it at 180 degrees and call once for each side" in e.msg
       check t.lastOutcome == Outcome(points: 1, failed: 1, operation: -1)
       check not t.lastOutcome.isClean
+      try:
+        discard t.betterForLast
+        check false
+      except ProjTransformError as e:
+        check "the last call refused its rectangle" in e.msg
+        check "NaN" notin e.msg and "beyond 90" notin e.msg
+
+  test "a later call replaces a refused rectangle as the cause for betterForLast":
+    proc noPlaceCause(t: Transformer): string =
+      try:
+        discard t.betterForLast
+      except ProjTransformError as e:
+        result = e.msg
+
+    proc refusedWrapped(): Transformer =
+      result = ctx.newTransformer("EPSG:4326", "EPSG:7844")
+      expect ProjTransformError:
+        discard
+          result.transformBounds(Bounds(minX: 170, minY: 40, maxX: -170, maxY: 50))
+
+    let point = refusedWrapped()
+    try:
+      discard point.transform(Coord(x: NaN, y: 50.0))
+    except ProjTransformError:
+      discard
+    check "NaN" in point.noPlaceCause and
+      "refused its rectangle" notin point.noPlaceCause
+    let arrays = refusedWrapped()
+    var xs = [NaN]
+    var ys = [50.0]
+    discard arrays.transform(xs, ys)
+    check "NaN" in arrays.noPlaceCause and
+      "refused its rectangle" notin arrays.noPlaceCause
+    let box = refusedWrapped()
+    discard box.transformBounds(Bounds(minX: 1, minY: 91, maxX: 2, maxY: 92))
+    check "beyond 90" in box.noPlaceCause and
+      "refused its rectangle" notin box.noPlaceCause
 
   test "geocentric input without Z and impossible latitudes are no place for betterForLast":
     let xyz = ctx.newTransformer("EPSG:4978", "EPSG:4978")
