@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `newTransformer` raises `ProjOperationError` with the projection method when PROJ
+  cannot export any operation as a pipeline. Candidate reports list exportable pipelines.
 - Build and run on macOS 11 or newer with Apple silicon or Intel. Native builds use
   `build/macos-aarch64` and `build/macos-x86_64`, respectively.
 - `ctx.newTransformer(source, target)` takes two `Crs` as well as two texts. Both must belong

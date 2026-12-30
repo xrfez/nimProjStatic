@@ -968,13 +968,13 @@ A grid file an operation needs.
 ```nim fragment
 Operation = object
   name*: string              ## its name
-  definition*: string        ## PROJ pipeline string; "" when PROJ cannot write one
+  definition*: string        ## PROJ pipeline string
   accuracy*: Option[float] ## Stated accuracy in metres. If PROJ gives none, 0.0 for a lone conversion
                            ## between two CRS without an added datum shift (`+towgs84`, `+nadgrids`,
                            ## TOWGS84). Otherwise none means unknown.
   ballpark*: bool            ## a ballpark operation: datum differences ignored,
                              ## errors of metres to hundreds of metres
-  available*: bool           ## PROJ can run it (every grid it needs is found)
+  available*: bool           ## PROJ reports the pipeline as instantiable with the grids it found
   timeDependent*: bool       ## its result depends on the epoch (`Coord.t`)
   grids*: seq[GridUse]       ## the grid files it needs
   areaName*: string          ## the name of its area of use
@@ -1103,8 +1103,10 @@ context.
   easting or northing: with any other it computes no point.
 
 Raises `ProjOperationError` when there is no operation, naming the grid
-files the operations lack (at most five missing ones, every damaged one);
-`ValueError` for an empty `Crs` or CRS of two contexts. The grids are
+files the operations lack (at most five missing ones, every damaged one).
+If none exports to a PROJ pipeline, it names the projection method
+PROJ cannot compute. No transformer option enables that method.
+Raises `ValueError` for an empty `Crs` or CRS of two contexts. The grids are
 looked up now: a grid directory added to the context later needs a new
 transformer.
 
@@ -1235,9 +1237,9 @@ Raises `ProjThreadError`.
 proc candidates(t: Transformer): lent seq[Operation]
 ```
 
-Every operation PROJ considered from `source` to `target` (within the
-area of interest, if one was given), including those it cannot run
-(`available == false`):
+The PROJ pipelines considered from `source` to `target` (within the
+area of interest, if one was given), including those with unavailable
+grids (`available == false`):
 
 1. first the operations PROJ chooses from when it transforms, as its
    search without the operations needing a missing grid gives them;

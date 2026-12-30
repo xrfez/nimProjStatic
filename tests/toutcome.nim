@@ -5,7 +5,8 @@
 import std/[options, strutils, unittest]
 import nimProjStatic
 from nimProjStatic/private/abi import
-  proj_create, proj_destroy, PROJ_GRID_AVAILABILITY_KNOWN_AVAILABLE
+  proj_create, proj_destroy, PROJ_GRID_AVAILABILITY_KNOWN_AVAILABLE,
+  PROJ_GRID_AVAILABILITY_DISCARD_OPERATION_IF_MISSING_GRID
 from nimProjStatic/private/core import handle, state
 import nimProjStatic/transform {.all.}
 import fixtures
@@ -614,6 +615,7 @@ suite "outcome":
     check s.flags.len == s.ops.len
     var listed: seq[Operation]
     var listedFlags: seq[bool]
+    var unsupportedMethod: string
     discard searchOperations(
       state(ctx),
       s.normal[0],
@@ -623,6 +625,7 @@ suite "outcome":
       PROJ_GRID_AVAILABILITY_KNOWN_AVAILABLE,
       listed,
       listedFlags,
+      unsupportedMethod,
     )
     var matched = 0
     for i, op in s.ops:
@@ -631,3 +634,78 @@ suite "outcome":
           inc matched
           check s.flags[i] == listedFlags[j]
     check matched == s.ops.len
+
+  test "uncomputable projection methods are named at construction":
+    # Seen to fail without the all-empty pipeline refusal, and without
+    # descending into the unexportable step to get the method's name.
+    let ctx = newProjContext()
+    let wgs = ctx.newCrs("EPSG:4326")
+    let polar = ctx.newCrs("EPSG:2985")
+    let antarctica = some(LonLatBox(west: 138, south: -68, east: 142, north: -65))
+    template refused(code, methodName: string, make: untyped) =
+      checkpoint code
+      expect ProjOperationError:
+        try:
+          discard make
+        except ProjOperationError as e:
+          check code in e.msg
+          check methodName in e.msg
+          check "No transformer option" in e.msg
+          raise
+
+    refused("EPSG:2985", "Polar Stereographic (variant C)"):
+      ctx.newTransformer("EPSG:4326", "EPSG:2985", allowOtherAxes = true)
+    refused("EPSG:2985", "Polar Stereographic (variant C)"):
+      newTransformer(
+        polar, wgs, area = antarctica, allowBallpark = false, allowOtherAxes = true
+      )
+    refused("EPSG:2985", "Polar Stereographic (variant C)"):
+      ctx.newTransformer(wgs, polar, area = antarctica, onlyBest = true)
+
+    for (code, methodName) in [
+      ("EPSG:2963", "Bonne (South Orientated)"),
+      ("EPSG:3752", "Mercator (variant A)"),
+      ("EPSG:2218", "Lambert Conic Conformal (West Orientated)"),
+      ("EPSG:22700", "Lambert Conic Near-Conformal"),
+      ("EPSG:22300", "Tunisia Mining Grid"),
+      ("ESRI:54044", "Hammer_Aitoff"),
+      ("ESRI:54050", "Fuller"),
+      ("ESRI:54051", "Cube"),
+      ("ESRI:54100", "Tobler_Cylindrical_I"),
+      ("ESRI:54101", "Tobler_Cylindrical_II"),
+      ("ESRI:102299", "Berghaus_Star"),
+    ]:
+      refused(code, methodName):
+        ctx.newTransformer("EPSG:4326", code, allowOtherAxes = true)
+
+  test "neither operation search lists a projection without a pipeline":
+    # Seen to fail when the shared search appends operations with empty definitions.
+    let ctx = newProjContext()
+    let c = state(ctx)
+    let src = normalized(c, ctx.newCrs("EPSG:4326"), "normalize source")
+    let dst = normalized(c, ctx.newCrs("EPSG:2985"), "normalize target")
+    for grids in [
+      PROJ_GRID_AVAILABILITY_DISCARD_OPERATION_IF_MISSING_GRID,
+      PROJ_GRID_AVAILABILITY_KNOWN_AVAILABLE,
+    ]:
+      var listed: seq[Operation]
+      var flags: seq[bool]
+      var unsupportedMethod: string
+      discard searchOperations(
+        c, src, dst, none(LonLatBox), true, grids, listed, flags, unsupportedMethod
+      )
+      check listed.len == 0
+      check flags.len == 0
+
+  test "exportable forward-only projections remain available":
+    let ctx = newProjContext()
+    for code in ["ESRI:53076", "ESRI:54076"]:
+      let t = ctx.newTransformer("EPSG:4326", code, allowOtherAxes = true)
+      let p = t.transform(Coord(x: 10, y: 15))
+      check abs(p.x) < Inf and abs(p.y) < Inf
+      check t.candidates.len == 1
+      check t.candidates[0].available
+      check t.candidates[0].definition.len > 0
+      check t.betterAnywhere.len == 0
+      expect ProjTransformError:
+        discard t.inverse(p)

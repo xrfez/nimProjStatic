@@ -18,6 +18,7 @@
 - **No PROJ pipelines.** A transformer goes from one CRS to another, and PROJ chooses the
   operation. An operation given by its own string (`+proj=pipeline …`) or code is refused
   (`ProjDefinitionError`).
+- **Unsupported projection methods.** PROJ cannot compute some projections, such as Polar Stereographic (variant C) in EPSG:2985 and Tunisia Mining Grid in EPSG:22300.
 - **Added shifts.** A shift added to a CRS (`+towgs84`, `+nadgrids`, TOWGS84) is ignored
   between two CRS that name the same datum: the point is not moved by it. Into another datum
   PROJ uses it: do not apply it yourself as well. Its accuracy is unknown, so the point is
@@ -124,6 +125,7 @@ them. An `AssertionDefect` is a programming error and is not caught by `Catchabl
 |---|---|---|---|
 | `ProjDefinitionError` | `cannot read CRS '…'` | PROJ cannot read the text, it describes something other than a CRS, or it matches only part of the name found and has no exact match | For bare digits write `EPSG:N`, such as `EPSG:4326`, and check that the code exists. `+init=epsg:N` is PROJ's old form and is refused: `EPSG:N` is the system as EPSG defines it, whose units can differ from those the old form gave. For `name is not whole`, use a code from the candidates. A PROJ string needs `+type=crs`. |
 | `ProjOperationError` | `no operation from … to …`, then PROJ's reason and `(missing grid files: …; damaged grid files: …)` when operations lack them: at most five missing files, then `and N more`, and every damaged one | no operation between the two, or none the options allow (`onlyBest`, `allowBallpark`); or more than 32767 | check the pair and the options; [add the grid](guide/grids.md) the message names, or fetch a damaged one again |
+| `ProjOperationError` | `no operation from … to …: PROJ cannot compute …` | PROJ could not export any operation it found as a pipeline | use a CRS whose projection PROJ supports |
 | `ProjOperationError` | `cannot list the operations` | PROJ's search for operations failed, or `newTransformer` got CRS of two celestial bodies | read PROJ's reason; use two CRS of the same body. If a report raised it, a later report tries again |
 | `ProjOperationError` | `more than 32767 operations from …` | the full search found too many to index | give `newTransformer` an `area` |
 | `ProjAxisError` | `…: its axes are not east, north`, `…: its third axis is not up`, `…: its angles are in …`, `…: its scale factor is negative` | x east, y north would be false for this CRS; when nothing follows `its scale factor is negative`, PROJ cannot compute it | use another CRS, or, unless PROJ cannot compute it, `allowOtherAxes = true` and read the [axes](guide/find-a-crs.md#axis-order-and-units) |

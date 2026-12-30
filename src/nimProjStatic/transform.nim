@@ -73,7 +73,7 @@ type
     ## normalized, so PROJ names it with its axis order steps, such as "axis
     ## order change (2D) + NAD27 to NAD83 (1) + axis order change (2D)").
     name*: string ## its name
-    definition*: string ## PROJ pipeline string; "" when PROJ cannot write one
+    definition*: string ## PROJ pipeline string
     accuracy*: Option[float]
       ## Stated accuracy in metres. If PROJ gives none, 0.0 for a lone conversion
       ## between two CRS without an added datum shift (`+towgs84`, `+nadgrids`,
@@ -81,7 +81,7 @@ type
     ballpark*: bool
       ## a ballpark operation: datum differences ignored,
       ## errors of metres to hundreds of metres
-    available*: bool ## PROJ can run it (every grid it needs is found)
+    available*: bool ## PROJ reports the pipeline as instantiable with the grids it found
     timeDependent*: bool ## its result depends on the epoch (`Coord.t`)
     grids*: seq[GridUse] ## the grid files it needs
     areaName*: string ## the name of its area of use
@@ -169,6 +169,7 @@ type
     better: seq[Operation] # betterAnywhere, once complete
     complete: bool # the full search has run
     knownFound: int # how many operations PROJ's full search found
+    unsupportedMethod: string # a method without a pipeline, from either search
 
   CrsBox = object
     # An area of use in a CRS's own coordinates, as PROJ
@@ -331,8 +332,24 @@ proc onlyConverts(ctx: ptr PJ_CONTEXT, op: ptr PJ, ballpark: bool): bool =
       cstr(proj_as_proj_string(ctx, op, PJ_PROJ_5, nil.ConstCStringArray)) ==
       "+proj=noop"
 
+proc failedMethod(c: CtxRef, op: ptr PJ): string =
+  result = cstr(proj_get_name(op))
+  if proj_get_type(op) == PJ_TYPE_CONCATENATED_OPERATION:
+    for i in 0.cint ..< proj_concatoperation_get_step_count(c.handle, op):
+      let step = proj_concatoperation_get_step(c.handle, op, i)
+      defer:
+        proj_destroy(step)
+      if cstr(proj_as_proj_string(c.handle, step, PJ_PROJ_5, nil.ConstCStringArray)).len ==
+          0:
+        result = failedMethod(c, step)
+        return
+  else:
+    var name = cast[ptr ConstChar](proj_get_name(op))
+    discard proj_coordoperation_get_method_info(c.handle, op, addr name, nil, nil)
+    result = cstr(name)
+
 proc operationOf(
-    c: CtxRef, op: ptr PJ, hasBoundCrs: bool
+    c: CtxRef, op: ptr PJ, definition: sink string, hasBoundCrs: bool
 ): tuple[operation: Operation, onlyConverts: bool] =
   let acc = proj_coordoperation_get_accuracy(c.handle, op)
   let ballpark = proj_coordoperation_has_ballpark_transformation(c.handle, op) != 0
@@ -341,8 +358,7 @@ proc operationOf(
   let area = statedArea(c, op, 0, addr areaName) # the one PROJ judges it by
   result.operation = Operation(
     name: cstr(proj_get_name(op)),
-    definition:
-      cstr(proj_as_proj_string(c.handle, op, PJ_PROJ_5, nil.ConstCStringArray)),
+    definition: definition,
     accuracy:
       if acc >= 0:
         some(float(acc))
@@ -358,7 +374,7 @@ proc operationOf(
     areaName: cstr(areaName),
     area: area,
   )
-  c.clearLog() # a pipeline PROJ cannot write is logged, and is not a failure
+  c.clearLog()
 
 func hasName(ops: seq[Operation], name: string): bool =
   for o in ops:
@@ -374,10 +390,11 @@ proc searchOperations(
     grids: PROJ_GRID_AVAILABILITY_USE,
     into: var seq[Operation],
     onlyConverts: var seq[bool],
+    unsupportedMethod: var string,
 ): int {.discardable.} =
   # Appends the operations proj_create_operations finds for source -> target
-  # with the options proj_create_crs_to_crs uses, skipping names already in;
-  # returns how many PROJ found (names repeated or not).
+  # with the options proj_create_crs_to_crs uses. Skips operations PROJ cannot
+  # export and records the method for a diagnostic. Returns PROJ's raw count.
   let f = proj_create_operation_factory_context(c.handle, nil)
   if f == nil:
     raise failure(
@@ -411,9 +428,15 @@ proc searchOperations(
       if op != nil:
         try:
           if not into.hasName(cstr(proj_get_name(op))):
-            let candidate = operationOf(c, op, hasBoundCrs)
-            onlyConverts.add candidate.onlyConverts
-            into.add candidate.operation
+            let definition =
+              cstr(proj_as_proj_string(c.handle, op, PJ_PROJ_5, nil.ConstCStringArray))
+            if definition.len > 0:
+              let candidate = operationOf(c, op, definition, hasBoundCrs)
+              onlyConverts.add candidate.onlyConverts
+              into.add candidate.operation
+            else:
+              unsupportedMethod = failedMethod(c, op)
+              c.clearLog()
         finally:
           proj_destroy(op)
   finally:
@@ -647,9 +670,10 @@ proc completeSearch(
       )
   var known: seq[Operation]
   var onlyConverts: seq[bool]
+  var unsupportedMethod = st.unsupportedMethod
   let found = searchOperations(
     c, source, target, area, allowBallpark, PROJ_GRID_AVAILABILITY_KNOWN_AVAILABLE,
-    known, onlyConverts,
+    known, onlyConverts, unsupportedMethod,
   )
   inc fullSearches
   var extra = 0
@@ -667,6 +691,7 @@ proc completeSearch(
       st.onlyConverts.add onlyConverts[i]
   st.better = betterIn(st.ops, if area.isSome: area.get else: world)
   st.knownFound = found
+  st.unsupportedMethod = unsupportedMethod
   st.complete = true
 
 proc unusableGrids(
@@ -715,6 +740,14 @@ proc unusableGrids(
 
 # ------------------------------------------------------------ creating --
 
+proc requirePipeline(st: ref TransformState, what: string) =
+  if st.ops.len == 0 and st.unsupportedMethod.len > 0:
+    raise (ref ProjOperationError)(
+      msg:
+        what & ": PROJ cannot compute " & st.unsupportedMethod &
+        ". No transformer option enables this method."
+    )
+
 proc newTransformer*(
     source, target: Crs,
     area = none(LonLatBox),
@@ -751,8 +784,10 @@ proc newTransformer*(
   ##   easting or northing: with any other it computes no point.
   ##
   ## Raises `ProjOperationError` when there is no operation, naming the grid
-  ## files the operations lack (at most five missing ones, every damaged one);
-  ## `ValueError` for an empty `Crs` or CRS of two contexts. The grids are
+  ## files the operations lack (at most five missing ones, every damaged one).
+  ## If none exports to a PROJ pipeline, it names the projection method
+  ## PROJ cannot compute. No transformer option enables that method.
+  ## Raises `ValueError` for an empty `Crs` or CRS of two contexts. The grids are
   ## looked up now: a grid directory added to the context later needs a new
   ## transformer.
   ##
@@ -786,17 +821,16 @@ proc newTransformer*(
   let dst = normalized(c, target, what)
   let srcAxes = src.axes
   let dstAxes = dst.axes
-  if not allowOtherAxes:
-    checkAxes(c, source, srcAxes)
-    checkAxes(c, target, dstAxes)
   # Searched before the ref is made: a raise inside the object constructor
   # would leave the ref allocated and never freed (seen with ORC).
   # Discarding missing grids can bring in other routes, such as through WGS 84.
   var ops: seq[Operation]
   var onlyConverts: seq[bool]
+  var unsupportedMethod: string
   var found = searchOperations(
     c, src, dst, area, allowBallpark,
     PROJ_GRID_AVAILABILITY_DISCARD_OPERATION_IF_MISSING_GRID, ops, onlyConverts,
+    unsupportedMethod,
   )
   let st = (ref TransformState)(
     current: -1,
@@ -804,6 +838,7 @@ proc newTransformer*(
     last: Outcome(operation: -1),
     ops: move(ops),
     onlyConverts: move(onlyConverts),
+    unsupportedMethod: move(unsupportedMethod),
   )
   if st.ops.len > int(high(int16)):
     raise (ref ProjOperationError)(
@@ -813,6 +848,10 @@ proc newTransformer*(
     # PROJ then chooses from the full search: run it now.
     completeSearch(c, st, src, dst, area, allowBallpark)
     found = st.knownFound
+  st.requirePipeline(what)
+  if not allowOtherAxes:
+    checkAxes(c, source, srcAxes)
+    checkAxes(c, target, dstAxes)
   # With one operation found, proj_create_crs_to_crs returns it as it is,
   # judging no area; with more, it chooses per point by their areas.
   let areaJudged = found > 1
@@ -834,6 +873,7 @@ proc newTransformer*(
   if pj == nil:
     let error = failure(ProjOperationError, what, c, proj_context_errno(c.handle))
     error.msg.add unusableGrids(c, st, src, dst, area, allowBallpark)
+    st.requirePipeline(what)
     raise error
   # Before any transform PROJ names the operation it will use when it can
   # use only one; else "unavailable until proj_trans is called".
@@ -994,9 +1034,9 @@ proc complete(t: Transformer) =
     c.clearLog()
 
 proc candidates*(t: Transformer): lent seq[Operation] =
-  ## Every operation PROJ considered from `source` to `target` (within the
-  ## area of interest, if one was given), including those it cannot run
-  ## (`available == false`):
+  ## The PROJ pipelines considered from `source` to `target` (within the
+  ## area of interest, if one was given), including those with unavailable
+  ## grids (`available == false`):
   ##
   ## 1. first the operations PROJ chooses from when it transforms, as its
   ##    search without the operations needing a missing grid gives them;
