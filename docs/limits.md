@@ -2,8 +2,8 @@
 
 ## What it cannot do
 
-- **Platforms.** Linux (x86-64, aarch64) and Windows (x86-64,
-  [cross-built with zig](guide/windows.md)). No other system. Nim 2.2.0 or newer.
+- **Platforms.** Linux (x86-64, aarch64), macOS 11 or newer (Apple silicon, Intel), and
+  Windows (x86-64, [native or cross-built](guide/windows.md)). Nim 2.2.0 or newer.
 - **Threads.** A `ProjContext` and everything made with it belong to the thread that made the
   context. PROJ's objects are not thread-safe, and the references between them are not atomic.
   Make one context per thread. Do not send a `Crs` or `Transformer` to another thread:
@@ -171,8 +171,10 @@ the rows after the first leave out that prefix.
 |---|---|
 | `'=copy' is not available for type <…>`, `'=dup' is not available for type <…>` (a `ProjContext` or a `Transformer`) | pass it as a parameter, or `move` it from a `var`. Make one context per thread |
 | `compile with --mm:orc (the default since Nim 2.0) or --mm:arc` | remove the `--mm` or `--gc` setting from the command line or the nim.cfg, or set `--mm:orc` or `--mm:arc` (`--mm:atomicArc` works too) |
-| `only Linux and Windows are supported` | compile for one of them |
-| `the Windows build links C++ code compiled by zig` | [use zig](guide/windows.md) |
+| `only Linux, Windows and macOS are supported` | compile for one of those systems |
+| `vcc is unsupported for Windows. Use MinGW GCC or llvm-mingw Clang.` | [choose a Windows compiler](guide/windows.md#on-windows) |
+| `clang-cl is unsupported for Windows. Use MinGW GCC or llvm-mingw Clang.` | [choose a Windows compiler](guide/windows.md#on-windows) |
+| `32-bit Windows is unsupported. Use the 64-bit Nim for x86-64.` | [install 64-bit Nim](guide/windows.md#on-windows) |
 | `no finished build of this recipe for …` | run the command it names, or drop `-d:nimProjStaticNoAutoBuild` |
 | `-d:nimProjStaticDir=… is a relative path` | write an absolute path: [one build for several projects](native-build.md#one-build-for-several-projects) |
 | `NIMPROJSTATIC_BUILD_ROOT=… is a relative path` | write an absolute path: [the native build](native-build.md) |

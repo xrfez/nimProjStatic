@@ -1,8 +1,32 @@
 # Building for Windows
 
-A Windows x86-64 program is cross-built from Linux with [zig](https://ziglang.org). The
-Windows libraries are compiled by zig, so the Nim program must be compiled with zig as its C
-compiler and linker too (zig's C++ runtime is libc++).
+## On Windows
+
+Use 64-bit Nim and MinGW GCC on Windows x86-64. Nim's MinGW GCC 11.1 works. Put the
+compiler's `bin` directory on your `PATH`. Clang from llvm-mingw works with
+`--cc:clang`. If your program also uses GCC's C++ standard library, use a MinGW GCC
+toolchain that targets UCRT.
+
+Until a finished library is available to download, build it on Linux or WSL from a checkout
+of the same nimProjStatic revision. Install Zig and the other
+[source build tools](../native-build.md#when-it-runs), then run this from the checkout.
+
+```sh
+sh src/nimProjStatic/native/build.sh windows-x86_64
+```
+
+Copy the whole `build/windows-x86_64` folder to Windows, including `BUILD-INFO`, `include`
+and `lib`. Pass its absolute path when you compile your program. A matching finished build
+lets Nim compile and link without a shell.
+
+```powershell
+$proj = 'C:\libs\windows-x86_64'
+nim c --cc:gcc "-d:nimProjStaticDir=$proj" app.nim
+```
+
+## Cross-build from Linux
+
+Use [Zig](https://ziglang.org) as the C compiler and linker for Windows x86-64.
 
 Make a script named `zigcc`, executable and on your `PATH` (a checkout of this package has one
 in [tools/zigcc](../../tools/zigcc)):
@@ -19,9 +43,8 @@ nim c --os:windows --cpu:amd64 --cc:clang --clang.exe:zigcc --clang.linkerexe:zi
   --passC:"-target x86_64-windows-gnu" --passL:"-target x86_64-windows-gnu" app.nim
 ```
 
-The first such compile builds PROJ for Windows, as the
-[first compile](getting-started.md#the-first-compile) does for Linux. The executable imports
-only KERNEL32, SHELL32, WS2_32 and the universal C runtime.
+The first such compile obtains the Windows library as described in
+[the native build](../native-build.md#when-it-runs).
 
 In a checkout of this package, `nim buildNativeWindows` builds the libraries ahead of time and
 `nim windowsTests` cross-builds the test programs into `tests/bin/windows`.

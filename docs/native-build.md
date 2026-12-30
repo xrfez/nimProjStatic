@@ -32,13 +32,16 @@ PROJ's CMake options:
 
 ## When it runs
 
-Compiling a program that imports `nimProjStatic` runs the script by itself when the
+On Linux and macOS, compiling a program that imports `nimProjStatic` runs the script when the
 libraries for the target are missing or stale, at compile time (`private/nativebuild.nim`, from
-`private/abi.nim`). The target comes from the compile flags, not the machine: Linux
-(x86-64 or aarch64, as `--cpu` says, on a machine of that kind), or Windows x86-64
-(see [building for Windows](guide/windows.md)). The compiler says
+`private/abi.nim`). The compile flags select Linux (x86-64 or aarch64), macOS (Apple
+silicon or Intel), or [Windows x86-64](guide/windows.md). The compiler says
 whether it will try a finished archive or build from source and where the log is
 (`build-<target>.log`). A failure stops the compile with the end of the log.
+
+For a compile on Windows itself, supply a finished `windows-x86_64` folder with
+`-d:nimProjStaticDir`. See [the Windows guide](guide/windows.md#on-windows) for how to
+prepare that folder.
 
 When the script has a pinned SHA-256 for a compatible finished archive, it tries that archive
 (about 6 MB), checks its checksum and marks the installed build with `PREBUILT`. If it receives
