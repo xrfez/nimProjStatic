@@ -39,9 +39,8 @@ silicon or Intel), or [Windows x86-64](guide/windows.md). The compiler says
 whether it will try a finished archive or build from source and where the log is
 (`build-<target>.log`). A failure stops the compile with the end of the log.
 
-For a compile on Windows itself, supply a finished `windows-x86_64` folder with
-`-d:nimProjStaticDir`. See [the Windows guide](guide/windows.md#on-windows) for how to
-prepare that folder.
+On a Windows computer another script does it, and nothing is built: see
+[on a Windows computer](#on-a-windows-computer).
 
 When the script has a pinned SHA-256 for a compatible finished archive, it tries that archive
 (about 6 MB), checks its checksum and marks the installed build with `PREBUILT`. If it receives
@@ -105,6 +104,32 @@ Paths of the build machine are kept out of the libraries: the script passes `-g0
 its build folder with `-ffile-prefix-map` and `-fdebug-prefix-map`; the Windows build also
 passes `-s` to zig, which leaves the object's path out of the CodeView records. So the same
 tools give the same libraries, byte for byte, in any build folder.
+
+### On a Windows computer
+
+There the compile runs no `sh`, also where Git has brought one, and never builds from source.
+When the libraries for `windows-x86_64` are missing or stale, the compiler runs
+`src/nimProjStatic/native/fetch.nims` with the user's own Nim. That script downloads the
+finished archive (about 7 MB) with the `curl.exe`, `certutil.exe` and `tar.exe` of Windows
+(Windows 10 version 1803 or newer) and checks it against the SHA-256 in `build.sh`.
+
+- **No archive.** No archive of recipe 8 is published yet, so `build.sh` has no checksum for
+  one. Until it has, such a compile stops and says to
+  [bring a finished folder](guide/windows.md#on-windows). `-d:nimProjStaticFromSource` always
+  does.
+- **Nothing received, or wrong bytes.** Both stop the compile, and nothing is installed.
+- **Where.** `build\windows-x86_64` beside `nimProjStatic.nimble`, or, when that folder
+  cannot be written or is on a network path (`\\server\...`), in
+  `%LOCALAPPDATA%\nimProjStatic\<PROJ version>`. `NIMPROJSTATIC_BUILD_ROOT` and
+  `NIMPROJSTATIC_MIRROR` work as elsewhere. An incomplete folder named with
+  `-d:nimProjStaticDir` is never downloaded into: the compile stops.
+- **Two compiles at once.** There is no lock. Each compile unpacks into a folder of its own,
+  `windows-x86_64.partN`, and renames it; the second one finds the first one's result and uses
+  it. While another program holds a file in the old folder, the rename is tried ten times, a
+  second apart. A compile that is killed leaves its `.partN` folder, which you can delete.
+- **What is replaced.** Only a folder with a `PREBUILT` file, which marks a download. A
+  `windows-x86_64` folder without one, such as an unfinished build made under WSL, stays as it
+  is, and the compile stops and names it.
 
 ## Maintaining the native archives
 
@@ -282,8 +307,7 @@ time and links:
   `-lshell32 -lole32`, and `-lucrt` with GCC. From recipe 8, `libproj.a`
   includes Zig's libc++, libc++abi and libunwind. Their private symbol names let
   another C++ library use its own runtime. Link with 64-bit Nim and MinGW GCC,
-  llvm-mingw Clang, or Zig. On Windows, point `-d:nimProjStaticDir` to the finished
-  build folder. For programs that also use GCC's C++ standard library, use a
+  llvm-mingw Clang, or Zig. For programs that also use GCC's C++ standard library, use a
   MinGW GCC toolchain that targets UCRT.
 
 Targets: `linux-x86_64` and `linux-aarch64` (on a machine of that kind, with its `cc` and

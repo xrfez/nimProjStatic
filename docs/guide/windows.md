@@ -7,8 +7,13 @@ compiler's `bin` directory on your `PATH`. Clang from llvm-mingw works with
 `--cc:clang`. If your program also uses GCC's C++ standard library, use a MinGW GCC
 toolchain that targets UCRT.
 
-Until a finished library is available to download, build it on Linux or WSL from a checkout
-of the same nimProjStatic revision. Install Zig and the other
+The first compile downloads the finished library with the `curl`, `tar` and `certutil` of
+Windows 10 (version 1803 or newer). It needs no `sh` and no CMake, and it never builds PROJ
+from source; see [on a Windows computer](../native-build.md#on-a-windows-computer).
+
+**No library of the current recipe is published yet.** Until one is, the first compile stops
+and says so. Build the library on Linux or WSL from a checkout of the same nimProjStatic
+revision. Install Zig and the other
 [source build tools](../native-build.md#when-it-runs), then run this from the checkout.
 
 ```sh

@@ -10,7 +10,7 @@ For people and for coding agents. Start here, read the one page your task needs.
 | measure how far it is and in which direction; the area and perimeter of a ring on the ellipsoid; go a distance from a point; turn a distance on the map into one on the ground; the angle from grid north to true north | [guide/distances.md](guide/distances.md) |
 | know what an error means, what it cannot do, the common mistakes, what a program gets | [limits.md](limits.md) |
 | change the code; know how it is built inside; run the tests | [architecture.md](architecture.md) |
-| build a Windows program from Linux | [guide/windows.md](guide/windows.md) |
+| build a program on Windows itself, or a Windows program from Linux | [guide/windows.md](guide/windows.md) |
 | look up a function, a type or what it raises | [api.md](api.md) |
 | understand the accuracy report, its cost, or whether an operation is the best | [accuracy.md](accuracy.md) |
 | build PROJ yourself, share a build, use your own SQLite | [native-build.md](native-build.md) |

@@ -15,5 +15,5 @@ when defined(linux) and defined(amd64):
   )
   doAssert code == 0, "not formatted (run `nim fmt`):\n" & output
 else:
-  # The arm64 release has no working nph executable. Windows CI has no source tree.
+  # The arm64 release has no working nph executable. The answer is the same everywhere.
   echo "formatting checked on Linux x86-64 only"

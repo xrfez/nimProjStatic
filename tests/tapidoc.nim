@@ -1,5 +1,5 @@
 ## A wrapped signature keeps its doc comment, and a public entry with none
-## is named in the error. Linux only: Windows CI has the tests without tools/.
+## is named in the error. Linux only: the answer is the same on every system.
 ## Restoring the forward scan lets the bare entries steal adjacent comments.
 ## Deferring cleanup after the copy leaks the directory when the manifest is missing.
 ## A Nim without `jsondoc --raw`, which tools/apidoc.nim needs (2.2.0), skips the

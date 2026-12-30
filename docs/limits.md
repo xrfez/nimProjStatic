@@ -175,10 +175,12 @@ the rows after the first leave out that prefix.
 | `vcc is unsupported for Windows. Use MinGW GCC or llvm-mingw Clang.` | [choose a Windows compiler](guide/windows.md#on-windows) |
 | `clang-cl is unsupported for Windows. Use MinGW GCC or llvm-mingw Clang.` | [choose a Windows compiler](guide/windows.md#on-windows) |
 | `32-bit Windows is unsupported. Use the 64-bit Nim for x86-64.` | [install 64-bit Nim](guide/windows.md#on-windows) |
-| `no finished build of this recipe for …` | run the command it names, or drop `-d:nimProjStaticNoAutoBuild` |
+| `no finished build of this recipe for …` | run the command it names, or drop `-d:nimProjStaticNoAutoBuild`. On Windows itself: [bring or download the library](guide/windows.md#on-windows) |
+| `on Windows there is no way to get the libraries for …` | build them on a computer of that kind and name the folder with `-d:nimProjStaticDir` |
+| `… holds no finished build of this recipe` (an archive's name) | [report it](https://github.com/xrfez/nimProjStatic/issues); until then [bring the library](guide/windows.md#on-windows) |
 | `-d:nimProjStaticDir=… is a relative path` | write an absolute path: [one build for several projects](native-build.md#one-build-for-several-projects) |
 | `NIMPROJSTATIC_BUILD_ROOT=… is a relative path` | write an absolute path: [the native build](native-build.md) |
-| `getting the native PROJ failed` | read the log it shows and see [the native build](native-build.md#when-it-runs) |
+| `getting the native PROJ failed` | read the output it shows and see [the native build](native-build.md#when-it-runs), for Windows itself [on a Windows computer](native-build.md#on-a-windows-computer) |
 | `the native build script cannot be used`, `the native build script reported no directory` | read the output it shows; `sh` is needed |
 | `the native build in … is not a finished build` | build it again: [the native build](native-build.md) |
 

@@ -15,6 +15,8 @@
 ## behind by a run with every file passing, with its removeTmp gone, which fails the cross run.
 ## Not held by any test: the memory room (the spare memory that holds back files) when
 ## memory is short, a full disk, and a process group seen gone never being checked again.
+## Nor what only Windows has, as this file is not run there: `taskkill` for a hung file, and
+## objdump's `DLL Name:` lines, which tell a program that loads a foreign library.
 ## The Mac ones were not tried on the Mac by removing them: otool's heading, a canonical
 ## temporary folder, and the SKIP of files checked only on Linux.
 ## The runners started here get `--stop:1`, and no file sleeps longer than its test needs: for a

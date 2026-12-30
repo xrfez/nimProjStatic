@@ -15,6 +15,7 @@ env:
   # Nim's release archive: from nim-lang.org, or when that fails from the release NIM_NIGHTLY
   # of github.com/nim-lang/nightlies. Both places hold the same file, so one SHA-256 checks
   # either. contrib/devcontainer/Dockerfile has the same values (tests/tcontainer.nim).
+  # The job `windows-native` asks nim-lang.org alone and has its own SHA-256 values.
   # For another version: take the release <date>-version-<x>-<y>-<commit> of
   # github.com/nim-lang/nightlies whose <commit> is the one the Nim tag v<x>.<y>.<z> names
   # (not the `devel` release of the same commit, which is another build), and the SHA-256

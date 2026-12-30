@@ -25,7 +25,8 @@ All paths are below `src/`. `nimProjStatic.nim` imports and re-exports the publi
 | private | `private/nativebuild` | finds or builds the native libraries, at compile time |
 | private | `private/sqlitecheck` | checks a SQLite that the program supplies |
 | private | `private/gridcheck` | whether a grid file is whole, asked before PROJ gets it |
-| build | `native/build.sh` | builds PROJ and what it uses |
+| build | `native/build.sh` | builds PROJ and what it uses, or downloads the finished archive |
+| build | `native/fetch.nims` | downloads the finished archive on a Windows computer |
 
 The `private/` paths are inside `nimProjStatic/`. They are not exported and not documented in
 the API reference. Public modules re-export types from `core`, and `crs` re-exports `isNil`.
@@ -78,6 +79,7 @@ the embedded database from memory.
 
 `private/abi` calls `resolveNative` in a `const`. That runs `native/build.sh` with `gorgeEx`
 to find the build folder, and runs it again to build when the folder holds no finished build.
+On a Windows computer it checks the folders itself and runs `native/fetch.nims` instead.
 The link flags name the libraries in that folder. `nim check` and nimsuggest run no script.
 [The native build](native-build.md) has the folders, the stamp, the lock and the pins.
 

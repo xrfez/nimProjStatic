@@ -10,7 +10,7 @@
 ##
 ## docs/api.md is compared only with the Nim that wrote it, since another version may lay the
 ## declarations out in another way: CI's, `NIM_VERSION` in the top-level `env:` of
-## .github/workflows/ci.yml. Linux only: Windows CI has the tests without the source tree.
+## .github/workflows/ci.yml. Linux only: the answer is the same on every system.
 ##
 ## Seen to fail with each of these, one at a time: a dead link, a link to a heading that is not
 ## there, a page not linked from docs/index.md, README.md over 150 lines, README.md without its

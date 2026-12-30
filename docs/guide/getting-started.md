@@ -8,13 +8,18 @@ PROJ is C++. It is built once, from pinned source releases, into static librarie
 program links. You do not run anything: the first compile of a program that imports
 `nimProjStatic` builds them, at compile time, for the target you compile for, and prints
 where. That takes some minutes. Later compiles find the finished build and only read a stamp
-file. The first compile needs:
+file. On Linux and macOS the first compile needs:
 
 - `sh`, `curl` (or `wget`), `sha256sum` (or `shasum`)
 - CMake 3.22.1 or newer
 - a C compiler and a C++17 compiler (`cc` and `c++`, or `$CC` and `$CXX`)
-- for Windows: [zig](windows.md)
+- to build a Windows program from there: [zig](windows.md#cross-build-from-linux) and LLVM's
+  `llvm-objcopy` and `llvm-nm`
 - a network connection, for about 15 MB of source archives, each checked against its SHA-256
+
+On Windows itself nothing is built. You need 64-bit Nim with MinGW GCC, Windows 10 version
+1803 or newer, and a finished library, which the compile downloads. None is published for the
+current version yet: [on Windows](windows.md#on-windows) says how to bring one.
 
 The libraries go into `build/<target>/` beside `nimProjStatic.nimble`. When that folder cannot
 be written and holds no finished build, they go into a cache. A build that fails stops the compile with the end of its log

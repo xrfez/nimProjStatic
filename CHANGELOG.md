@@ -8,6 +8,10 @@
   including with Nim's bundled GCC 11.1. The Windows source build needs LLVM tools
   and bundles Zig's C++ runtime in `libproj.a`. The build also accepts Debian's
   `llvm-objcopy-14` and `llvm-nm-14`. Recipe 7 build folders need one rebuild.
+- On a Windows computer the first compile runs no `sh`. It downloads the finished library with
+  the `curl`, `tar` and `certutil` of Windows 10 (version 1803 or newer), or stops and says
+  what to do. No library of recipe 8 is published yet, so build it on Linux or WSL and pass
+  `-d:nimProjStaticDir`. An incomplete folder named that way stops the compile there.
 - `newTransformer` raises `ProjOperationError` naming the method when PROJ can compute none
   of the operations it found, as for EPSG:2985. Before, the transformer was made and every
   point failed with `No inverse operation`.
