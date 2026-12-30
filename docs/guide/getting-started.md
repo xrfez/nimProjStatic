@@ -68,8 +68,7 @@ missing grid: us_noaa_conus.tif https://cdn.proj.org/us_noaa_conus.tif
 
 Make a transformer once and use it for every point: a new one for each point costs tens of
 milliseconds, a finished one moves a point in about a microsecond or less. From WGS 84 to UTM 14N:
-47 ms to make one and move a point, 0.3 µs for each further point (CPU time, release build, Linux
-on a Ryzen 9 3950X, the smallest of 3 runs).
+47 ms to make one and move a point, 0.3 µs for each further point (CPU time, release build, Linux x86-64 desktop computer, the smallest of 3 runs).
 
 ## One point
 

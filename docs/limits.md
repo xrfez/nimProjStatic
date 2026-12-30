@@ -72,8 +72,8 @@
 - About 17 MiB added to an executable that makes and uses a transformer (16.9 MiB in a
   stripped Linux release build, 16.4 MiB on Windows), mostly the embedded database. The first
   use, in a program that makes a WGS 84 to UTM 14N transformer and moves one point, costs 62 ms of
-  CPU time and 19 MiB of peak memory for the whole process (release build, Linux on a Ryzen 9
-  3950X, the smallest of 10 runs).
+  CPU time and 19 MiB of peak memory for the whole process (release build, Linux x86-64
+ desktop computer, the smallest of 10 runs).
 - Run-time dependencies on Linux: libstdc++, libm, libgcc_s and libc only.
 - PROJ opens no file but the grid files below the directories you give (a link there only to
   a place that is below one of them too) and its own small files compiled into the library
