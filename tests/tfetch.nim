@@ -1,18 +1,20 @@
 ## A first compile on Windows itself: native/fetch.nims installs a small archive from a
-## folder, and private/nativebuild.nim runs it, or says what to do. Every folder here has a
-## space and a "ü" in its path. A program named sh, first on PATH, must never be run.
+## folder, and private/nativebuild.nim runs it, or says what to do. Paths include spaces,
+## "ü" and cmd.exe metacharacters. A program named sh, first on PATH, must never be run.
 ## It uses Windows' own curl.exe, certutil.exe and tar.exe, and no network. Wine has none of
 ## the three that works: there, put stand-ins into the prefix's System32.
 ##
 ## Seen to fail with each of these changed alone. In fetch.nims: the SHA-256 not compared; the
 ## next address tried after wrong bytes; no address after the first; `://` not given to
 ## curl.exe; an error of tar.exe passed over; one `.partN` for two runs; any TARGET taken for
-## the same, or none; a TARGET without PREBUILT replaced; one try to rename; the name of a
-## left `.partN.old` taken; another exit code where ROOT cannot be written; a network folder
+## the same, or none; a stale TARGET replaced; one try to rename; the staging name kept
+## after a successful rename; ROOT passed through cmd; a file in ROOT's path passed to mkDir;
+## mkDir's error passed through with another exit code; a network folder
 ## accepted; the `.partN` folder kept. In nativebuild.nim: the script asked on Windows; each
 ## condition of fetchNative left out; the user's own folder not tried, or always; the user's
 ## or a project's configuration read by the script; the mirror's last separator kept, or
-## the mirror asked last; the package's folder one level off.
+## the mirror asked last; the package's folder one level off. Also seen to fail with the
+## missing stamp, mismatching stamp, or required files accepted before installation.
 
 when defined(windows) and not defined(zigcc):
   import
@@ -37,14 +39,12 @@ when defined(windows) and not defined(zigcc):
     mirror = tmp / "mirror"
     shRan = tmp / "sh ran"
 
-  proc finish(p: Process, atWaiting: proc() = nil): (string, int) =
-    ## The output and the exit code; `atWaiting` is called when p says that it waits.
+  proc finish(p: Process): (string, int) =
+    ## The output and the exit code.
     ## By lines: on Windows readAll ends at a short read.
     var line = ""
     while p.outputStream.readLine(line):
       result[0].add line & "\n"
-      if atWaiting != nil and line.startsWith("== waiting: "):
-        atWaiting()
     result[1] = p.waitForExit
     p.close
 
@@ -64,32 +64,54 @@ when defined(windows) and not defined(zigcc):
         result = word
     doAssert result.len == 64
 
-  proc pack(folder: string, stamp = stamp): string =
+  proc pack(folder: string, stamp = stamp, missing = ""): string =
     ## Writes a small archive into `folder`; the result is its SHA-256.
     for file in [
       "lib/libproj.a", "lib/libtiff.a", "lib/libz.a", "lib/libsqlite3.a",
       "include/proj.h", "include/geodesic.h",
     ]:
-      createDir((folder / target / file).parentDir)
-      writeFile(folder / target / file, file)
-    writeFile(folder / target / "BUILD-INFO", stamp)
+      if file != missing:
+        createDir((folder / target / file).parentDir)
+        writeFile(folder / target / file, file)
+    if missing != "BUILD-INFO":
+      writeFile(folder / target / "BUILD-INFO", stamp)
     discard tool(folder, "tar.exe", "-czf", archive, target)
     removeDir(folder / target)
     result = sha256(folder)
 
   let sum = pack(mirror)
 
-  proc startFetch(root, sum: string, urls: varargs[string]): Process =
+  proc startFetch(
+      root, sum: string, urls: varargs[string], script = native / "fetch.nims"
+  ): Process =
     startProcess(
       getCurrentCompilerExe(),
       args =
-        @["e", "--hints:off", "--skipParentCfg", native / "fetch.nims", root, target] &
-        @[archive, sum] & @urls,
+        @["e", "--hints:off", "--skipParentCfg", script, root, target] &
+        @[archive, sum, stamp, RequiredFiles.join(" ")] & @urls,
       options = {poStdErrToStdOut},
     )
 
   proc fetch(root, sum: string, urls: varargs[string]): (string, int) =
     startFetch(root, sum, urls).finish
+
+  proc fetchWithRename(root, hook: string): (string, int) =
+    # Run a copy with a callback around ren to reproduce a specific interleaving.
+    let script = tmp / "at_rename.nims"
+    let source = readFile(native / "fetch.nims")
+    const
+      cmd = "proc cmd(command: string): bool ="
+      receive = "proc receive("
+    doAssert source.count(cmd) == 1 and source.count(receive) == 1
+    writeFile(
+      script,
+      source.replace(cmd, "proc plainCmd(command: string): bool =").replace(
+        receive,
+        cmd & "\n" & "  if command.startsWith(\"ren \"):\n" & hook &
+          "  else:\n    result = plainCmd(command)\n\n" & receive,
+      ),
+    )
+    result = startFetch(root, sum, mirror / archive, script = script).finish
 
   proc hold(dir: string): Handle =
     ## Opens `dir` for this program alone, as a scanner does: nobody can rename it.
@@ -132,6 +154,20 @@ when defined(windows) and not defined(zigcc):
         check code == 0
         check installed(tmp / "good" & $i)
 
+    test "a missing root with cmd metacharacters is created literally":
+      let parent = createTempDir("nimProjStatic-", "")
+      putEnv("NPS_TEST_NAME", "expanded")
+      let root = parent / "R&D%NPS_TEST_NAME%^!NPS_TEST_NAME!'"
+      let (output, code) = fetch(root, sum, mirror / archive)
+      checkpoint output
+      check code == 0
+      check dirExists(root)
+      if dirExists(root):
+        check installed(root)
+      check names(parent) == @[root.extractFilename]
+      removeDir(parent)
+      delEnv("NPS_TEST_NAME")
+
     test "one wrong byte stops it, though the next address has the right file":
       let bad = tmp / "bad" / archive
       createDir(bad.parentDir)
@@ -167,42 +203,34 @@ when defined(windows) and not defined(zigcc):
         check code == 0
       check installed(tmp / "at once")
 
-    test "an older download is replaced, once no program holds it":
-      let old = tmp / "stale" / target
-      createDir(old / "lib")
-      writeFile(old / "PREBUILT", "an older archive\n")
-      writeFile(old / "lib" / "old.a", "")
-      # What a killed run can leave: its name is taken.
-      let left = old & ".part1.old"
-      createDir(left)
-      let held = hold(old)
-      var waits = 0
-      let (output, code) = startFetch(tmp / "stale", sum, mirror / archive).finish(
-          proc() =
-            inc waits
-            if waits == 2:
-              discard closeHandle(held)
-        )
+    test "a staging folder that another run takes after rename stays":
+      let root = tmp / "handoff"
+      let (output, code) = fetchWithRename(
+        root,
+        """
+    result = plainCmd(command)
+    if result:
+      mkDir(target & ".part1")
+      writeFile(target & ".part1/second", "the second run")
+""",
+      )
       checkpoint output
-      check waits == 2
       check code == 0
-      check dirExists(left)
-      removeDir(left)
-      check installed(tmp / "stale")
+      let second = (root / (target & ".part1")) / "second"
+      check fileExists(second)
+      if fileExists(second):
+        check readFile(second) == "the second run"
+        removeDir(second.parentDir)
+      check installed(root)
 
-    test "an older download that stays held: an error after ten tries":
-      let old = tmp / "held" / target
-      createDir(old)
-      writeFile(old / "PREBUILT", "an older archive\n")
-      let
-        held = hold(old)
-        (output, code) = fetch(tmp / "held", sum, mirror / archive)
-      discard closeHandle(held)
+    test "a rename that keeps failing stops after ten tries":
+      let root = tmp / "held"
+      let (output, code) = fetchWithRename(root, "    result = false\n")
       checkpoint output
       check code == 1
-      check output.count("== waiting: " & old) == 9
-      check "cannot rename " & old & ".part1 to " & target in output
-      check names(tmp / "held") == @[target]
+      check output.count("== waiting: " & (root / target)) == 9
+      check "cannot rename " & (root / target) & ".part1 to " & target in output
+      check names(root).len == 0
 
     test "the same download is left alone, also when it is in use":
       check fetch(tmp / "same", sum, mirror / archive)[1] == 0
@@ -225,20 +253,45 @@ when defined(windows) and not defined(zigcc):
       check "tar.exe could not unpack " & archive in output
       check names(tmp / "unpacked").len == 0
 
-    test "a folder that was not downloaded stays as it is":
-      let mine = tmp / "mine" / target
-      createDir(mine)
-      writeFile(mine / "BUILD-INFO", "the user's")
-      let (output, code) = fetch(tmp / "mine", sum, mirror / archive)
+    test "a stale target stays with or without PREBUILT":
+      for downloaded in [false, true]:
+        let root = tmp / ("stale-" & $downloaded)
+        let old = root / target
+        createDir(old)
+        writeFile(old / "BUILD-INFO", "an older recipe")
+        if downloaded:
+          writeFile(old / "PREBUILT", "an older archive")
+        let (output, code) = fetch(root, sum, mirror / archive)
+        checkpoint output
+        check code == 1
+        check old & " holds no finished build of this recipe" in output
+        check "Move it away or delete it" in output
+        check names(root) == @[target]
+        check readFile(old / "BUILD-INFO") == "an older recipe"
+        if downloaded:
+          check readFile(old / "PREBUILT") == "an older archive"
+
+    test "a file at the target path stays":
+      let root = tmp / "occupied"
+      let file = root / target
+      createDir(root)
+      writeFile(file, "the user's")
+      let (output, code) = fetch(root, sum, mirror / archive)
       checkpoint output
       check code == 1
-      check "no file PREBUILT" in output
-      check names(tmp / "mine") == @[target]
-      check names(mine) == @["BUILD-INFO"]
+      check file & " holds no finished build of this recipe" in output
+      check "Move it away or delete it" in output
+      check names(root) == @[target]
+      check readFile(file) == "the user's"
 
     test "a folder that cannot be written has an exit code of its own":
       writeFile(tmp / "file", "")
-      for root in [tmp / "file" / "build", r"\\server\share\build", "//server/share"]:
+      for root in [
+        tmp / "file" / "build",
+        tmp / "invalid<root>",
+        r"\\server\share\build",
+        "//server/share",
+      ]:
         let (output, code) = fetch(root, sum, mirror / archive)
         checkpoint output
         check code == 3
@@ -263,6 +316,7 @@ when defined(windows) and not defined(zigcc):
           getCurrentCompilerExe(),
           "c",
           "--hints:off",
+          "--skipParentCfg",
           "--nimcache:" & tmp / "cache-sh",
           "-o:" & tools / "sh.exe",
           tmp / "sh.nim",
@@ -354,8 +408,11 @@ when defined(windows) and not defined(zigcc):
       check "dir=" & slashes(p / "build" / target) & "\nerror=\n" in second
       # A file that has gone since, as when a virus scanner takes it away.
       removeFile(p / "build" / target / "lib" / "libz.a")
-      check "getting PROJ" in compile(p)
-      check installed(p / "build")
+      let stale = compile(p)
+      check slashes(p / "build" / target) & " holds no finished build" in stale
+      check "Move it away or delete it" in stale
+      check names(p / "build") == @[target]
+      check not fileExists(p / "build" / target / "lib" / "libz.a")
 
     test "a package folder that cannot be written: the user's own folder":
       let p = package("read-only")
@@ -392,6 +449,15 @@ when defined(windows) and not defined(zigcc):
         p = package("other recipe", pack(other, stamp.replace("=99", "=98")))
       check archive & " holds no finished build of this recipe" in
         compile(p, mirror = other)
+      check names(p / "build").len == 0
+
+    test "a matching checksum cannot install an archive with missing files":
+      for i, missing in ["BUILD-INFO", "lib/libz.a"]:
+        let mirrorWithMissing = tmp / ("missing-" & $i)
+        let p = package("incomplete-" & $i, pack(mirrorWithMissing, missing = missing))
+        check archive & " holds no finished build of this recipe" in
+          compile(p, mirror = mirrorWithMissing)
+        check names(p / "build").len == 0
 
     test "a compile that may not download, or has nothing to, says what to do":
       let p = package("not now")
@@ -434,6 +500,9 @@ when defined(windows) and not defined(zigcc):
       let dir = p / "mine" / target
       check "dir=" & slashes(dir) & "\nerror=\n" in
         compile(p, ["-d:nimProjStaticDir=" & dir, "-d:nimProjStaticNoAutoBuild"])
+      removeFile(dir / "PREBUILT")
+      check "dir=" & slashes(dir) & "\nerror=\n" in
+        compile(p, ["-d:nimProjStaticFromSource"], root = dir.parentDir)
 
     test "no compile ran sh":
       check not fileExists(shRan)

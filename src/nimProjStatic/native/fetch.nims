@@ -1,25 +1,26 @@
 # Installs a finished archive of the native libraries on a Windows computer, with
 # what Windows 10 (1803) and newer have: curl.exe, certutil.exe and tar.exe.
 #
-#   nim e fetch.nims ROOT TARGET ARCHIVE SHA256 URL...
+#   nim e fetch.nims ROOT TARGET ARCHIVE SHA256 STAMP REQUIRED_FILES URL...
 #
 # private/nativebuild.nim runs this by itself during a compile. build.sh does it
 # elsewhere, and has the table of checksums.
 #
 # ROOT     an absolute path: the archive's folder TARGET ends up there. Made when missing.
 # SHA256   64 small hex digits.
+# STAMP    the expected BUILD-INFO text.
+# REQUIRED_FILES   space-separated paths within TARGET, in addition to BUILD-INFO.
 # URL      http://, https:// or file://, or a file's path. The next one is tried
 #          only when nothing was received: a file with another SHA-256 ends it.
 #
 # Everything happens in a folder of this run's own, ROOT\TARGET.partN, which is
 # renamed when it is finished. So there is no lock: of two runs at once, the second
-# finds the first one's TARGET and leaves it. A TARGET with other contents is replaced
-# only when it has a file PREBUILT, which this script and build.sh write; any
-# other is the user's and stays. A run that is killed leaves its .partN behind.
+# uses the first one's TARGET if it has the same build files. An occupied TARGET
+# with different contents stops the install. A killed run can leave its .partN behind.
 #
 # Exit code 0: TARGET is installed. 3: ROOT cannot be written. 1: any other error.
 
-import std/[os, strutils]
+import std/[os, sequtils, strutils]
 
 mode = ScriptMode.Silent
 
@@ -38,7 +39,9 @@ let
   target = args[2]
   archive = args[3]
   sum = args[4]
-  urls = args[5 .. ^1]
+  stamp = args[5]
+  requiredFiles = args[6].splitWhitespace
+  urls = args[7 .. ^1]
   # By full path: another tar on PATH, such as Git's, takes "C:" for a host.
   system32 = getEnv("SystemRoot") & r"\System32\"
 
@@ -47,15 +50,15 @@ proc run(program, arguments: string): bool =
   # would use this script's). The tools get plain names inside ROOT: not each of them
   # is known to read every letter of a user's path.
   try:
-    exec system32 & program & " " & arguments
+    exec quoteShellWindows(system32 & program) & " " & arguments
     result = true
   except OSError:
     result = false
 
 proc cmd(command: string): bool =
-  # What only cmd.exe does: its own commands, and output to a file. /d leaves out
-  # the user's AutoRun.
-  run("cmd.exe", "/d /c " & command)
+  # /d skips AutoRun. Delayed expansion inserts quoted paths after cmd has
+  # interpreted percent references and metacharacters in the command.
+  run("cmd.exe", "/d /v:on /s /c \"" & command & "\"")
 
 proc receive(url: string): bool =
   echo "== download ", url
@@ -82,7 +85,7 @@ proc sameFiles(mine, other: string): bool =
       result = result and fileExists(twin) and readFile(file) == readFile(twin)
     for dir in listDirs(mine):
       result = result and sameFiles(dir, other / dir.extractFilename)
-  except IOError, OSError: # another run is replacing it
+  except IOError, OSError:
     result = false
 
 proc unpack(): string =
@@ -97,8 +100,10 @@ proc unpack(): string =
       "file, fetched elsewhere, in a folder and set NIMPROJSTATIC_MIRROR to that folder"
   else:
     # When certutil.exe fails, what it says has no such line either.
-    discard
-      cmd(system32 & "certutil.exe -hashfile " & Received & " SHA256 > " & HashOutput)
+    discard cmd(
+      "\"!SystemRoot!\\System32\\certutil.exe\" -hashfile \"" & Received &
+        "\" SHA256 > \"" & HashOutput & "\""
+    )
     let said = readFile(HashOutput)
     # The line's place and the words around it depend on the version and language
     # of Windows, and old versions put blanks between the bytes.
@@ -108,41 +113,36 @@ proc unpack(): string =
         "; nothing was installed. It said:\n" & said.strip
     elif not run("tar.exe", "-xzf " & Received & " --strip-components=1"):
       result = "tar.exe could not unpack " & archive & "; nothing was installed"
+    elif not fileExists("BUILD-INFO") or readFile("BUILD-INFO") != stamp or
+        not requiredFiles.allIt(fileExists(it)):
+      result =
+        archive & " holds no finished build of this recipe; nothing was installed"
     else:
       rmFile Received
       rmFile HashOutput
       writeFile("PREBUILT", archive & " " & sum & "\n")
 
-proc install(part, old: string): string =
+proc install(part: var string): string =
   # Gives `part` the name TARGET; the result says what went wrong, or is "".
-  var
-    done = false
-    tries = 0
-  while not done and result.len == 0:
-    if dirExists(target) and sameFiles(part, target):
-      done = true
-    elif dirExists(target) and not fileExists(target / "PREBUILT"):
+  for tries in 1 .. 10:
+    # Unlike mvDir, ren fails if TARGET already exists.
+    if cmd("ren \"" & part & "\" \"" & target & "\""):
+      part = "" # Another run can now take this staging name.
+      break
+    if dirExists(target) or fileExists(target):
+      if not sameFiles(part, target):
+        result =
+          root / target & " holds no finished build of this recipe. Move it away or " &
+          "delete it, and compile again"
+      break
+    if tries == 10:
       result =
-        root / target & " holds no finished build of this recipe, and no file PREBUILT " &
-        "says that it was downloaded, so it was left as it is. Move it away or delete " &
-        "it, and compile again"
+        "cannot rename " & root / part & " to " & target &
+        ". Another program, such as a virus scanner, may hold a file in the staging " &
+        "folder: compile again"
     else:
-      # `ren` never puts a folder into one that is there, as mvDir does, and it fails
-      # while a program has a file open in the folder: a compile that links with it, or
-      # a virus scanner.
-      done =
-        (not dirExists(target) or cmd("ren " & target & " " & old)) and
-        cmd("ren " & part & " " & target)
-      if not done:
-        inc tries
-        if tries == 10:
-          result =
-            "cannot rename " & root / part & " to " & target &
-            ". Another program, such as a virus scanner, may hold a file in one of " &
-            "the two: compile again"
-        else:
-          echo "== waiting: ", root / target, " cannot be replaced yet"
-          discard cmd(system32 & "ping.exe -n 2 127.0.0.1 > nul") # waits a second
+      echo "== waiting: ", root / target, " cannot be named yet"
+      discard cmd("\"!SystemRoot!\\System32\\ping.exe\" -n 2 127.0.0.1 > nul")
 
 proc cannotWrite(why: string) =
   echo "error: cannot write in the folder ", root, ": ", why
@@ -152,10 +152,14 @@ if root.replace('/', '\\').startsWith(r"\\"):
   # It would work in the Windows folder instead.
   cannotWrite "cmd.exe cannot work in a network folder"
 if not dirExists(root):
-  # mkDir ends the script with an IOError that it cannot catch.
-  discard cmd("md " & quoteShell(root.replace('/', '\\')))
-if not dirExists(root):
-  cannotWrite "it is not there and cannot be made"
+  # NimScript cannot catch the IOError from mkDir if a path component is a file.
+  for dir in parentDirs(root):
+    if fileExists(dir):
+      cannotWrite dir & " is a file"
+  try:
+    mkDir root
+  except OSError as e:
+    cannotWrite e.msg
 cd root
 
 var
@@ -164,11 +168,10 @@ var
 while part.len == 0:
   inc n
   let name = target & ".part" & $n
-  if not dirExists(name & ".old"):
-    if cmd("md " & name): # one step: it fails on a name that another run has taken
-      part = name
-    elif not dirExists(name):
-      cannotWrite "no folder can be made there"
+  if cmd("md \"" & name & "\""): # one step: it fails on a name another run has taken
+    part = name
+  elif not dirExists(name):
+    cannotWrite "no folder can be made there"
 
 var error = ""
 try:
@@ -176,14 +179,14 @@ try:
   error = unpack()
   cd root
   if error.len == 0:
-    error = install(part, part & ".old")
+    error = install(part)
 finally:
   cd root
-  for left in [part, part & ".old"]:
+  if part.len > 0:
     try:
-      rmDir left
+      rmDir part
     except OSError:
-      echo "== left behind: ", root / left
+      echo "== left behind: ", root / part
 if error.len > 0:
   echo "error: ", error
   quit 1

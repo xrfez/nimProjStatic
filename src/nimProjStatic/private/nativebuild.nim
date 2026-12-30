@@ -28,6 +28,10 @@ const
   onWindows = getCurrentCompilerExe().endsWith(".exe")
     ## The computer that compiles is a Windows one, whatever the target is
     ## (`defined(windows)`). `buildOS` is known only to NimScript.
+  RequiredFiles = [
+    "lib/libproj.a", "lib/libtiff.a", "lib/libz.a", "lib/libsqlite3.a",
+    "include/proj.h", "include/geodesic.h",
+  ]
 
 proc conventionalDir(script, target: string): string =
   # Where build.sh puts the build by default: `build/<target>` in the package
@@ -97,11 +101,8 @@ proc completeIn(dir, script, target: string): bool =
   if fileExists(info) and (not fromSource or not fileExists(dir & "/PREBUILT")):
     let stamp = stampText(script, target)
     result = stamp.len > 0 and staticRead(info) == stamp
-    for f in [
-      "/lib/libproj.a", "/lib/libtiff.a", "/lib/libz.a", "/lib/libsqlite3.a",
-      "/include/proj.h", "/include/geodesic.h",
-    ]:
-      result = result and fileExists(dir & f)
+    for f in RequiredFiles:
+      result = result and fileExists(dir & "/" & f)
 
 proc archiveSum(script, key: string): string =
   ## The SHA-256 in build.sh's table for `key`, or "" when it has no line.
@@ -126,7 +127,8 @@ proc fetchNative(
         "-d:nimProjStaticDir=DIR, an absolute path (see " & NativeBuildGuide & ")",
     )
   let
-    recipe = lastValue(stampText(script, target), "recipe=")
+    stamp = stampText(script, target)
+    recipe = lastValue(stamp, "recipe=")
     key = version & "-r" & recipe & "-" & target
     archive = "nimProjStatic-native-" & key & ".tar.gz"
     sum = archiveSum(script, key)
@@ -190,6 +192,8 @@ proc fetchNative(
         target,
         archive,
         sum,
+        stamp,
+        RequiredFiles.join(" "),
       ]
       command.add urls
       for word in command.mitems:
@@ -217,8 +221,8 @@ proc resolveNative*(script, target, version: string): tuple[dir, error: string] 
   ## shell first. For an incomplete build, the script decides (except during
   ## nim check). If the script cannot run, `error` also says the directory holds
   ## no finished build of this recipe for `target`.
-  ## On a Windows computer native/fetch.nims downloads the finished build instead of
-  ## the script, and nothing is built.
+  ## On a Windows computer native/fetch.nims validates the download before installing
+  ## it into an available target folder. A stale target folder stops installation.
   # A compile runs the script from this folder, so it would take a relative root
   # from here. Run by hand, it takes it from where the user stands.
   let buildRoot = getEnv("NIMPROJSTATIC_BUILD_ROOT")

@@ -10,6 +10,8 @@ toolchain that targets UCRT.
 The first compile downloads the finished library with the `curl`, `tar` and `certutil` of
 Windows 10 (version 1803 or newer). It needs no `sh` and no CMake, and it never builds PROJ
 from source; see [on a Windows computer](../native-build.md#on-a-windows-computer).
+If an older or incomplete build is in the way of a download, move or delete the folder
+named by the compiler and try again.
 
 **No library of the current recipe is published yet.** Until one is, the first compile stops
 and says so. Build the library on Linux or WSL from a checkout of the same nimProjStatic

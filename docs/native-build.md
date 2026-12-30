@@ -115,21 +115,24 @@ finished archive (about 7 MB) with the `curl.exe`, `certutil.exe` and `tar.exe` 
 
 - **No archive.** No archive of recipe 8 is published yet, so `build.sh` has no checksum for
   one. Until it has, such a compile stops and says to
-  [bring a finished folder](guide/windows.md#on-windows). `-d:nimProjStaticFromSource` always
-  does.
-- **Nothing received, or wrong bytes.** Both stop the compile, and nothing is installed.
+  [bring a finished folder](guide/windows.md#on-windows). With `-d:nimProjStaticFromSource`,
+  a finished source build of the current recipe is used if available. Otherwise, bring one
+  from Linux or WSL.
+- **Archive checks.** A failed download, a wrong checksum, a mismatching `BUILD-INFO` or
+  missing required files stop the compile before the archive is installed.
 - **Where.** `build\windows-x86_64` beside `nimProjStatic.nimble`, or, when that folder
   cannot be written or is on a network path (`\\server\...`), in
   `%LOCALAPPDATA%\nimProjStatic\<PROJ version>`. `NIMPROJSTATIC_BUILD_ROOT` and
   `NIMPROJSTATIC_MIRROR` work as elsewhere. An incomplete folder named with
   `-d:nimProjStaticDir` is never downloaded into: the compile stops.
 - **Two compiles at once.** There is no lock. Each compile unpacks into a folder of its own,
-  `windows-x86_64.partN`, and renames it; the second one finds the first one's result and uses
-  it. While another program holds a file in the old folder, the rename is tried ten times, a
-  second apart. A compile that is killed leaves its `.partN` folder, which you can delete.
-- **What is replaced.** Only a folder with a `PREBUILT` file, which marks a download. A
-  `windows-x86_64` folder without one, such as an unfinished build made under WSL, stays as it
-  is, and the compile stops and names it.
+  `windows-x86_64.partN`, and renames it. A second compile that finds the same files uses the
+  installed folder. If a program such as a virus scanner holds the staging folder open, the
+  rename is tried ten times, a second apart. You can delete the `.partN` folder left by a
+  compile that was killed.
+- **Stale or incomplete folder.** If a `windows-x86_64` folder is in the way of an install,
+  the compile stops and names it. Move it away or delete it, then compile again. This applies
+  to older downloads and to unfinished source builds.
 
 ## Maintaining the native archives
 
