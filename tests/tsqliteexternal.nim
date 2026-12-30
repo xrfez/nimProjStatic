@@ -7,7 +7,7 @@
 ## nothing is built: the script is asked where the build is (`--where`), and
 ## the program compiled here may not start a build.
 
-when defined(linux):
+when defined(linux) or defined(macosx):
   import std/[os, osproc, strutils, tempfiles]
 
   const nimProjStaticDir {.strdefine.} = "" # as this test was compiled
@@ -17,7 +17,10 @@ when defined(linux):
     root = testsDir.parentDir
     script = root / "src" / "nimProjStatic" / "native" / "build.sh"
 
-  let target = when defined(arm64): "linux-aarch64" else: "linux-x86_64"
+  const
+    system = when defined(macosx): "macos" else: "linux"
+    cpu = when defined(arm64): "aarch64" else: "x86_64"
+    target = system & "-" & cpu
 
   proc findAmalgamation(): string =
     let (where, code) = execCmdEx(
@@ -90,4 +93,4 @@ except ProjError as e:
         "SQLITE_THREADSAFE=0" in unsafe, unsafe
       doAssert "epsg=" notin unsafe, unsafe
 else:
-  echo "skipped: Linux only"
+  echo "skipped: the external SQLite test runs on Linux and macOS"

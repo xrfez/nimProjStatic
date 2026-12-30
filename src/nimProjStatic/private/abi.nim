@@ -33,6 +33,8 @@ const
       "windows-" & cpuName
     elif defined(linux):
       "linux-" & cpuName
+    elif defined(macosx):
+      "macos-" & cpuName
     else:
       "unsupported"
 
@@ -42,7 +44,7 @@ const
   moduleDir = thisFile[0 ..< thisFile.len - "/private/abi.nim".len] # .../nimProjStatic
 
 when targetName == "unsupported":
-  {.error: "nimProjStatic: only Linux and Windows are supported".}
+  {.error: "nimProjStatic: only Linux, Windows and macOS are supported".}
 when targetName == "windows-x86_64" and not defined(clang):
   {.
     error:
@@ -71,11 +73,19 @@ when not checkOnly: # a check never links, and may run without the build
 
 const
   libDir = nativeDir & "/lib/"
+  earlyMacProj = defined(macosx) and compileOption("app", "lib")
   cxxRuntime =
     when defined(windows):
       " -lc++ -lshell32 -lole32"
+    elif defined(macosx):
+      " -lc++"
     else:
       " -lstdc++ -lm -lpthread -ldl"
+  projLib =
+    when earlyMacProj:
+      ""
+    else:
+      quoteShell(libDir & "libproj.a") & " "
   # -d:nimProjStaticExternalSqlite: the program supplies SQLite (see
   # private/sqlitecheck.nim), so none is linked from the native build.
   sqliteLib =
@@ -85,17 +95,20 @@ const
       " " & quoteShell(libDir & "libsqlite3.a")
 
 {.passC: "-I" & quoteShell(nativeDir & "/include").}
-when defined(linux) and compileOption("app", "lib"):
+when (defined(linux) and compileOption("app", "lib")) or earlyMacProj:
   # A shared library's module-level code runs from a constructor of Nim's, and
   # constructors run in link order: libproj.a goes before Nim's objects so that
   # PROJ's run first. -u draws its members in that early.
   {.link: libDir & "libproj.a".}
-  {.passL: "-Wl,-u,proj_context_create".}
+  when defined(macosx):
+    {.passL: "-Wl,-u,_proj_context_create".}
+  else:
+    {.passL: "-Wl,-u,proj_context_create".}
 # Order matters for a static link: PROJ, then what it uses.
 {.
   passL:
-    quoteShell(libDir & "libproj.a") & " " & quoteShell(libDir & "libtiff.a") & " " &
-    quoteShell(libDir & "libz.a") & sqliteLib & cxxRuntime
+    projLib & quoteShell(libDir & "libtiff.a") & " " & quoteShell(libDir & "libz.a") &
+    sqliteLib & cxxRuntime
 .}
 
 type

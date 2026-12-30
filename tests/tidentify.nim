@@ -251,6 +251,8 @@ suite "identify":
         check growth(grid, true) < 16_000
         check growth(compound, true) < 16_000
         failIdentify = false
+  elif defined(macosx):
+    echo "skipped: the allocation check uses glibc's mallinfo2"
 
   test "another thread is refused":
     var arg = (c: crs(utm14), refused: false)

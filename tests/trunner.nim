@@ -107,25 +107,32 @@ doAssert fileExists($2)
     tests / "reject" / "rother.nim",
     "## Expect: a text no compiler says\nlet x: int = \"no\"\n",
   )
-  when defined(linux): # the runner checks libraries there only
-    # A small libtiff.so.9 built here; the program links it, so ldd names it.
+  when defined(linux) or defined(macosx):
+    # This library is small enough to build here, and ldd or otool names it.
+    const libName = when defined(macosx): "libtiff.dylib" else: "libtiff.so.9"
     let libDir = base / "lib"
     createDir(libDir)
     writeFile(base / "tiff.c", "int tiffVersion(void) { return 9; }\n")
     block:
+      let flags =
+        when defined(macosx):
+          @["-dynamiclib"]
+        else:
+          @["-shared", "-fPIC"]
       let (output, code) = execCmdEx(
-        quoteShellCommand(
-          ["cc", "-shared", "-fPIC", "-o", libDir / "libtiff.so.9", base / "tiff.c"]
-        )
+        quoteShellCommand(@["cc"] & flags & @["-o", libDir / libName, base / "tiff.c"])
       )
       doAssert code == 0, output
+    let link =
+      when defined(macosx):
+        quoteShell(libDir / libName)
+      else:
+        "-L" & quoteShell(libDir) & " -l:" & libName
     source "tlibtiff",
-      """
-{.passL: "-L$1 -l:libtiff.so.9".}
+      "{.passL: " & link.escape & ".}\n" & """
 proc tiffVersion(): cint {.importc.}
 echo tiffVersion()
-""" %
-        [libDir]
+"""
   # Its own number, the wrapper's and a child's, written when all of them are there.
   let pidFile = base / "pids"
   source "tsleep",
@@ -232,7 +239,7 @@ removeDir($1)
         "--jobs:4",
         "--timeout:" & $limit,
       ]
-      when defined(linux):
+      when defined(linux) or defined(macosx):
         args.add "tlibtiff"
       let p = start(args)
       let code = p.waitForExit
@@ -253,7 +260,7 @@ removeDir($1)
       check "PASS   talone2" in output
       check "FAIL   tfail (exit 3" in output
       check "this one fails" in output
-      check "FAIL   tcrash (signal 10" in output
+      check "FAIL   tcrash (signal " & $SIGUSR1 in output
       for name in ["tsleep", "tcleanup", "tignore"]:
         check "FAIL   " & name & " (timed out after " & $limit & "s" in output
       check "could not be stopped" notin output
@@ -266,14 +273,31 @@ removeDir($1)
       check "expected a failure containing: a warning says this" in output
       check "FAIL   rother" in output
       check "expected a failure containing: a text no compiler says" in output
-      when defined(linux):
+      when defined(linux) or defined(macosx):
         check "FAIL   tlibtiff" in output
         check "shared library loaded: " in output
-        check "libtiff.so.9" in output
+        check libName in output
         check "3 of 12 passed, 9 FAILED" in output
       else:
         check "3 of 11 passed, 8 FAILED" in output
       check leftovers().len == 0
+
+    when defined(macosx):
+      test "the executable heading is ignored and Linux-only guards are reported":
+        source "tformat", "doAssert false, \"the format guard ran on macOS\""
+        source "tcanonical",
+          """
+import std/os
+doAssert normalizedPath(getTempDir()) == expandFilename(getTempDir())
+"""
+        let alias = base / "tmp alias"
+        createSymlink(tmp, alias)
+        let (output, code) = run(["tinput", "tcanonical", "tformat"], tmpDir = alias)
+        checkpoint output
+        check code == 0
+        check "PASS   tinput" in output
+        check "PASS   tcanonical" in output
+        check "SKIP   tformat (project files are checked on Linux)" in output
 
     test "a wrong name":
       let (output, code) = run(["tinput", "tnothing"])

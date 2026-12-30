@@ -1,18 +1,19 @@
 ## A shared library (`--app:lib`) that makes a context, a CRS and a transformer at
 ## module level: Nim runs that code while the library is loaded, and PROJ's own
-## constructors must have run before it. A child process loads the library, under
-## a core limit of 1 so that its crash makes no crash report.
+## constructors must have run before it. A child process loads the library with
+## core dumps disabled on macOS and a core limit of 1 on Linux.
 ## Seen to fail (signal 11 in the child) without the `{.link.}` and `-u` lines in
 ## private/abi.nim, and without the `-u` line alone.
 ## The library is built as this test was (`-d:danger`, else `-d:release`, else
 ## debug).
 ## Not on Windows: a DLL's constructors run before Nim's start-up there.
 
-when defined(linux):
+when defined(linux) or defined(macosx):
   import std/[dynlib, os, osproc, tempfiles]
 
   const
     nimProjStaticDir {.strdefine.} = "" # as this test was compiled
+    libName = when defined(macosx): "libearly.dylib" else: "libearly.so"
     program = """
 import nimProjStatic
 let ctx = newProjContext()
@@ -37,6 +38,7 @@ proc run(): cdouble {.exportc, dynlib.} =
   else:
     let dir = createTempDir("nimProjStaticLib-", "")
     try:
+      let lib = dir / libName
       writeFile(dir / "early.nim", program)
       var args = @[
         getCurrentCompilerExe(),
@@ -47,7 +49,7 @@ proc run(): cdouble {.exportc, dynlib.} =
         "-d:nimProjStaticNoAutoBuild",
         "--nimcache:" & dir / "cache",
         "--path:" & currentSourcePath().parentDir.parentDir / "src",
-        "-o:" & dir / "libearly.so",
+        "-o:" & lib,
       ]
       when defined(danger):
         args.add "-d:danger"
@@ -58,13 +60,14 @@ proc run(): cdouble {.exportc, dynlib.} =
       args.add dir / "early.nim"
       let (built, buildCode) = execCmdEx(quoteShellCommand(args))
       doAssert buildCode == 0, built
-      let (output, code) = execCmdEx(
-        quoteShellCommand(
-          ["prlimit", "--core=1", "--", getAppFilename(), dir / "libearly.so"]
-        )
-      )
+      let child =
+        when defined(macosx):
+          ["sh", "-c", "ulimit -c 0 && exec \"$@\"", "sh", getAppFilename(), lib]
+        else:
+          ["prlimit", "--core=1", "--", getAppFilename(), lib]
+      let (output, code) = execCmdEx(quoteShellCommand(child))
       doAssert code == 0, "loading the library: exit " & $code & "\n" & output
     finally:
       removeDir(dir)
 else:
-  echo "skipped: Linux only"
+  echo "skipped: the shared-library test runs on Linux and macOS"

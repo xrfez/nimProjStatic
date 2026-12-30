@@ -178,7 +178,10 @@ proc resolveNative*(script, target, version: string): tuple[dir, error: string] 
       let fallback = "== " & archive & " could not be downloaded: building from source"
       let needs =
         if sourceBuild or fallback in output:
-          "Needs: CMake (3.22.1+), a C and a C++17 compiler, curl or wget, and zig for Windows. "
+          when defined(macosx):
+            "Needs: CMake (3.22.1+, `brew install cmake` on macOS), a C and a C++17 compiler, curl or wget. "
+          else:
+            "Needs: CMake (3.22.1+), a C and a C++17 compiler, curl or wget, and zig for Windows. "
         else:
           ""
       return (

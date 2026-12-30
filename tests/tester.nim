@@ -11,8 +11,8 @@
 ## garbage proj.db, a proj.ini turning the network and "only best" on, and a grid, is
 ## PROJ_DATA, PROJ_LIB and the working directory of every test; PROJ_AUX_DB names the
 ## garbage proj.db (PROJ fails on every context if it reads it); PROJ_NETWORK and
-## PROJ_ONLY_BEST_DEFAULT are on. On Linux each test program is checked with `ldd` to
-## load no PROJ, SQLite or libtiff shared library.
+## PROJ_ONLY_BEST_DEFAULT are on. Each test program is checked with `ldd` on Linux
+## or `otool -L` on macOS to load no PROJ, SQLite or libtiff shared library.
 ## Each `tests/reject/r*.nim` must fail to compile with the text on its `## Expect: `
 ## line. `nimcheck` is `nim check` on a module that imports the package (what editors
 ## run): it must succeed, whether or not the native build is there.
@@ -71,7 +71,7 @@ const
 
 type
   Kind = enum
-    runs ## compiled, checked with ldd and run
+    runs ## compiled, checked for unwanted libraries and run
     refused ## must not compile, and say why
     checked ## `nim check` must pass
 
@@ -167,17 +167,28 @@ proc spareMemoryMb(): int =
     discard
 
 proc unwantedLibraries(exe: string): string =
-  ## The PROJ, SQLite and libtiff shared libraries that exe would load (Linux); also what
-  ## ldd says when it cannot tell.
-  when defined(linux):
-    let (libs, code) = execCmdEx("ldd " & quoteShell(exe))
+  ## The PROJ, SQLite and libtiff shared libraries that exe would load, or the
+  ## inspection command's error.
+  when defined(linux) or defined(macosx):
+    const
+      tool = when defined(macosx): "otool" else: "ldd"
+      command =
+        when defined(macosx):
+          tool & " -L "
+        else:
+          tool & " "
+    let (libs, code) = execCmdEx(command & quoteShell(exe))
     if code != 0:
-      result = "ldd failed (exit " & $code & "):\n" & libs
+      result = tool & " failed (exit " & $code & "):\n" & libs
     else:
+      var heading = defined(macosx) # otool prints the program's own path first.
       for line in libs.splitLines:
-        let l = line.toLowerAscii
-        if "proj" in l or "sqlite" in l or "tiff" in l:
-          result.add "shared library loaded: " & line.strip & "\n"
+        if heading:
+          heading = false
+        else:
+          let l = line.toLowerAscii
+          if "proj" in l or "sqlite" in l or "tiff" in l:
+            result.add "shared library loaded: " & line.strip & "\n"
 
 proc makeDecoy(dir: string) =
   ## The installation PROJ must ignore, in dir, and the environment that names it.
@@ -371,8 +382,8 @@ proc main() =
         "/proc/" & $getCurrentProcessId() & "/exe"
       else:
         getAppFilename()
-    # Every temporary folder of this run is in this one.
-    tmpRoot = getTempDir() / project & "-" & $getCurrentProcessId()
+  # Every temporary folder of this run is in this one.
+  var tmpRoot = getTempDir() / project & "-" & $getCurrentProcessId()
   compileOnly = compileOnly or cross # programs for another system cannot run here
   makeDecoy(decoy)
   var tests: seq[Test]
@@ -386,6 +397,20 @@ proc main() =
       (names.len > 0 and name notin names) or (defined(windows) and t.notWindows) or
       (noTiming and t.alone) or (onlyTiming and not t.alone)
     if not skipped:
+      when defined(macosx):
+        let reason =
+          case name
+          of "tapidoc", "tpages", "tcontainer", "tformat":
+            "project files are checked on Linux"
+          of "tpack":
+            "the packer test uses GNU tar"
+          of "tbuildscript":
+            "the build-script test uses timeout, /proc and sha256sum"
+          else:
+            ""
+        if reason.len > 0:
+          echo "SKIP   ", name, " (", reason, ")"
+          return
       t.kind = kind
       t.name = name
       t.file = file
@@ -413,6 +438,9 @@ proc main() =
   try:
     removeDir(tmpRoot)
     createDir(tmpRoot)
+    when defined(macosx):
+      # TMPDIR may use /var/folders, while getCurrentDir returns /private/var/folders.
+      tmpRoot = expandFilename(tmpRoot)
   except OSError as e:
     quit "tester: cannot make the temporary folder " & tmpRoot & ": " & e.msg, 2
   var tmpCount = 0
@@ -569,6 +597,11 @@ proc main() =
     let t = tests[i]
     if o.code == 0 and not o.hung:
       echo (if compileOnly: "BUILT  " else: "PASS   "), t.name
+      when defined(macosx):
+        if not compileOnly and t.kind == runs:
+          for line in lines(t.log):
+            if line.startsWith("skipped: "):
+              echo "       ", line
     else:
       inc failures
       echo "FAIL   ", t.name, " (", why(o), ", log ", t.log, ")"

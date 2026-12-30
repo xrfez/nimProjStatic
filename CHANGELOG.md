@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Build and run on macOS 11 or newer with Apple silicon or Intel. Native builds use
+  `build/macos-aarch64` and `build/macos-x86_64`, respectively.
 - `ctx.newTransformer(source, target)` takes two `Crs` as well as two texts. Both must belong
   to `ctx`.
 - Breaking: `heightUntransformed` counts successful points with nonzero z from a CRS with
