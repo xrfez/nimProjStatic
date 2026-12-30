@@ -7,13 +7,16 @@
 ## lines, and without the `-u` line alone.
 ## The library is built as this test was (`-d:danger`, else `-d:release`, else
 ## debug).
-## Seen to fail on Windows after changing the expected easting in the child.
+## Seen to fail on Windows after changing the expected easting in the child, and with
+## " -lucrt" alone in private/abi.nim (the library then has two C runtimes).
 ## There the thread that loaded the library, in which PROJ has thrown and caught, ends
 ## after the library is unloaded. Seen to crash (under wine) without `SlotOwner` in
 ## native/windows-exception-globals.cpp.
 
 when defined(linux) or defined(macosx) or (defined(windows) and not defined(zigcc)):
   import std/[dynlib, os, osproc, tempfiles]
+  when defined(windows) and defined(gcc):
+    import crtimports
 
   const
     nimProjStaticDir {.strdefine.} = "" # as this test was compiled
@@ -90,6 +93,9 @@ proc run(): cdouble {.exportc, dynlib.} =
       args.add dir / "early.nim"
       let (built, buildCode) = execCmdEx(quoteShellCommand(args))
       doAssert buildCode == 0, built
+      when defined(windows) and defined(gcc):
+        let foreign = foreignCrtImports(lib)
+        doAssert foreign.len == 0, "from msvcrt.dll: " & $foreign
       let child =
         when defined(windows):
           [getAppFilename(), lib]

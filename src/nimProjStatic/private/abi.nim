@@ -83,9 +83,19 @@ when not checkOnly: # a check never links, and may run without the build
 const
   libDir = nativeDir & "/lib/"
   earlyMacProj = defined(macosx) and compileOption("app", "lib")
+  # libproj.a runs on UCRT, but most MinGW GCCs end the link with -lmsvcrt. A
+  # stream of one runtime crashes in the other, so what GCC would add later is
+  # drawn in here and finds UCRT:
+  # - libgcc_eh's thread-local storage draws in the thread library. Not for C++,
+  #   where g++ takes it from libgcc_s: std::async crashes with a second copy.
+  # - libpthread.a by its file name: -lpthread could pick the DLL.
+  # - UCRT stands before mingwex too, which has its own cbrt, hypot and strtod.
+  gccRuntime =
+    (when defined(cpp): "" else: " -lgcc_eh") &
+    " -l:libpthread.a -lucrt -lmingwex -lmingw32 -lucrt"
   cxxRuntime =
     when defined(windows):
-      " -lshell32 -lole32" & (when defined(gcc): " -lucrt" else: "")
+      " -lshell32 -lole32" & (when defined(gcc): gccRuntime else: "")
     elif defined(macosx):
       " -lc++"
     else:

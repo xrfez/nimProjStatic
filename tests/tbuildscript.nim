@@ -1196,7 +1196,8 @@ exec /bin/mv "$@"
         removeDir(tmp)
 
     # Seen to fail with each unsupported compiler or CPU check removed, and
-    # with -lucrt omitted for GCC or applied to every compiler.
+    # with the C runtime libraries omitted for GCC, in another order, or applied to
+    # every compiler, and with -lgcc_eh in a C++ link.
     test "Windows compiler checks and linker flags follow the toolchain":
       let tmp = createTempDir("nimProjStatic-", "-windows-guide")
       try:
@@ -1214,7 +1215,9 @@ exec /bin/mv "$@"
         for header in ["proj.h", "geodesic.h"]:
           writeFile(finished / "include" / header, "")
         writeFile(program, "import nimProjStatic\n")
-        for action in ["c --compileOnly --genScript", "check"]:
+        for action in [
+          "c --compileOnly --genScript", "cpp --compileOnly --genScript", "check"
+        ]:
           for (cpu, cc, message) in [
             ("amd64", "vcc", "vcc is unsupported for Windows"),
             ("amd64", "clang_cl", "clang-cl is unsupported for Windows"),
@@ -1240,6 +1243,9 @@ exec /bin/mv "$@"
                 check "-lshell32 -lole32" in link
                 check "-lc++" notin link
                 check ("-lucrt" in link) == (cc == "gcc")
+                if cc == "gcc":
+                  check " -l:libpthread.a -lucrt -lmingwex -lmingw32 -lucrt" in link
+                check ("-lgcc_eh" in link) == (cc == "gcc" and action.startsWith("c "))
       finally:
         removeDir(tmp)
 

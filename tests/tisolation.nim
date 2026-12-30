@@ -7,6 +7,8 @@
 import std/[options, os, tempfiles, unittest]
 import nimProjStatic
 import fixtures
+when defined(windows) and defined(gcc):
+  import crtimports
 
 const conus = "us_noaa_conus.tif"
 
@@ -97,6 +99,14 @@ suite "isolation":
         Coord(x: -99.0, y: 27.0 + 50.0 / 60.0)
       )
     check abs(p.x - 609_601.2192024384) < 1e-6 and abs(p.y) < 1e-6
+
+  test "this program, which has threads, runs on one C runtime on Windows":
+    # Seen to fail with " -lucrt" alone in private/abi.nim (_lock, _unlock,
+    # printf, getc and more), and without its -lgcc_eh, -l:libpthread.a, -lmingwex,
+    # -lmingw32 or last -lucrt, each taken out alone.
+    when defined(windows) and defined(gcc):
+      check compileOption("threads")
+      check foreignCrtImports(getAppFilename()) == newSeq[string]()
 
   test "a link in a grid directory is followed only to a grid directory":
     when not defined(windows): # links need privileges there

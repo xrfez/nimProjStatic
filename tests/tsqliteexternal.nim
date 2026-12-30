@@ -6,10 +6,13 @@
 ## build.sh leaves beside the build (build/src). On Windows the test uses the folder named by
 ## `-d:nimProjStaticDir`; on Linux and macOS it asks the script (`--where`).
 ## The program compiled here may not start a native build.
-## Seen to fail on Windows with the build folder omitted from the nested compile.
+## Seen to fail on Windows with the build folder omitted from the nested compile, and with
+## " -lucrt" alone in private/abi.nim (the program then has two C runtimes).
 
 when defined(linux) or defined(macosx) or (defined(windows) and not defined(zigcc)):
   import std/[os, osproc, strutils, tempfiles]
+  when defined(windows) and defined(gcc):
+    import crtimports
 
   const nimProjStaticDir {.strdefine.} = "" # as this test was compiled
 
@@ -77,6 +80,9 @@ except ProjError as e:
       )
     )
     doAssert code == 0, built
+    when defined(windows) and defined(gcc):
+      let foreign = foreignCrtImports(app)
+      doAssert foreign.len == 0, "from msvcrt.dll: " & $foreign
     let (output, ran) = execCmdEx(quoteShell(app))
     doAssert ran == 0, output
     result = output
