@@ -86,13 +86,11 @@ const
   # libproj.a runs on UCRT, but most MinGW GCCs end the link with -lmsvcrt. A
   # stream of one runtime crashes in the other, so what GCC would add later is
   # drawn in here and finds UCRT:
-  # - libgcc_eh's thread-local storage draws in the thread library. Not for C++,
-  #   where g++ takes it from libgcc_s: std::async crashes with a second copy.
-  # - libpthread.a by its file name: -lpthread could pick the DLL.
+  # - Force pthread_create so the thread library is drawn in before GCC's runtime.
+  #   Name the static archive explicitly: -lpthread could pick the DLL.
   # - UCRT stands before mingwex too, which has its own cbrt, hypot and strtod.
   gccRuntime =
-    (when defined(cpp): "" else: " -lgcc_eh") &
-    " -l:libpthread.a -lucrt -lmingwex -lmingw32 -lucrt"
+    " -Wl,-u,pthread_create -l:libpthread.a -lucrt -lmingwex -lmingw32 -lucrt"
   cxxRuntime =
     when defined(windows):
       " -lshell32 -lole32" & (when defined(gcc): gccRuntime else: "")

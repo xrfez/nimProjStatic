@@ -13,7 +13,8 @@
   older recipe need one rebuild.
 - On Windows a program linked by a MinGW GCC made for `msvcrt.dll`, such as Nim's GCC 11.1, takes
   its streams, heap and threads from UCRT alone. Before, `echo` crashed in every program with
-  PROJ. The guide says how to use `iostream` in such a program.
+  PROJ. The package uses the static winpthreads archive and lets GCC select its support libraries.
+  The guide says how to use `iostream` in such a program.
 - On a Windows computer the first compile runs no `sh`. It downloads the finished library with
   the `curl`, `tar` and `certutil` of Windows 10 (version 1803 or newer), or stops and says
   what to do. No library of recipe 9 is published yet, so build it on Linux or WSL and pass

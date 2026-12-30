@@ -6,6 +6,7 @@ Use 64-bit Nim and MinGW GCC on Windows x86-64. Nim's MinGW GCC 11.1 works. Put 
 compiler's `bin` directory on your `PATH`. Clang from llvm-mingw works with
 `--cc:clang`. For C++ code in the same program, see
 [C++ and iostream](#c-and-iostream-with-mingw-gcc).
+MinGW GCC needs the static `libpthread.a` archive, which Win32- or MCF-thread distributions can omit if they ship without winpthreads.
 
 The first compile downloads the finished library with the `curl`, `tar` and `certutil` of
 Windows 10 (version 1803 or newer). It needs no `sh` and no CMake, and it never builds PROJ
@@ -52,10 +53,6 @@ import nimProjStatic
 Then `std::cout`, `std::cin`, files, exceptions, `std::thread` and `std::async` work in both.
 This was tried with Nim's GCC 11.1 under Wine, not on Windows. Wide streams (`std::wcout`,
 `std::wifstream`) are untested. A MinGW GCC made for UCRT has one C runtime and needs none of this.
-
-A MinGW GCC built without shared libraries may stop the link with `cannot find -lgcc_eh`.
-Make an empty library of that name with `ar rcs libgcc_eh.a` and pass its folder with
-`--passL:-L<folder>`.
 
 ## Cross-build from Linux
 

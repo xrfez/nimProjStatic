@@ -1197,7 +1197,7 @@ exec /bin/mv "$@"
 
     # Seen to fail with each unsupported compiler or CPU check removed, and
     # with the C runtime libraries omitted for GCC, in another order, or applied to
-    # every compiler, and with -lgcc_eh in a C++ link.
+    # every compiler, with -u pthread_create removed, or with -lgcc_eh in a C link.
     test "Windows compiler checks and linker flags follow the toolchain":
       let tmp = createTempDir("nimProjStatic-", "-windows-guide")
       try:
@@ -1244,8 +1244,9 @@ exec /bin/mv "$@"
                 check "-lc++" notin link
                 check ("-lucrt" in link) == (cc == "gcc")
                 if cc == "gcc":
-                  check " -l:libpthread.a -lucrt -lmingwex -lmingw32 -lucrt" in link
-                check ("-lgcc_eh" in link) == (cc == "gcc" and action.startsWith("c "))
+                  check " -Wl,-u,pthread_create -l:libpthread.a -lucrt -lmingwex -lmingw32 -lucrt" in
+                    link
+                check "-lgcc_eh" notin link
       finally:
         removeDir(tmp)
 
