@@ -38,7 +38,7 @@
 # Needs: sh, curl or wget, sha256sum (or shasum). Finished archives require tar
 # and gzip, and on Linux, glibc at least 2.28. A source build needs cmake >= 3.22.1,
 # a C and C++17 compiler (cc and c++, or $CC and $CXX), and for windows-x86_64
-# zig and LLVM's llvm-objcopy and llvm-nm.
+# zig and LLVM's llvm-objcopy and llvm-nm (or llvm-objcopy-14 and llvm-nm-14).
 # On macOS, install CMake with `brew install cmake`. Ninja is used when present.
 #
 # Environment: JOBS (parallel jobs, default: all cores), KEEP_WORK=1 (keep the
@@ -250,8 +250,10 @@ need_build_tools() {
   need_download_tool
   if [ "$target" = windows-x86_64 ]; then
     need zig "the Windows target is cross-built with zig (https://ziglang.org)"
-    need llvm-objcopy "install LLVM tools to prepare the Windows PROJ archive"
-    need llvm-nm "install LLVM tools to prepare the Windows PROJ archive"
+    llvm_objcopy=$(command -v llvm-objcopy || command -v llvm-objcopy-14) ||
+      need llvm-objcopy "install LLVM tools to prepare the Windows PROJ archive"
+    llvm_nm=$(command -v llvm-nm || command -v llvm-nm-14) ||
+      need llvm-nm "install LLVM tools to prepare the Windows PROJ archive"
   fi
   CC=${CC:-cc}
   CXX=${CXX:-c++}
@@ -768,13 +770,13 @@ if [ "$target" = windows-x86_64 ]; then
     index=$((index + 1))
     "$work/bin/zig-c++" -O2 -c "$here/windows-new-delete.cpp" \
       -o "objects/$(printf '%05d.obj' "$index")"
-    llvm-nm --defined-only --format=posix objects/*.obj > symbols
+    "$llvm_nm" --defined-only --format=posix objects/*.obj > symbols
     awk '$1 ~ /^(\.refptr\.|\.weak\.)?(_Z|__cxa_|_Unwind_|__gxx_|unw_|__unw_|__libunwind_|__gcc_personality|_GCC_specific_handler|__clang_call_terminate|__abort_message|__dynamic_cast|mbsnrtowcs|wcsnrtombs)/ {
       print $1, "nps_" $1
     }' symbols > renames
     sort -u renames > symbol-map
     for object in objects/*.obj; do
-      llvm-objcopy --strip-debug --remove-section=.drectve --redefine-syms=symbol-map "$object"
+      "$llvm_objcopy" --strip-debug --remove-section=.drectve --redefine-syms=symbol-map "$object"
     done
     "$tar_" rcs libproj.a objects/*.obj
     mv libproj.a "$out/lib/libproj.a"

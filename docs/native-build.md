@@ -82,7 +82,9 @@ nothing, it says so and builds from the pinned sources. A checksum mismatch stop
 
 The tools for a source build are listed under
 [the first compile](guide/getting-started.md#the-first-compile); Ninja is used when present.
-The Windows cross-build also needs Zig, `llvm-objcopy` and `llvm-nm` on PATH.
+The Windows cross-build also needs Zig and LLVM's `llvm-objcopy` and `llvm-nm` on PATH.
+If either unversioned name is missing, the script also accepts Debian's `llvm-objcopy-14`
+or `llvm-nm-14`, respectively.
 Nothing is built by `nimble install`. A source build downloads about 15 MB of pinned source archives from `github.com`
 (PROJ, zlib), `www.sqlite.org` (SQLite) and `download.osgeo.org` (libtiff; PROJ's
 `download.osgeo.org`, zlib's `zlib.net/fossils` and SQLite's mirrors `www2.sqlite.org` and
