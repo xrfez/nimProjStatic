@@ -901,6 +901,26 @@ proc newTransformer*(
     refuseOutsideArea,
   )
 
+proc newTransformer*(
+    ctx: ProjContext,
+    source, target: Crs,
+    area = none(LonLatBox),
+    allowBallpark = true,
+    onlyBest = false,
+    allowOtherAxes = false,
+    refuseOutsideArea = false,
+): Transformer =
+  ## The plain `newTransformer`, for two CRS of `ctx`.
+  let c = ctx.state
+  # An empty Crs has no context to compare: the plain form refuses it.
+  if not source.isNil and not target.isNil and (source.ctxOf != c or target.ctxOf != c):
+    raise newException(
+      ValueError, "newTransformer: the two CRS come from different contexts"
+    )
+  result = newTransformer(
+    source, target, area, allowBallpark, onlyBest, allowOtherAxes, refuseOutsideArea
+  )
+
 # ------------------------------------------------------------ reporting --
 
 template ctxChecked(t: Transformer): CtxRef =

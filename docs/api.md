@@ -1134,6 +1134,19 @@ refuses, else as the other `newTransformer`.
 
 Raises `ProjThreadError`, `ValueError`, `ProjOperationError`, `ProjAxisError`, `ProjDefinitionError`.
 
+### `newTransformer`
+
+```nim fragment
+proc newTransformer(ctx: ProjContext; source, target: Crs;
+                    area = none(LonLatBox); allowBallpark = true;
+                    onlyBest = false; allowOtherAxes = false;
+                    refuseOutsideArea = false): Transformer
+```
+
+The plain `newTransformer`, for two CRS of `ctx`.
+
+Raises `ProjThreadError`, `ValueError`, `ProjOperationError`, `ProjAxisError`.
+
 ### `isNil`
 
 ```nim fragment

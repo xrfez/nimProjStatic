@@ -1,4 +1,4 @@
-import std/[strutils, unittest]
+import std/[options, strutils, unittest]
 import nimProjStatic
 
 suite "crs":
@@ -46,6 +46,42 @@ suite "crs":
     check e != ctx.newCrs("EPSG:4326")
     expect ValueError:
       discard newTransformer(e, ctx.newCrs("EPSG:4326"))
+
+  # Seen not to compile without the overload of `newTransformer` for a context
+  # and two Crs; to fail with its context check removed, and with each of the
+  # five options in turn not passed on.
+  test "a transformer from two Crs, called on their context":
+    let a = ctx.newCrs("EPSG:4267")
+    let b = ctx.newCrs("EPSG:4269")
+    let europe = Coord(x: 10.0, y: 50.0)
+    let texas = some(LonLatBox(west: -100.0, south: 29.0, east: -98.0, north: 31.0))
+    let plain = ctx.newTransformer(a, b)
+    discard plain.transform(europe)
+    check ctx.newTransformer(a, b, area = texas).candidates.len < plain.candidates.len
+    expect ProjTransformError:
+      discard ctx.newTransformer(a, b, allowBallpark = false).transform(europe)
+    expect ProjTransformError:
+      discard
+        ctx.newTransformer(a, b, onlyBest = true).transform(Coord(x: -99.0, y: 30.0))
+    expect ProjTransformError:
+      discard ctx.newTransformer(a, b, refuseOutsideArea = true).transform(europe)
+    let south = ctx.newCrs("EPSG:2065") # axes south, west
+    expect ProjAxisError:
+      discard ctx.newTransformer(a, south)
+    check ctx.newTransformer(a, south, allowOtherAxes = true).targetAxes.len == 2
+
+  test "a Crs of another context than the one called on is refused":
+    let other = newProjContext()
+    let mine = ctx.newCrs("EPSG:4326")
+    let theirs = other.newCrs("EPSG:32614")
+    for (source, target) in [(mine, theirs), (theirs, mine), (theirs, theirs)]:
+      try:
+        discard ctx.newTransformer(source, target)
+        fail()
+      except ValueError as e:
+        check e.msg == "newTransformer: the two CRS come from different contexts"
+    expect ValueError:
+      discard ctx.newTransformer(Crs(), mine)
 
   test "definitions PROJ cannot read":
     for d in [

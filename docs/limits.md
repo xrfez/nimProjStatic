@@ -144,7 +144,7 @@ them. An `AssertionDefect` is a programming error and is not caught by `Catchabl
 | `ProjError` | `the SQLite linked into this program …` | with `-d:nimProjStaticExternalSqlite`, your SQLite does not suit PROJ | build it thread-safe, 3.11 or newer |
 | `ValueError` | `grid directory does not exist: …` | the folder named is not there | name an existing folder |
 | `ValueError` | `newTransformer: an empty Crs` | a default or moved-from `Crs` was passed | make it with `newCrs` |
-| `ValueError` | `newTransformer: the two CRS come from different contexts` | the two CRS were made by two contexts | make both with one context |
+| `ValueError` | `newTransformer: the two CRS come from different contexts` | the two CRS were made by two contexts, or `ctx.newTransformer` was given a CRS of another context | make both with one context, and call on that one |
 | `ValueError` | `scaleFactors needs a projected CRS` | the CRS is geographic, geocentric, vertical or of another kind without a map; a derived projected CRS (a site grid laid over a UTM zone) is not measured either | pass the CRS the map's x and y are in, such as a UTM zone |
 | `ValueError` | `scaleFactors needs a finite longitude and a latitude from -90 to 90` | NaN, infinity or a latitude beyond a pole went in | check the input, longitude first |
 | `ValueError` | `geodesic needs a geographic CRS`, `geodesicPoint needs a geographic CRS` | the CRS is projected, geocentric, vertical, planetocentric (its latitude is not the geodetic one) or derived (a rotated pole, whose angles count on a turned ellipsoid) | transform the points to a geographic CRS first, with a geodetic latitude and not derived; a distance from x and y is a map distance |

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `ctx.newTransformer(source, target)` takes two `Crs` as well as two texts. Both must belong
+  to `ctx`.
 - Breaking: `heightUntransformed` counts successful points with nonzero z from a CRS with
   heights or geocentric XYZ into a CRS with neither if the operation moves the point or is
   a ballpark. Counted points make `isClean` false. GPS heights can still pass through a
